@@ -2,6 +2,10 @@
 
 Ridge is an independent campus app for University of Cape Town students. It brings together Jammie shuttle schedules, campus maps, personal timetables, Amathuba, Outlook and student services in one place.
 
+> **Work in progress**
+>
+> Ridge is still being developed and is not production ready. New features and UI changes are planned, and you can expect frequent breaking changes as the project evolves.
+
 The app uses Flutter and a design inspired by Table Mountain. Use visitor mode to find links to official campus resources. When campus data is available, Ridge shows the directory, map places and shuttle schedules in the app. Sign in through the university’s sign-in pages to use connected services.
 
 ## Get started
