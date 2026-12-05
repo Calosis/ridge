@@ -1,0 +1,13 @@
+flutter_native_splash:
+  android: true
+  ios: true
+  web: false
+  color: "#F4EFE7"
+  color_dark: "#0B1018"
+  image: assets/branding/ridge-splash.png
+  image_dark: assets/branding/ridge-splash-dark.png
+  android_12:
+    color: "#F4EFE7"
+    color_dark: "#0B1018"
+    image: assets/branding/ridge-splash.png
+    image_dark: assets/branding/ridge-splash-dark.png

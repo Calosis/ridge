@@ -1,0 +1,51 @@
+typedef LearningReadKey = (String, String?);
+
+typedef _CachedRead = ({Object value, Duration fetchedAt});
+
+/// Keeps recent reads and coalesces requests for the same resource.
+class AmathubaReadCache {
+  static const _maxEntries = 48;
+
+  final _clock = Stopwatch()..start();
+  final _entries = <LearningReadKey, _CachedRead>{};
+  final _inFlight = <LearningReadKey, Future<Object>>{};
+
+  Future<T> read<T extends Object>(
+    LearningReadKey key, {
+    required bool preferCached,
+    required Future<T> Function() fetch,
+    required Duration maxAge,
+    required void Function() checkSession,
+  }) async {
+    final inFlight = _inFlight[key];
+    if (inFlight != null) {
+      final value = await inFlight;
+      checkSession();
+      return value as T;
+    }
+
+    final cached = _entries[key];
+    if (preferCached &&
+        cached != null &&
+        _clock.elapsed - cached.fetchedAt < maxAge) {
+      return cached.value as T;
+    }
+
+    final pending = _inFlight[key] = Future<T>.sync(fetch);
+    try {
+      final value = await pending;
+      checkSession();
+      _entries.remove(key);
+      _entries[key] = (value: value, fetchedAt: _clock.elapsed);
+      if (_entries.length > _maxEntries) _entries.remove(_entries.keys.first);
+      return value;
+    } finally {
+      if (identical(_inFlight[key], pending)) _inFlight.remove(key);
+    }
+  }
+
+  void clear() {
+    _entries.clear();
+    _inFlight.clear();
+  }
+}

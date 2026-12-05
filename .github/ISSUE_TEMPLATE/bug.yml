@@ -1,0 +1,27 @@
+name: Bug report
+description: Report a problem with Ridge.
+body:
+  - type: markdown
+    attributes:
+      value: Search existing issues first. For security or privacy issues, follow the repository's security policy.
+  - type: input
+    id: environment
+    attributes:
+      label: Ridge version and device
+      placeholder: Version or commit, device model and OS version
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Include the screen, the steps and whether you were signed in or using visitor mode.
+    validations:
+      required: true
+  - type: textarea
+    id: behaviour
+    attributes:
+      label: Expected and observed behaviour
+      description: Use synthetic examples or visitor-mode screenshots and remove identifying information.
+    validations:
+      required: true

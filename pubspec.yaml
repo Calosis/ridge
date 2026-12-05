@@ -1,0 +1,63 @@
+name: ridge
+description: "Ridge — your UCT campus companion."
+publish_to: 'none'
+
+version: 1.0.0+1
+
+environment:
+  sdk: ^3.13.7
+
+dependencies:
+  flutter:
+    sdk: flutter
+
+  cupertino_icons: ^1.0.9
+  cupertino_ui: ^1.1.7
+  material_ui: ^1.11.1
+  dio: ^5.11.1
+  http: ^1.6.0
+  html: ^0.15.7
+  shared_preferences: ^2.5.6
+  url_launcher: ^6.3.3
+  webview_flutter: ^4.14.1
+  webview_flutter_android: ^4.14.1
+  figma_squircle: ^0.6.3
+  local_auth: ^3.0.2
+  flutter_slidable: ^5.2.0
+  phosphor_icons: ^3.0.1
+  flutter_widget_from_html: ^0.17.4
+  flutter_cache_manager: ^3.5.0
+  flutter_map: ^8.3.2
+  latlong2: ^0.10.1
+  geolocator: ^14.0.1
+  file_picker: ^13.4.0
+  flutter_local_notifications: ^23.0.3
+  timezone: ^0.11.2
+  crypto: ^3.0.8
+  flutter_secure_storage: ^11.2.0
+  transition_lab: ^0.3.0
+
+dev_dependencies:
+  flutter_launcher_icons: ^0.14.4
+  flutter_native_splash: ^2.4.8
+  flutter_test:
+    sdk: flutter
+
+  flutter_lints: ^6.0.0
+  integration_test:
+    sdk: flutter
+
+flutter:
+  uses-material-design: true
+  fonts:
+    - family: Fraunces
+      fonts:
+        - asset: assets/fonts/Fraunces.ttf
+    - family: Geist
+      fonts:
+        - asset: assets/fonts/Geist.ttf
+    - family: GeistMono
+      fonts:
+        - asset: assets/fonts/GeistMono.ttf
+  assets:
+    - assets/data/

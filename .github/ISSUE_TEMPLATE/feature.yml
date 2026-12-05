@@ -1,0 +1,17 @@
+name: Feature request
+description: Suggest an improvement to Ridge.
+body:
+  - type: markdown
+    attributes:
+      value: Search existing issues first and keep each request focused on one improvement.
+  - type: textarea
+    id: problem
+    attributes:
+      label: What are you trying to do?
+      description: Describe the campus task and what makes it difficult today.
+    validations:
+      required: true
+  - type: textarea
+    id: change
+    attributes:
+      label: What would make it easier?
