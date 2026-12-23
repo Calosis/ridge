@@ -22,10 +22,6 @@ Future<T?> ridgePush<T>(
       : MaterialPageRoute<T>(builder: (_) => page, fullscreenDialog: modal),
 );
 
-// Reserve a small screen-edge strip so the floating dock never covers map credit.
-double ridgeMapAttributionHeight(BuildContext context) =>
-    math.max(24, MediaQuery.textScalerOf(context).scale(10) * 1.5 + 10);
-
 class RidgeMapExplorationNotification extends Notification {
   const RidgeMapExplorationNotification({required this.exploring});
 
@@ -184,6 +180,18 @@ class RidgeDock extends StatelessWidget {
   final bool immediateSelection;
 
   static const double _expandedHeight = 56;
+  static const double _radius = RidgeRadius.card;
+
+  /// The gap around the highlight. Its corners share their centre with the
+  /// dock's, so that the gap stays the same all the way round at both ends.
+  static const double _inset = 3;
+
+  /// How far the highlight reaches past its tab, on the sides where the dock
+  /// goes on.
+  static const double _overlap = 2;
+
+  /// The dock keeps its height, so its labels only grow this far.
+  static const double _largestText = 1.15;
 
   /// Trailing scroll padding for pages that already respect the system inset.
   static const contentClearance = _expandedHeight + 30;
@@ -192,7 +200,7 @@ class RidgeDock extends StatelessWidget {
   static const shellDestinations = <RidgeDockDestination>[
     (
       index: 0,
-      label: 'Today',
+      label: 'Home',
       icon: PhosphorIconsRegular.house,
       selectedIcon: PhosphorIconsFill.house,
     ),
@@ -226,7 +234,7 @@ class RidgeDock extends StatelessWidget {
     BuildContext context,
     Widget child, {
     required double height,
-    double radius = 22,
+    double radius = _radius,
   }) {
     final dark = Theme.of(context).brightness == Brightness.dark;
     return SizedBox(
@@ -251,20 +259,111 @@ class RidgeDock extends StatelessWidget {
               ),
             ),
           ),
-          MediaQuery.withClampedTextScaling(maxScaleFactor: 1.15, child: child),
+          MediaQuery.withClampedTextScaling(
+            maxScaleFactor: _largestText,
+            child: child,
+          ),
         ],
       ),
     );
   }
 
+  TextStyle _label(BuildContext context, {required bool selected}) =>
+      context.type.micro.copyWith(
+        fontSize: 11, // design: five labels, one pill
+        height: 1.2,
+        fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+        color: selected ? context.rc.ink : context.rc.ink2,
+      );
+
+  static TextScaler _scaler(BuildContext context) =>
+      MediaQuery.textScalerOf(context).clamp(maxScaleFactor: _largestText);
+
+  /// How wide each label is, as heavy as when it is selected: choosing a tab
+  /// moves nothing.
+  List<double> _labelWidths(BuildContext context) {
+    final style = _label(context, selected: true);
+    final painter = TextPainter(
+      textDirection: Directionality.of(context),
+      textScaler: _scaler(context),
+    );
+    final widths = [
+      for (final destination in destinations)
+        (painter
+              ..text = TextSpan(text: destination.label, style: style)
+              ..layout())
+            .width,
+    ];
+    painter.dispose();
+    return widths;
+  }
+
+  /// Tabs of one width. Where that is too narrow for a long label, it gets the
+  /// room from the shorter ones, and only then do all labels become smaller,
+  /// by [scale]: each keeps air on both sides of it in the highlight.
+  ({List<double> tabs, double scale}) _share(
+    double width,
+    List<double> labels,
+  ) {
+    final last = labels.length - 1;
+    final least = math.min(44.0, width / labels.length);
+    var air = 9.0, scale = 1.0;
+    double need(int i) => math.max(
+      least,
+      labels[i] * scale + 2 * (air - (i == 0 || i == last ? 0 : _overlap)),
+    );
+    double all() =>
+        Iterable.generate(labels.length, need).fold<double>(0, _sum);
+    while (all() > width && scale > .5) {
+      air > 6 ? air -= .5 : scale -= .02;
+    }
+
+    // Never more than there is, whatever the letters: the labels then shrink.
+    final fit = math.min(1.0, width / all());
+    final tabs = List.generate(labels.length, (i) => need(i) * fit);
+    final equal = {for (var i = 0; i <= last; i++) i};
+    var left = width;
+    while (equal.isNotEmpty) {
+      final share = left / equal.length;
+      final wider = equal.where((i) => tabs[i] > share).toList();
+      if (wider.isEmpty) {
+        for (final i in equal) {
+          tabs[i] = share;
+        }
+        break;
+      }
+      for (final i in wider) {
+        left -= tabs[i];
+        equal.remove(i);
+      }
+    }
+    return (tabs: tabs, scale: scale);
+  }
+
+  static double _sum(double a, double b) => a + b;
+
   Widget _destinations(
     BuildContext context,
     double dockWidth,
+    List<double> labels,
     double position,
     int selected, {
     required bool followsPage,
   }) {
-    final width = (dockWidth - 8) / destinations.length;
+    final (:tabs, :scale) = _share(dockWidth - 2 * _inset, labels);
+    double edge(int tab) => _inset + tabs.take(tab).fold<double>(0, _sum);
+    final from = position.floor(), way = position - from;
+    final to = math.min(from + 1, tabs.length - 1);
+    // A little wider than its tab, but never closer to the end of the dock
+    // than the inset.
+    final left = math.max(
+      _inset,
+      lerpDouble(edge(from), edge(to), way)! - _overlap,
+    );
+    final right = math.min(
+      dockWidth - _inset,
+      lerpDouble(edge(from + 1), edge(to + 1), way)! + _overlap,
+    );
     final dark = Theme.of(context).brightness == Brightness.dark;
     return Stack(
       children: [
@@ -273,10 +372,10 @@ class RidgeDock extends StatelessWidget {
               ? Duration.zero
               : RidgeMotion.quick,
           curve: Curves.easeOutCubic,
-          left: 4 + width * position - 2,
-          top: 2,
-          bottom: 2,
-          width: width + 4,
+          left: left,
+          top: _inset,
+          bottom: _inset,
+          width: right - left,
           child: IgnorePointer(
             child: DecoratedBox(
               decoration: BoxDecoration(
@@ -286,25 +385,27 @@ class RidgeDock extends StatelessWidget {
                 border: Border.all(
                   color: Colors.white.withValues(alpha: dark ? .16 : .65),
                 ),
-                borderRadius: BorderRadius.circular(16),
+                borderRadius: BorderRadius.circular(_radius - _inset),
               ),
             ),
           ),
         ),
         Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 4),
+          padding: const EdgeInsets.symmetric(horizontal: _inset),
           child: Row(
             children: List.generate(
               destinations.length,
-              (i) => Expanded(
+              (i) => SizedBox(
+                width: tabs[i],
                 child: Semantics(
+                  container: true,
                   selected: i == selected,
                   child: RidgePress(
                     label: destinations[i].label,
                     onTap: () => onSelect(destinations[i].index),
                     haptic: true,
                     child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 2),
+                      padding: const EdgeInsets.symmetric(horizontal: 3),
                       child: Column(
                         mainAxisAlignment: MainAxisAlignment.center,
                         children: [
@@ -323,15 +424,9 @@ class RidgeDock extends StatelessWidget {
                             child: Text(
                               destinations[i].label,
                               maxLines: 1,
-                              style: TextStyle(
-                                fontSize: 11,
-                                height: 1.2,
-                                fontWeight: i == selected
-                                    ? FontWeight.w600
-                                    : FontWeight.w500,
-                                color: i == selected
-                                    ? context.rc.ink
-                                    : context.rc.ink2,
+                              style: _label(context, selected: i == selected),
+                              textScaler: TextScaler.linear(
+                                _scaler(context).scale(11) / 11 * scale,
                               ),
                             ),
                           ),
@@ -350,16 +445,16 @@ class RidgeDock extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final offset = pageOffset;
+    final offset = pageOffset, labels = _labelWidths(context);
     return offset == null
-        ? _buildDock(context, 0)
+        ? _buildDock(context, labels, 0)
         : AnimatedBuilder(
             animation: offset,
-            builder: (context, _) => _buildDock(context, offset.value),
+            builder: (context, _) => _buildDock(context, labels, offset.value),
           );
   }
 
-  Widget _buildDock(BuildContext context, double offset) {
+  Widget _buildDock(BuildContext context, List<double> labels, double offset) {
     final committed = destinations.indexWhere(
       (destination) => destination.index == index,
     );
@@ -368,9 +463,13 @@ class RidgeDock extends StatelessWidget {
     final selected = position.round();
     final hasSearch = onSearch != null;
     final narrow = MediaQuery.sizeOf(context).width < 360;
-    final bottom = MediaQuery.paddingOf(context).bottom;
+    final safe = MediaQuery.paddingOf(context);
+    final bottom = safe.bottom;
+    // The same on both sides, so the dock stays in the middle of the screen
+    // when only one of them has a camera in it.
+    final side = math.max(safe.left, safe.right);
     return Padding(
-      padding: EdgeInsets.symmetric(horizontal: narrow ? 8 : 12),
+      padding: EdgeInsets.symmetric(horizontal: side + (narrow ? 8 : 12)),
       child: LayoutBuilder(
         builder: (context, constraints) {
           final expandedWidth = math.min(620.0, constraints.maxWidth);
@@ -379,6 +478,7 @@ class RidgeDock extends StatelessWidget {
           final expanded = _destinations(
             context,
             navWidth,
+            labels,
             position,
             selected,
             followsPage: offset != 0,
@@ -429,7 +529,9 @@ class RidgeDock extends StatelessWidget {
                                   opacity: ((t - .4) / .6).clamp(0.0, 1.0),
                                   child: RidgePress(
                                     label:
-                                        'Show navigation, ${destinations[selected].label} selected',
+                                        'Show menu, '
+                                        '${destinations[selected].label} '
+                                        'selected',
                                     onTap: onExpand,
                                     haptic: true,
                                     child: Row(
@@ -446,9 +548,8 @@ class RidgeDock extends StatelessWidget {
                                             destinations[selected].label,
                                             maxLines: 1,
                                             overflow: TextOverflow.ellipsis,
-                                            style: const TextStyle(
-                                              fontSize: 12,
-                                              fontWeight: FontWeight.w600,
+                                            style: context.type.micro.copyWith(
+                                              color: context.rc.ink,
                                             ),
                                           ),
                                         ),
@@ -467,7 +568,7 @@ class RidgeDock extends StatelessWidget {
                         ],
                       ),
                       height: lerpDouble(_expandedHeight, 48, t)!,
-                      radius: lerpDouble(22, 24, t)!,
+                      radius: lerpDouble(_radius, 24, t)!,
                     ),
                   ),
                   SizedBox(width: gap * (1 - t)),

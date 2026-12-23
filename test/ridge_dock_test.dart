@@ -1,7 +1,10 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:ridge/ui/ridge_components.dart';
 import 'package:ridge/ui/ridge_navigation.dart';
 import 'package:ridge/theme/ridge_theme.dart';
+
+import 'gallery/gallery.dart';
 
 Future<void> scrollableDock(
   WidgetTester tester, {
@@ -45,6 +48,8 @@ Future<void> scrollableDock(
 }
 
 void main() {
+  setUpAll(loadGalleryFonts);
+
   testWidgets(
     'five dock destinations fit a narrow phone and preserve shell indexes',
     (tester) async {
@@ -71,7 +76,7 @@ void main() {
           ),
         ),
       );
-      final labels = ['Today', 'Schedule', 'Amathuba', 'Hub', 'Campus'];
+      final labels = ['Home', 'Schedule', 'Amathuba', 'Hub', 'Campus'];
       for (var i = 1; i < labels.length; i++) {
         expect(
           tester.getCenter(find.text(labels[i])).dx,
@@ -84,7 +89,7 @@ void main() {
       await tester.tap(find.text('Hub'));
       await tester.pumpAndSettle();
       expect(index, 3);
-      await tester.tap(find.text('Today'));
+      await tester.tap(find.text('Home'));
       await tester.pumpAndSettle();
       expect(index, 0);
       await tester.tap(find.bySemanticsLabel('Search'));
@@ -93,6 +98,37 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+
+  for (final (index, end) in [(0, 'first'), (2, 'last')]) {
+    testWidgets('the highlight follows the round corners at the $end tab', (
+      tester,
+    ) async {
+      await scrollableDock(tester, index: index);
+      final glass = find.byType(BackdropFilter).first;
+      final pill = find.descendant(
+        of: find.byType(AnimatedPositioned),
+        matching: find.byType(DecoratedBox),
+      );
+      BorderRadius corners(Finder box) =>
+          (tester.widget<DecoratedBox>(box).decoration as BoxDecoration)
+                  .borderRadius!
+              as BorderRadius;
+      final dock = tester.getRect(glass);
+      final light = tester.getRect(pill);
+      final gap = light.top - dock.top;
+      expect(gap, greaterThan(0));
+      expect(dock.bottom - light.bottom, moreOrLessEquals(gap));
+      expect(
+        index == 0 ? light.left - dock.left : dock.right - light.right,
+        moreOrLessEquals(gap, epsilon: .01),
+      );
+      // Corners with one centre keep the gap the same all the way round.
+      final outer = corners(
+        find.descendant(of: glass, matching: find.byType(DecoratedBox)),
+      );
+      expect(corners(pill).topLeft.x, outer.topLeft.x - gap);
+    });
+  }
 
   testWidgets('scrolling collapses the dock and upward scrolling restores it', (
     tester,
@@ -114,10 +150,7 @@ void main() {
     expect(tester.getSize(glass), const Size(160, 48));
     expect(tester.getRect(find.byType(ListView)), viewport);
     expect(find.bySemanticsLabel('Search'), findsNothing);
-    expect(
-      find.bySemanticsLabel('Show navigation, Today selected'),
-      findsOneWidget,
-    );
+    expect(find.bySemanticsLabel('Show menu, Home selected'), findsOneWidget);
 
     await tester.drag(find.byType(ListView), const Offset(0, 60));
     await tester.pumpAndSettle();
@@ -132,9 +165,9 @@ void main() {
     await scrollableDock(tester);
     await tester.drag(find.byType(ListView), const Offset(0, -150));
     await tester.pumpAndSettle();
-    await tester.tap(find.bySemanticsLabel('Show navigation, Today selected'));
+    await tester.tap(find.bySemanticsLabel('Show menu, Home selected'));
     await tester.pumpAndSettle();
-    for (final label in ['Today', 'Schedule', 'Amathuba', 'Hub', 'Campus']) {
+    for (final label in ['Home', 'Schedule', 'Amathuba', 'Hub', 'Campus']) {
       expect(find.bySemanticsLabel(label), findsOneWidget);
     }
     expect(tester.takeException(), isNull);
@@ -211,4 +244,74 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+
+  for (final width in [
+    320.0,
+    340.0,
+    360.0,
+    390.0,
+    412.0,
+    600.0,
+    840.0,
+    1280.0,
+  ]) {
+    testWidgets('every label has air in the highlight, $width wide', (
+      tester,
+    ) async {
+      for (final text in [1.0, 1.3, 2.0]) {
+        double? size;
+        final places = <double>{};
+        for (final MapEntry(key: i, value: tab)
+            in RidgeDock.shellDestinations.asMap().entries) {
+          await pumpGallery(
+            tester,
+            Scaffold(
+              body: Align(
+                alignment: Alignment.bottomCenter,
+                child: RidgeDock(
+                  index: tab.index,
+                  onSelect: (_) {},
+                  onSearch: () {},
+                ),
+              ),
+            ),
+            size: Size(width, 700),
+            textScale: text,
+          );
+          final reason = '${tab.label} at $text';
+          final pill = tester.getRect(
+            find.descendant(
+              of: find.byType(AnimatedPositioned),
+              matching: find.byType(DecoratedBox),
+            ),
+          );
+          final label = tester.getRect(find.text(tab.label));
+          expect(label.left - pill.left, greaterThan(5.5), reason: reason);
+          expect(pill.right - label.right, greaterThan(5.5), reason: reason);
+          expect(pill.bottom - label.bottom, greaterThan(4), reason: reason);
+          // All of one size, and none of them moves when another is chosen.
+          expect(label.height, closeTo(size ??= label.height, .01));
+          places.add(tester.getCenter(find.text('Hub')).dx.roundToDouble());
+          final target = find.ancestor(
+            of: find.text(tab.label),
+            matching: find.byType(RidgePress),
+          );
+          expect(tester.getSize(target).width, greaterThanOrEqualTo(44));
+          if (i > 0) {
+            expect(
+              label.left -
+                  tester
+                      .getRect(
+                        find.text(RidgeDock.shellDestinations[i - 1].label),
+                      )
+                      .right,
+              greaterThan(6),
+              reason: reason,
+            );
+          }
+        }
+        expect(places, hasLength(1));
+      }
+    });
+  }
 }

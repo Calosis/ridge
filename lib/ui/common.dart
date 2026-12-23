@@ -1,89 +1,111 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:phosphor_icons/phosphor_icons.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../api/documents/public_documents.dart';
+import '../api/documents/public_pages.dart';
 import '../app/campus_store.dart';
+import '../core/screen_privacy.dart';
 import '../theme/ridge_theme.dart';
 import 'ridge_components.dart';
+import 'ridge_viewer.dart';
+import 'uct_page.dart';
 
-const navy = RidgeColors.peakNavy;
-const mint = Color(0xFFC6DECF);
-const orange = Color(0xFFDA7B46);
+/// Hosts whose links belong to an app on the phone: a chat, a call, or the way
+/// there. Without that app they open over Ridge like any other page.
+const _appHosts = {
+  'wa.me',
+  'chat.whatsapp.com',
+  'api.whatsapp.com',
+  't.me',
+  'teams.microsoft.com',
+  'teams.live.com',
+  'meet.google.com',
+  'maps.google.com',
+  'maps.app.goo.gl',
+  'maps.apple.com',
+};
 
-Future<void> openLink(BuildContext context, String value) async {
-  try {
-    final uri = Uri.parse(value);
-    if (!['https', 'tel', 'mailto', 'sms', 'geo'].contains(uri.scheme)) {
-      throw const FormatException();
+bool linkBelongsToApp(Uri uri) =>
+    _appHosts.contains(uri.host) ||
+    uri.host == 'zoom.us' ||
+    uri.host.endsWith('.zoom.us') ||
+    ((uri.host == 'www.google.com' || uri.host == 'google.com') &&
+        uri.path.startsWith('/maps'));
+
+/// Whether [openLink] leads out of Ridge: to a web page over it, or to another
+/// app. That is what the arrow pointing out says, and nothing else has one.
+bool linkLeaves(Uri link) =>
+    !PublicDocuments.has(link) && !PublicPages.has(link);
+
+/// Opens an address without leaving Ridge.
+///
+/// A picture, a document or a page that UCT publishes for everybody shows in
+/// Ridge itself, see `RidgeViewer` and `UctPage`; [title] is what it is called
+/// there. Any other web page opens over Ridge, with a cross that leads straight
+/// back. Phone numbers, mail addresses, chats, calls and maps open in their own
+/// app.
+///
+/// [outside] is for a student who asked for their browser. [asPage] is for what
+/// Ridge tried and could not show: its address as a web page over Ridge.
+Future<void> openLink(
+  BuildContext context,
+  String value, {
+  String? title,
+  bool outside = false,
+  bool asPage = false,
+}) async {
+  final uri = Uri.tryParse(value);
+  if (uri != null && !outside && !asPage) {
+    if (PublicDocuments.has(uri)) {
+      return RidgeViewer.openPublic(context, uri, title: title);
     }
-    if (!await launchUrl(uri, mode: LaunchMode.externalApplication)) {
+    if (PublicPages.has(uri)) return UctPage.open(context, uri, title: title);
+  }
+
+  // Time on that page is not time away from Ridge.
+  ScreenPrivacy.instance.openedOutside();
+  try {
+    if (uri == null ||
+        !['https', 'tel', 'mailto', 'sms', 'geo'].contains(uri.scheme) ||
+        !await _launch(uri, outside: outside)) {
       throw const FormatException();
     }
   } catch (_) {
-    if (context.mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text(
-            'Could not open this link. Please check that a browser or dialler is available.',
-          ),
-        ),
-      );
+    ScreenPrivacy.instance.openedOutside(false);
+    if (!context.mounted) return;
+    showRidgeToast(context, switch (uri?.scheme) {
+      'tel' => 'This phone can’t make calls. The number is ${uri!.path}.',
+      'sms' => 'This phone can’t send an SMS. The number is ${uri!.path}.',
+      'mailto' => 'Your mail app didn’t open. The address is ${uri!.path}.',
+      _ => 'The page didn’t open. Check that this phone has a browser.',
+    }, icon: PhosphorIconsRegular.warningCircle);
+  }
+}
+
+Future<bool> _launch(Uri uri, {required bool outside}) async {
+  if (uri.scheme != 'https' || outside) {
+    return launchUrl(uri, mode: LaunchMode.externalApplication);
+  }
+  if (linkBelongsToApp(uri)) {
+    try {
+      if (await launchUrl(
+        uri,
+        mode: LaunchMode.externalNonBrowserApplication,
+      )) {
+        return true;
+      }
+    } catch (_) {
+      // That app is not on this phone.
     }
   }
+  return launchUrl(uri, mode: LaunchMode.inAppBrowserView);
 }
 
 String shortDate(DateTime value) =>
     '${value.day} ${const ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][value.month - 1]} ${value.year}';
 
-class PageBody extends StatelessWidget {
-  const PageBody({super.key, required this.children});
-
-  final List<Widget> children;
-
-  @override
-  Widget build(BuildContext context) => ListView.builder(
-    padding: const EdgeInsets.fromLTRB(16, 20, 16, 40),
-    itemCount: children.length,
-    itemBuilder: (context, index) => Center(
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 1100),
-        child: RidgeEntrance(
-          key: ValueKey((
-            index,
-            children[index].runtimeType,
-            children[index].key,
-          )),
-          order: index,
-          child: SizedBox(width: double.infinity, child: children[index]),
-        ),
-      ),
-    ),
-  );
-}
-
-class SectionTitle extends StatelessWidget {
-  const SectionTitle(this.title, {super.key, this.trailing});
-
-  final String title;
-  final Widget? trailing;
-
-  @override
-  Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.only(top: 28, bottom: 14),
-    child: Row(
-      children: [
-        Expanded(
-          child: Text(
-            title,
-            style: Theme.of(context).textTheme.titleLarge
-                ?.copyWith(fontWeight: FontWeight.w700),
-          ),
-        ),
-        ?trailing,
-      ],
-    ),
-  );
-}
-
+/// Saves a place, route or service, or removes it from Saved.
 class FavoriteButton extends StatelessWidget {
   const FavoriteButton({super.key, required this.store, required this.id});
 
@@ -93,44 +115,48 @@ class FavoriteButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: store,
-    builder: (context, _) => IconButton(
-      tooltip: store.isFavorite(id) ? 'Remove from saved' : 'Save',
-      onPressed: () => store.toggleFavorite(id),
-      icon: Icon(
-        store.isFavorite(id)
-            ? Icons.bookmark_rounded
-            : Icons.bookmark_border_rounded,
-      ),
-    ),
+    builder: (context, _) {
+      final saved = store.isFavorite(id);
+      final label = saved ? 'Remove from saved' : 'Save';
+      return MergeSemantics(
+        child: Tooltip(
+          message: label,
+          child: RidgePress(
+            label: label,
+            haptic: true,
+            depth: .88,
+            focusRadius: 22,
+            onTap: () => store.toggleFavorite(id),
+            child: SizedBox.square(
+              dimension: 44,
+              child: AnimatedSwitcher(
+                duration: context.reduceMotion
+                    ? Duration.zero
+                    : RidgeMotion.standard,
+                switchInCurve: RidgeMotion.settle,
+                switchOutCurve: const Interval(.6, 1),
+                transitionBuilder: (child, animation) => ScaleTransition(
+                  scale: Tween(begin: .6, end: 1.0).animate(animation),
+                  child: FadeTransition(
+                    opacity: animation.drive(
+                      Animatable.fromCallback((t) => t.clamp(0.0, 1.0)),
+                    ),
+                    child: child,
+                  ),
+                ),
+                child: Icon(
+                  saved
+                      ? PhosphorIconsFill.bookmarkSimple
+                      : PhosphorIconsRegular.bookmarkSimple,
+                  key: ValueKey(saved),
+                  size: 21,
+                  color: saved ? context.rc.link : context.rc.ink2,
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+    },
   );
-}
-
-class Notice extends StatelessWidget {
-  const Notice(this.text, {super.key, this.icon = Icons.info_outline_rounded});
-
-  final String text;
-  final IconData icon;
-
-  @override
-  Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.only(bottom: 16),
-    child: RidgeNote(text),
-  );
-}
-
-class EmptyState extends StatelessWidget {
-  const EmptyState({
-    super.key,
-    required this.title,
-    required this.message,
-    this.icon = Icons.search_off_rounded,
-  });
-
-  final String title;
-  final String message;
-  final IconData icon;
-
-  @override
-  Widget build(BuildContext context) =>
-      RidgeEmpty(title: title, message: message);
 }

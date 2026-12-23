@@ -1,34 +1,47 @@
 import 'package:cupertino_ui/cupertino_ui.dart';
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../theme/ridge_theme.dart';
 import 'ridge_components.dart';
+import 'ridge_date_picker.dart' show pickerIsWide;
 
 Future<TimeOfDay?> showRidgeTimePicker({
   required BuildContext context,
   required TimeOfDay initialTime,
-}) => showModalBottomSheet<TimeOfDay>(
-  context: context,
-  isScrollControlled: true,
-  useSafeArea: true,
-  showDragHandle: true,
-  backgroundColor: context.rc.canvas,
-  constraints: Theme.of(context).platform == TargetPlatform.android
-      ? null
-      : const BoxConstraints(maxWidth: 480),
-  sheetAnimationStyle: context.reduceMotion
-      ? AnimationStyle.noAnimation
-      : const AnimationStyle(
-          duration: RidgeMotion.standard,
-          reverseDuration: RidgeMotion.exit,
-        ),
-  builder: (_) => _TimePicker(initialTime: initialTime),
-);
+}) {
+  var time = initialTime;
+  Widget confirm(BuildContext sheet) => RidgeButton(
+    label: 'Set time',
+    expand: true,
+    onPressed: () => Navigator.pop(sheet, time),
+  );
+  return showRidgeSheet<TimeOfDay>(
+    context,
+    title: 'Choose a time',
+    subtitle: '24-hour clock',
+    builder: (sheet) => _TimePicker(
+      initialTime: initialTime,
+      onChanged: (value) => time = value,
+      beside: confirm(sheet),
+    ),
+    footer: (sheet) =>
+        pickerIsWide(sheet) ? const SizedBox.shrink() : confirm(sheet),
+  );
+}
 
 class _TimePicker extends StatefulWidget {
-  const _TimePicker({required this.initialTime});
+  const _TimePicker({
+    required this.initialTime,
+    required this.onChanged,
+    required this.beside,
+  });
 
   final TimeOfDay initialTime;
+  final ValueChanged<TimeOfDay> onChanged;
+
+  /// Shown next to the wheels when [pickerIsWide].
+  final Widget beside;
 
   @override
   State<_TimePicker> createState() => _TimePickerState();
@@ -39,6 +52,9 @@ class _TimePickerState extends State<_TimePicker> {
   late final hours = FixedExtentScrollController(initialItem: time.hour);
   late final minutes = FixedExtentScrollController(initialItem: time.minute);
 
+  /// Keeps the wheels where they are when the device turns.
+  final _wheels = GlobalKey();
+
   @override
   void dispose() {
     hours.dispose();
@@ -46,96 +62,104 @@ class _TimePickerState extends State<_TimePicker> {
     super.dispose();
   }
 
-  Widget wheel(
-    String label,
-    int count,
-    FixedExtentScrollController controller,
-    ValueChanged<int> changed,
-  ) => Expanded(
-    child: Column(
+  void _set({int? hour, int? minute}) {
+    HapticFeedback.selectionClick();
+    time = time.replacing(hour: hour, minute: minute);
+    widget.onChanged(time);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.rc;
+    final scale = MediaQuery.textScalerOf(context).clamp(maxScaleFactor: 1.5);
+    final row = scale.scale(30) + 22;
+    Widget wheel(
+      String label,
+      int count,
+      FixedExtentScrollController controller,
+      ValueChanged<int> changed,
+    ) => Expanded(
+      child: Semantics(
+        label: label,
+        child: CupertinoPicker(
+          scrollController: controller,
+          itemExtent: row,
+          squeeze: 1.05,
+          diameterRatio: 1.6,
+          looping: true,
+          selectionOverlay: const SizedBox.shrink(),
+          onSelectedItemChanged: changed,
+          children: [
+            for (var i = 0; i < count; i++)
+              Center(
+                child: Text(
+                  i.toString().padLeft(2, '0'),
+                  textScaler: scale,
+                  style: context.type.figure(30, tabular: true),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+
+    final beside = pickerIsWide(context);
+    final wheels = Column(
+      key: _wheels,
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Text(label, style: TextStyle(fontSize: 13, color: context.rc.ink2)),
-        const SizedBox(height: 8),
-        Expanded(
-          child: CupertinoPicker(
-            scrollController: controller,
-            itemExtent: 48 + (MediaQuery.textScalerOf(context).scale(20) - 20),
-            onSelectedItemChanged: changed,
-            selectionOverlay: CupertinoPickerDefaultSelectionOverlay(
-              background: context.rc.primary.withValues(alpha: .07),
-            ),
+        ExcludeSemantics(
+          child: Row(
             children: [
-              for (var i = 0; i < count; i++)
-                Center(
-                  child: Text(
-                    i.toString().padLeft(2, '0'),
-                    style: TextStyle(fontSize: 24, color: context.rc.ink),
-                  ),
+              for (final label in ['Hour', 'Minute'])
+                Expanded(
+                  child: Center(child: Text(label, style: context.type.meta)),
                 ),
             ],
           ),
         ),
-      ],
-    ),
-  );
-
-  @override
-  Widget build(BuildContext context) => SafeArea(
-    top: false,
-    child: SingleChildScrollView(
-      padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(
+        const SizedBox(height: 6),
+        SizedBox(
+          height: row * (beside ? 3.4 : 4.4),
+          child: Stack(
+            alignment: Alignment.center,
             children: [
-              Expanded(
-                child: Text('Choose a time', style: RidgeType.display(28)),
+              Container(
+                height: row,
+                decoration: ShapeDecoration(
+                  color: context.isNight ? c.surface : c.sunk,
+                  shape: ridgeShape(RidgeRadius.control),
+                ),
               ),
-              IconButton(
-                tooltip: 'Close time picker',
-                onPressed: () => Navigator.pop(context),
-                icon: const Icon(Icons.close_rounded, size: 21),
+              Row(
+                children: [
+                  wheel('Hour', 24, hours, (value) => _set(hour: value)),
+                  wheel('Minute', 60, minutes, (value) => _set(minute: value)),
+                ],
+              ),
+              IgnorePointer(
+                child: ExcludeSemantics(
+                  child: Text(
+                    ':',
+                    textScaler: scale,
+                    style: context.type.figure(30),
+                  ),
+                ),
               ),
             ],
           ),
-          Text(
-            '24-hour time · SAST',
-            style: TextStyle(fontSize: 14, color: context.rc.ink2),
-          ),
-          const SizedBox(height: 24),
-          SizedBox(
-            height: 240 + (MediaQuery.textScalerOf(context).scale(24) - 24) * 3,
-            child: Row(
-              children: [
-                wheel(
-                  'Hour',
-                  24,
-                  hours,
-                  (value) => setState(
-                    () => time = TimeOfDay(hour: value, minute: time.minute),
-                  ),
-                ),
-                const SizedBox(width: 16),
-                wheel(
-                  'Minute',
-                  60,
-                  minutes,
-                  (value) => setState(
-                    () => time = TimeOfDay(hour: time.hour, minute: value),
-                  ),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 24),
-          RidgeButton(
-            label: 'Set time',
-            onPressed: () => Navigator.pop(context, time),
-          ),
-        ],
-      ),
-    ),
-  );
+        ),
+      ],
+    );
+    if (!beside) return wheels;
+
+    return Row(
+      children: [
+        Expanded(flex: 8, child: wheels),
+        const SizedBox(width: RidgeSpace.xl),
+        Expanded(flex: 5, child: widget.beside),
+      ],
+    );
+  }
 }

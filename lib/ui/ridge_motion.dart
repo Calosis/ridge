@@ -42,11 +42,15 @@ class RidgeEntrance extends StatefulWidget {
     required this.child,
     this.order = 0,
     this.replay = 0,
+    this.settled = false,
   });
 
   final Widget child;
   final int order;
   final Object replay;
+
+  /// Already there when it is first built, such as a row somebody scrolls to.
+  final bool settled;
 
   @override
   State<RidgeEntrance> createState() => _RidgeEntranceState();
@@ -80,6 +84,8 @@ class _RidgeEntranceState extends State<RidgeEntrance>
       controller.value = 0;
     } else if (immediate) {
       controller.stop();
+      controller.value = 1;
+    } else if (widget.settled && revision == -1) {
       controller.value = 1;
     } else if (!active || nextRevision != revision) {
       _play();
@@ -135,7 +141,39 @@ class _RidgeEntranceState extends State<RidgeEntrance>
 }
 
 /// Reusable for eager columns and lazy slivers. Nested reveals don't double up.
-List<Widget> ridgeCascade(List<Widget> children, {Object replay = 0}) => [
-  for (var i = 0; i < children.length; i++)
-    RidgeEntrance(order: i, replay: replay, child: children[i]),
+List<Widget> ridgeCascade(List<Widget> children) => [
+  for (final (i, child) in children.indexed)
+    RidgeEntrance(order: i, child: child),
 ];
+
+/// Grows and shrinks with its child. Without motion the child is laid out
+/// plainly: an [AnimatedSize] of no duration changes during its own layout,
+/// which Flutter does not allow.
+class RidgeResize extends StatelessWidget {
+  const RidgeResize({
+    super.key,
+    this.duration = RidgeMotion.standard,
+    this.curve = RidgeMotion.curve,
+    this.alignment = Alignment.topCenter,
+    this.clipBehavior = Clip.hardEdge,
+    required this.child,
+  });
+
+  final Duration duration;
+  final Curve curve;
+  final AlignmentGeometry alignment;
+  final Clip clipBehavior;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) =>
+      context.reduceMotion || duration == Duration.zero
+      ? child
+      : AnimatedSize(
+          duration: duration,
+          curve: curve,
+          alignment: alignment,
+          clipBehavior: clipBehavior,
+          child: child,
+        );
+}

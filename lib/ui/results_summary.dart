@@ -1,230 +1,219 @@
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../data/portal/student_models.dart';
+import '../data/study/uct_marks.dart';
 import '../theme/ridge_theme.dart';
 import 'ridge_components.dart';
 
-String resultBand(double grade) => grade >= 75
-    ? 'First'
-    : grade >= 70
-    ? 'Upper second'
-    : grade >= 60
-    ? 'Lower second'
-    : grade >= 50
-    ? 'Third'
-    : 'Fail';
+/// The class of a course mark, in short. The edges and their official source
+/// are in [UctClass].
+String resultBand(double grade) => switch (UctClass.of(grade)) {
+  UctClass.first => 'First',
+  UctClass.upperSecond => 'Upper second',
+  UctClass.lowerSecond => 'Lower second',
+  UctClass.third => 'Third',
+  UctClass.fail => 'Fail',
+};
 
 double? numericGrade(String grade) =>
     double.tryParse(grade.replaceAll('%', '').trim());
 
+/// One year at a glance: a ring filled to the average, in the courses' colours.
+///
+/// The average counts numeric marks only and gives each course the same
+/// weight, so it says so. UCT classifies courses, not this average, so the
+/// class it would fall in stays small and is called a range. Nothing is drawn
+/// without a numeric mark.
 class ResultsSummary extends StatelessWidget {
   const ResultsSummary({super.key, required this.results});
 
   final List<CourseResult> results;
 
-  @override
-  Widget build(BuildContext context) {
-    final grades = results
-        .map((r) => numericGrade(r.finalGrade))
-        .whereType<double>()
-        .toList();
-    if (grades.isEmpty) return const SizedBox.shrink();
-
-    final average = grades.reduce((a, b) => a + b) / grades.length;
-    final c = context.rc;
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 16),
-      child: RidgeEntrance(
-        child: ResultsAverageCard(
-          label: 'Average so far',
-          value: '${average.round()}',
-          qualifier: '${resultBand(average)} average',
-          caption:
-              '${grades.length} of ${results.length} courses released · unweighted',
-          indicators: [
-            for (final result in results)
-              numericGrade(result.finalGrade) == null
-                  ? c.onPrimary.withValues(alpha: .2)
-                  : c.course(result.code),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class ResultsAverageCard extends StatelessWidget {
-  const ResultsAverageCard({
-    super.key,
-    required this.label,
-    required this.value,
-    required this.caption,
-    this.qualifier,
-    this.indicators = const [],
-    this.valueSize = 72,
-  });
-
-  final String label;
-  final String value;
-  final String caption;
-  final String? qualifier;
-  final List<Color> indicators;
-  final double valueSize;
+  /// Where the average falls, worded so that it does not read as a result.
+  static String _range(double average) => switch (resultBand(average)) {
+    'First' => 'First-class range',
+    'Third' => 'Third-class range',
+    'Fail' => 'Below a pass',
+    final band => '$band range',
+  };
 
   @override
   Widget build(BuildContext context) {
-    final colors = context.rc;
-    final secondaryInk = colors.onPrimary.withValues(alpha: .75);
-    return RidgeCard(
-      color: colors.primary,
-      padding: const EdgeInsets.all(22),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Text(label, style: TextStyle(fontSize: 13, color: secondaryInk)),
-          const SizedBox(height: 8),
-          Wrap(
-            crossAxisAlignment: WrapCrossAlignment.end,
-            spacing: 14,
+    final marks = [for (final r in results) ?numericGrade(r.finalGrade)];
+    if (marks.isEmpty) return const SizedBox.shrink();
+
+    final average = marks.reduce((a, b) => a + b) / marks.length;
+    // Cut, not rounded: 74.96 must not read as 75 beside "Upper second".
+    final shown = (average * 10).floorToDouble() / 10;
+    final decimals = shown == shown.roundToDouble() ? 0 : 1;
+    final pending = results.where((r) => r.finalGrade.isEmpty).length;
+    final basis = marks.length == 1
+        ? 'Of 1 mark'
+        : 'Of ${marks.length} marks, all counted equally';
+    final waiting = pending == 0 ? null : '$pending not released yet';
+
+    return MergeSemantics(
+      child: LayoutBuilder(
+        builder: (context, box) {
+          final scale = MediaQuery.textScalerOf(context).scale(1);
+          final beside = box.maxWidth / scale >= 300;
+          final dial = MarkDial(
+            results: results,
+            size: beside ? 150 : 172,
+            child: MediaQuery.withClampedTextScaling(
+              maxScaleFactor: 1.2,
+              child: RidgeCount(shown, size: 42, decimals: decimals),
+            ),
+          );
+          final words = Column(
+            crossAxisAlignment: beside
+                ? CrossAxisAlignment.start
+                : CrossAxisAlignment.center,
             children: [
-              Text(
-                value,
-                style: RidgeType.display(valueSize, color: colors.onPrimary),
-              ),
-              if (qualifier != null)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 5),
-                  child: Text(
-                    qualifier!,
-                    style: TextStyle(color: colors.onPrimary, fontSize: 14),
-                  ),
+              Text('Average', style: context.type.heading),
+              const SizedBox(height: RidgeSpace.xs),
+              for (final line in [basis, _range(average), ?waiting])
+                Text(
+                  line,
+                  textAlign: beside ? TextAlign.start : TextAlign.center,
+                  style: context.type.meta,
                 ),
             ],
-          ),
-          if (indicators.isNotEmpty) ...[
-            const SizedBox(height: 16),
-            ExcludeSemantics(
-              child: Row(
-                children: [
-                  for (final color in indicators)
-                    Expanded(
-                      child: Container(
-                        height: 6,
-                        margin: const EdgeInsets.only(right: 4),
-                        decoration: BoxDecoration(
-                          borderRadius: BorderRadius.circular(5),
-                          color: color,
-                        ),
-                      ),
-                    ),
-                ],
-              ),
-            ),
-          ],
-          const SizedBox(height: 10),
-          Text(caption, style: TextStyle(fontSize: 12, color: secondaryInk)),
-        ],
+          );
+          return beside
+              ? Row(
+                  children: [
+                    dial,
+                    const SizedBox(width: RidgeSpace.xl),
+                    Expanded(child: words),
+                  ],
+                )
+              : Column(
+                  children: [
+                    dial,
+                    const SizedBox(height: RidgeSpace.l),
+                    SizedBox(width: double.infinity, child: words),
+                  ],
+                );
+        },
       ),
     );
   }
 }
 
-class GradeRing extends StatelessWidget {
-  const GradeRing({super.key, required this.result});
-
-  final CourseResult result;
-
-  @override
-  Widget build(BuildContext context) {
-    final grade = numericGrade(result.finalGrade);
-    return PercentageRing(
-      percentage: grade,
-      label: grade == null ? '–' : '${grade.round()}',
-      color: context.rc.course(result.code),
-    );
-  }
-}
-
-class PercentageRing extends StatelessWidget {
-  const PercentageRing({
+/// A ring filled as far as the average. Every mark is a stretch of it in the
+/// course's pigment, as long as what it adds to the average, so the coloured
+/// part always ends at the number in the middle. It fills once, clockwise from
+/// the top, and then stays still.
+class MarkDial extends StatelessWidget {
+  const MarkDial({
     super.key,
-    required this.percentage,
-    required this.label,
-    required this.color,
-    this.size = 48,
+    required this.results,
+    required this.child,
+    this.size = 150,
   });
 
-  final double? percentage;
-  final String label;
-  final Color color;
+  final List<CourseResult> results;
+  final Widget child;
   final double size;
 
   @override
-  Widget build(BuildContext context) => TweenAnimationBuilder<double>(
-    tween: Tween(begin: 0, end: (percentage ?? 0) / 100),
-    duration: context.reduceMotion
-        ? Duration.zero
-        : const Duration(milliseconds: 650),
-    curve: RidgeMotion.enter,
-    builder: (context, value, _) => SizedBox.square(
-      dimension: size,
-      child: CustomPaint(
-        painter: _RingPainter(
-          value,
-          color,
-          context.rc.line,
-          percentage == null,
-        ),
-        child: Padding(
-          padding: const EdgeInsets.all(8),
-          child: FittedBox(
-            fit: BoxFit.scaleDown,
-            child: Text(label, style: RidgeType.display(17)),
+  Widget build(BuildContext context) {
+    final c = context.rc;
+    final parts = [
+      for (final result in results)
+        if (numericGrade(result.finalGrade) case final mark?)
+          (mark: mark.clamp(0, 100).toDouble(), color: c.course(result.code)),
+    ];
+    return RepaintBoundary(
+      child: SizedBox.square(
+        dimension: size,
+        child: TweenAnimationBuilder<double>(
+          key: ValueKey(Object.hashAll(results)),
+          tween: Tween(begin: 0, end: 1),
+          duration: context.reduceMotion
+              ? Duration.zero
+              : const Duration(milliseconds: 1200),
+          builder: (context, t, child) => CustomPaint(
+            painter: _DialPainter(t, parts, context.isNight ? c.line : c.sunk),
+            child: child,
           ),
+          child: Center(child: child),
         ),
       ),
-    ),
-  );
+    );
+  }
 }
 
-class _RingPainter extends CustomPainter {
-  const _RingPainter(this.value, this.color, this.track, this.pending);
+typedef _Part = ({double mark, Color color});
 
-  final double value;
-  final Color color;
+class _DialPainter extends CustomPainter {
+  const _DialPainter(this.t, this.parts, this.track);
+
+  final double t;
+  final List<_Part> parts;
   final Color track;
-  final bool pending;
 
   @override
-  void paint(Canvas c, Size size) {
-    final rect = (Offset.zero & size).deflate(4);
-    final p = Paint()
+  void paint(Canvas canvas, Size size) {
+    final stroke = size.width * .085;
+    final rect = (Offset.zero & size).deflate(stroke / 2);
+    final radius = rect.width / 2;
+    final pen = Paint()
       ..style = PaintingStyle.stroke
-      ..strokeWidth = 3
-      ..strokeCap = StrokeCap.round
+      ..strokeWidth = stroke
       ..color = track;
-    if (pending) {
-      for (var i = 0; i < 20; i++) {
-        c.drawArc(rect, i * math.pi / 10, .07, false, p);
+    canvas.drawCircle(rect.center, radius, pen);
+
+    final sum = parts.fold(0.0, (sum, part) => sum + part.mark);
+    if (sum <= 0) return;
+    // The two round ends belong to the filled part, so they come off its
+    // length: the ring must not look fuller than the average is.
+    final cap = stroke / 2 / radius;
+    const top = -math.pi / 2;
+    final filled = math.max(
+      math.pi * 2 * sum / (parts.length * 100) - cap * 2,
+      0.0,
+    );
+    final reached = filled * RidgeMotion.enter.transform(t);
+    if (reached <= 0) return;
+
+    void end(double angle, Color color) => canvas.drawCircle(
+      rect.center + Offset.fromDirection(angle, radius),
+      stroke / 2,
+      Paint()..color = color,
+    );
+
+    final gap = 2.5 / radius;
+    final begin = top + cap;
+    var from = 0.0;
+    final shown = parts.where((part) => part.mark > 0).toList();
+    end(begin, shown.first.color);
+    for (final (index, part) in shown.indexed) {
+      final to = from + filled * part.mark / sum;
+      final last = index == shown.length - 1;
+      final until = math.min(reached, last ? to : to - gap);
+      if (until > from) {
+        canvas.drawArc(
+          rect,
+          begin + from,
+          until - from,
+          false,
+          pen..color = part.color,
+        );
       }
-    } else {
-      c.drawOval(rect, p);
-      c.drawArc(
-        rect,
-        -math.pi / 2,
-        2 * math.pi * value.clamp(0, 1),
-        false,
-        p..color = color,
-      );
+      if (reached <= to || last) {
+        end(begin + math.max(until, from), part.color);
+        break;
+      }
+      from = to;
     }
   }
 
   @override
-  bool shouldRepaint(covariant _RingPainter old) =>
-      old.value != value ||
-      old.color != color ||
-      old.track != track ||
-      old.pending != pending;
+  bool shouldRepaint(covariant _DialPainter old) =>
+      old.t != t || old.track != track || !listEquals(old.parts, parts);
 }

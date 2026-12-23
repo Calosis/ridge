@@ -3,6 +3,9 @@ import 'package:material_ui/material_ui.dart';
 import '../theme/ridge_theme.dart';
 
 /// Content-shaped placeholders share a single moving sheen per loading region.
+///
+/// The sheen is light passing over the blocks. It never repaints them, so
+/// cards and blocks inside the region keep their own colours.
 class RidgeSkeleton extends StatefulWidget {
   const RidgeSkeleton({super.key, required this.child});
 
@@ -16,7 +19,7 @@ class _RidgeSkeletonState extends State<RidgeSkeleton>
     with SingleTickerProviderStateMixin {
   late final controller = AnimationController(
     vsync: this,
-    duration: const Duration(milliseconds: 1400),
+    duration: const Duration(milliseconds: 1700),
   );
 
   @override
@@ -24,7 +27,7 @@ class _RidgeSkeletonState extends State<RidgeSkeleton>
     super.didChangeDependencies();
     if (context.reduceMotion || !TickerMode.valuesOf(context).enabled) {
       controller.stop();
-    } else {
+    } else if (!controller.isAnimating) {
       controller.repeat();
     }
   }
@@ -36,41 +39,42 @@ class _RidgeSkeletonState extends State<RidgeSkeleton>
   }
 
   @override
-  Widget build(BuildContext context) => Semantics(
-    label: 'Loading content',
-    child: ExcludeSemantics(
-      child: RepaintBoundary(
-        child: context.reduceMotion
-            ? widget.child
-            : AnimatedBuilder(
-                animation: controller,
-                child: widget.child,
-                builder: (context, child) => ShaderMask(
-                  blendMode: BlendMode.srcATop,
-                  shaderCallback: (rect) => LinearGradient(
-                    begin: Alignment(-3 + controller.value * 6, -.3),
-                    end: Alignment(-1 + controller.value * 6, .3),
-                    colors: [
-                      context.rc.sunk,
-                      context.rc.surface,
-                      context.rc.sunk,
-                    ],
-                    stops: const [.15, .5, .85],
-                  ).createShader(rect),
-                  child: child,
+  Widget build(BuildContext context) {
+    final light = Colors.white.withValues(alpha: context.isNight ? .06 : .55);
+    final clear = Colors.white.withValues(alpha: 0);
+    return Semantics(
+      label: 'Loading',
+      child: ExcludeSemantics(
+        child: RepaintBoundary(
+          child: context.reduceMotion
+              ? widget.child
+              : AnimatedBuilder(
+                  animation: controller,
+                  child: widget.child,
+                  builder: (context, child) => ShaderMask(
+                    blendMode: BlendMode.srcATop,
+                    shaderCallback: (rect) => LinearGradient(
+                      begin: Alignment(-3 + controller.value * 6, -.3),
+                      end: Alignment(-1 + controller.value * 6, .3),
+                      colors: [clear, light, clear],
+                      stops: const [.1, .5, .9],
+                    ).createShader(rect),
+                    child: child,
+                  ),
                 ),
-              ),
+        ),
       ),
-    ),
-  );
+    );
+  }
 }
 
+/// One line of text, one glyph or one figure that has not arrived yet.
 class SkeletonBlock extends StatelessWidget {
   const SkeletonBlock({
     super.key,
     this.width,
     this.height = 12,
-    this.radius = 6,
+    this.radius = RidgeRadius.tag,
   });
 
   final double? width;
@@ -82,7 +86,7 @@ class SkeletonBlock extends StatelessWidget {
     width: width,
     height: height,
     decoration: BoxDecoration(
-      color: context.rc.sunk,
+      color: context.rc.neutralFill,
       borderRadius: BorderRadius.circular(radius),
     ),
   );
@@ -97,34 +101,34 @@ class RidgeLoadingCards extends StatelessWidget {
   @override
   Widget build(BuildContext context) => RidgeSkeleton(
     child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         for (var i = 0; i < count; i++)
           Container(
-            margin: const EdgeInsets.only(bottom: 12),
-            padding: const EdgeInsets.all(20),
-            decoration: BoxDecoration(
+            margin: const EdgeInsets.only(bottom: RidgeSpace.m),
+            padding: const EdgeInsets.all(RidgeSpace.l),
+            decoration: ShapeDecoration(
               color: context.rc.surface,
-              borderRadius: BorderRadius.circular(22),
+              shape: ridgeShape(
+                RidgeRadius.card,
+                side: BorderSide(color: context.rc.line.withValues(alpha: .6)),
+              ),
             ),
-            child: const Column(
+            child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                FractionallySizedBox(
-                  widthFactor: .35,
-                  child: SkeletonBlock(height: 10),
-                ),
-                SizedBox(height: 18),
-                FractionallySizedBox(
-                  widthFactor: .8,
-                  child: SkeletonBlock(height: 20),
-                ),
-                SizedBox(height: 10),
-                FractionallySizedBox(widthFactor: .6, child: SkeletonBlock()),
-                SizedBox(height: 22),
-                FractionallySizedBox(
-                  widthFactor: .3,
-                  child: SkeletonBlock(height: 28),
-                ),
+                // Uneven widths, like the lines they stand in for.
+                for (final (width, height, gap) in [
+                  (const [.62, .74, .52][i % 3], 16.0, 10.0),
+                  (const [.86, .58, .8][i % 3], 12.0, 18.0),
+                  (.28, 12.0, 0.0),
+                ]) ...[
+                  FractionallySizedBox(
+                    widthFactor: width,
+                    child: SkeletonBlock(height: height),
+                  ),
+                  SizedBox(height: gap),
+                ],
               ],
             ),
           ),

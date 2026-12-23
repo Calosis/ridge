@@ -15,9 +15,8 @@ class RidgeRefresh extends StatefulWidget {
     required this.onRefresh,
     required this.child,
     this.refreshing = false,
-    this.refreshLabel = 'Refreshing Today',
+    this.refreshLabel = 'Refreshing',
     this.progressPercent,
-    this.inlineFeedback = false,
   });
 
   final Future<void> Function() onRefresh;
@@ -25,9 +24,6 @@ class RidgeRefresh extends StatefulWidget {
   final bool refreshing;
   final String refreshLabel;
   final int? progressPercent;
-
-  /// The child provides its own feedback once the pull is released.
-  final bool inlineFeedback;
 
   @override
   State<RidgeRefresh> createState() => _RidgeRefreshState();
@@ -75,7 +71,7 @@ class _RidgeRefreshState extends State<RidgeRefresh> {
   }
 
   void release(PointerUpEvent event) {
-    if (event.pointer != pointer) return;
+    if (!mounted || event.pointer != pointer) return;
 
     pointer = null;
     if (isBusy) return;
@@ -87,7 +83,7 @@ class _RidgeRefreshState extends State<RidgeRefresh> {
   }
 
   void cancel(PointerCancelEvent event) {
-    if (event.pointer != pointer) return;
+    if (!mounted || event.pointer != pointer) return;
 
     pointer = null;
     if (!isBusy) {
@@ -111,8 +107,7 @@ class _RidgeRefreshState extends State<RidgeRefresh> {
       await Future.wait([
         Future.sync(widget.onRefresh),
         // Even cached responses leave enough time to see the mountain draw.
-        if (!widget.inlineFeedback)
-          Future<void>.delayed(const Duration(milliseconds: 900)),
+        Future<void>.delayed(const Duration(milliseconds: 900)),
       ]);
     } catch (error, stack) {
       FlutterError.reportError(
@@ -180,7 +175,7 @@ class _RidgeRefreshState extends State<RidgeRefresh> {
     final showRefresh =
         isBusy || (_completion != null && !context.reduceMotion);
     final pulling = distance > 12;
-    final visible = (!widget.inlineFeedback && showRefresh) || pulling;
+    final visible = showRefresh || pulling;
     final label = pulling
         ? armed
               ? 'Release to refresh'
@@ -293,19 +288,21 @@ class _RefreshBadge extends StatelessWidget {
                 child: Container(
                   padding: EdgeInsets.fromLTRB(
                     lerpDouble(24, 10, fold)!,
-                    lerpDouble(12, 5, fold)!,
+                    lerpDouble(13, 5, fold)!,
                     lerpDouble(24, 10, fold)!,
                     lerpDouble(14, 6, fold)!,
                   ),
-                  decoration: BoxDecoration(
-                    color: colors.surface,
-                    borderRadius: BorderRadius.circular(
-                      lerpDouble(22, 13, fold)!,
+                  decoration: ShapeDecoration(
+                    color: colors.raised,
+                    shape: ridgeShape(
+                      lerpDouble(RidgeRadius.card, RidgeRadius.tile, fold)!,
+                      side: BorderSide(
+                        color: colors.line.withValues(alpha: .6),
+                      ),
                     ),
-                    border: Border.all(color: colors.line),
-                    boxShadow: [
+                    shadows: [
                       BoxShadow(
-                        color: Colors.black.withValues(alpha: .12 - .04 * fold),
+                        color: colors.shadow,
                         blurRadius: 24 - 12 * fold,
                         offset: Offset(0, 6 - 3 * fold),
                       ),
@@ -317,6 +314,7 @@ class _RefreshBadge extends StatelessWidget {
                       RidgeLoader(
                         width: lerpDouble(110, 31, fold)!,
                         height: lerpDouble(32, 14, fold)!,
+                        color: colors.link,
                       ),
                       _RefreshDetail(
                         expansion: expansion,
@@ -325,9 +323,7 @@ class _RefreshBadge extends StatelessWidget {
                           child: Text(
                             label,
                             textAlign: TextAlign.center,
-                            style: TextStyle(
-                              fontSize: 12,
-                              fontWeight: FontWeight.w600,
+                            style: context.type.micro.copyWith(
                               color: colors.ink,
                             ),
                           ),
@@ -425,10 +421,11 @@ class _RefreshProgressState extends State<_RefreshProgress>
         children: [
           Text(
             '${value.round()}%',
-            style: RidgeType.mono(
-              size: lerpDouble(11, 22, widget.expansion)!,
-              color: colors.primary,
-            ).copyWith(fontWeight: FontWeight.w600),
+            style: RidgeType.figure(
+              lerpDouble(11, 22, widget.expansion)!,
+              color: colors.ink,
+              tabular: true,
+            ),
           ),
           _RefreshDetail(
             expansion: widget.expansion,
@@ -439,8 +436,9 @@ class _RefreshProgressState extends State<_RefreshProgress>
                   size: const Size(156, 5),
                   painter: _RefreshTrack(
                     value / 100,
-                    colors,
-                    reduced || widget.expansion == 0 ? null : _sheen,
+                    fill: colors.link,
+                    track: context.isNight ? colors.line : colors.sunk,
+                    sheen: reduced || widget.expansion == 0 ? null : _sheen,
                   ),
                 ),
               ),
@@ -453,42 +451,42 @@ class _RefreshProgressState extends State<_RefreshProgress>
 }
 
 class _RefreshTrack extends CustomPainter {
-  _RefreshTrack(this.progress, this.colors, this.sheen) : super(repaint: sheen);
+  _RefreshTrack(
+    this.progress, {
+    required this.fill,
+    required this.track,
+    required this.sheen,
+  }) : super(repaint: sheen);
 
   final double progress;
-  final RidgeColors colors;
+  final Color fill;
+  final Color track;
   final Animation<double>? sheen;
 
   @override
   void paint(Canvas canvas, Size size) {
-    final track = Offset.zero & size;
     final radius = Radius.circular(size.height / 2);
     canvas.drawRRect(
-      RRect.fromRectAndRadius(track, radius),
-      Paint()..color = colors.line,
+      RRect.fromRectAndRadius(Offset.zero & size, radius),
+      Paint()..color = track,
     );
     if (progress == 0) return;
 
-    final fill = RRect.fromRectAndRadius(
+    final done = RRect.fromRectAndRadius(
       Rect.fromLTWH(0, 0, size.width * progress, size.height),
       radius,
     );
-    canvas.drawRRect(
-      fill,
-      Paint()
-        ..shader = LinearGradient(colors: [colors.primary, colors.atlantic])
-            .createShader(track),
-    );
+    canvas.drawRRect(done, Paint()..color = fill);
     if (sheen case final phase?) {
       final x = (size.width + 44) * phase.value - 44;
       canvas.drawRRect(
-        fill,
+        done,
         Paint()
           ..shader = LinearGradient(
             colors: [
-              Colors.transparent,
-              Colors.white.withValues(alpha: .45),
-              Colors.transparent,
+              Colors.white.withValues(alpha: 0),
+              Colors.white.withValues(alpha: .3),
+              Colors.white.withValues(alpha: 0),
             ],
           ).createShader(Rect.fromLTWH(x, 0, 44, size.height)),
       );
@@ -496,8 +494,9 @@ class _RefreshTrack extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(covariant _RefreshTrack oldDelegate) =>
-      oldDelegate.progress != progress ||
-      oldDelegate.colors != colors ||
-      oldDelegate.sheen != sheen;
+  bool shouldRepaint(covariant _RefreshTrack old) =>
+      old.progress != progress ||
+      old.fill != fill ||
+      old.track != track ||
+      old.sheen != sheen;
 }

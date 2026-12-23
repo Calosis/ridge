@@ -4,6 +4,7 @@ import 'package:ridge/data/portal/student_models.dart';
 import 'package:ridge/features/schedule/schedule_page.dart';
 import 'package:ridge/features/safety/safety_page.dart';
 import 'package:ridge/theme/ridge_theme.dart';
+import 'package:ridge/ui/ridge_components.dart';
 import 'package:ridge/ui/campus_landscape.dart';
 import 'package:ridge/ui/ridge_refresh.dart';
 import 'package:ridge/ui/results_summary.dart';
@@ -66,7 +67,13 @@ void main() {
     expect(a.overlaps(b), isFalse);
     await tester.tap(find.text('Lecture 1'));
     await tester.pumpAndSettle();
-    expect(find.text('09:00 – 10:00 · Snape LT1'), findsOneWidget);
+    Finder inSheet(String text) =>
+        find.descendant(of: find.byType(RidgeSheet), matching: find.text(text));
+    expect(inSheet('Lecture 1'), findsOneWidget);
+    expect(inSheet('Snape LT1'), findsOneWidget);
+    expect(inSheet('09:00'), findsOneWidget);
+    expect(inSheet('10:00'), findsOneWidget);
+    expect(inSheet('Snape LT0'), findsNothing);
     expect(tester.takeException(), isNull);
   });
   testWidgets(

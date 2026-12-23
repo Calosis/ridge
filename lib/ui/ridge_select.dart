@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:phosphor_icons/phosphor_icons.dart';
 
 import '../theme/ridge_theme.dart';
 import 'ridge_components.dart';
@@ -18,6 +19,9 @@ class RidgeOption<T extends Object> {
 }
 
 /// A controlled selection field. The caller owns the value.
+///
+/// [compact] is the size and shape of a [RidgeChip], so it can sit among
+/// filters. Otherwise it is a labelled field for forms.
 class RidgeSelect<T extends Object> extends StatefulWidget {
   const RidgeSelect({
     super.key,
@@ -28,10 +32,6 @@ class RidgeSelect<T extends Object> extends StatefulWidget {
     this.sheetTitle,
     this.icon,
     this.compact = false,
-    this.searchHint,
-    this.filterGroups = const [],
-    this.selectedFilters = const {},
-    this.onFiltersChanged,
   });
 
   final String label;
@@ -41,12 +41,6 @@ class RidgeSelect<T extends Object> extends StatefulWidget {
   final String? sheetTitle;
   final IconData? icon;
   final bool compact;
-  final String? searchHint;
-
-  /// Each group allows one active filter. Groups combine with each other.
-  final List<Map<String, bool Function(T)>> filterGroups;
-  final Map<int, String> selectedFilters;
-  final ValueChanged<Map<int, String>>? onFiltersChanged;
 
   @override
   State<RidgeSelect<T>> createState() => _RidgeSelectState<T>();
@@ -60,15 +54,11 @@ class _RidgeSelectState<T extends Object> extends State<RidgeSelect<T>> {
 
     setState(() => open = true);
     try {
-      final choice = await _showOptions(
+      final choice = await showRidgeOptions(
         context,
         title: widget.sheetTitle ?? widget.label,
         options: widget.options,
         selected: widget.value,
-        searchHint: widget.searchHint,
-        filterGroups: widget.filterGroups,
-        selectedFilters: widget.selectedFilters,
-        onFiltersChanged: widget.onFiltersChanged,
       );
       if (mounted &&
           choice != null &&
@@ -87,9 +77,20 @@ class _RidgeSelectState<T extends Object> extends State<RidgeSelect<T>> {
     final selected = widget.options
         .where((option) => option.value == widget.value)
         .firstOrNull;
-    final value = selected?.label ?? 'Choose an option';
+    final value = selected?.label ?? 'Choose one';
     final color = enabled && selected != null ? c.ink : c.ink2;
-    return Semantics(
+    final caret = AnimatedRotation(
+      turns: open ? .5 : 0,
+      duration: context.reduceMotion ? Duration.zero : RidgeMotion.standard,
+      curve: RidgeMotion.curve,
+      child: Icon(
+        PhosphorIconsBold.caretDown,
+        size: widget.compact ? 12 : 14,
+        color: c.ink3,
+      ),
+    );
+    final field = Semantics(
+      container: true,
       button: true,
       enabled: enabled,
       expanded: open,
@@ -97,85 +98,80 @@ class _RidgeSelectState<T extends Object> extends State<RidgeSelect<T>> {
       value: value,
       onTap: enabled ? _choose : null,
       excludeSemantics: true,
-      child: Material(
-        color: enabled ? c.surface : c.canvas,
-        shape: ridgeShape(
-          16,
-          side: BorderSide(color: open ? c.fynbos : c.line),
-        ),
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          onTap: enabled ? _choose : null,
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(minHeight: 48),
-            child: Padding(
-              padding: EdgeInsets.symmetric(
-                horizontal: 12,
-                vertical: widget.compact ? 8 : 11,
-              ),
-              child: Row(
-                mainAxisSize: widget.compact
-                    ? MainAxisSize.min
-                    : MainAxisSize.max,
-                children: [
-                  if (widget.icon case final icon?) ...[
-                    Container(
-                      width: 36,
-                      height: 36,
-                      decoration: ShapeDecoration(
-                        color: c.fynbos.withValues(alpha: .10),
-                        shape: ridgeShape(11),
-                      ),
-                      child: Icon(
-                        icon,
-                        size: 18,
-                        color: enabled ? c.fynbos : c.ink2,
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                  ],
-                  Flexible(
-                    fit: widget.compact ? FlexFit.loose : FlexFit.tight,
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        if (!widget.compact)
-                          Text(
-                            widget.label,
-                            style: TextStyle(fontSize: 12, color: c.ink2),
-                          ),
-                        Text(
-                          value,
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontSize: widget.compact ? 13 : 15,
-                            fontWeight: FontWeight.w600,
-                            color: color,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                  AnimatedRotation(
-                    turns: open ? .5 : 0,
-                    duration: context.reduceMotion
-                        ? Duration.zero
-                        : RidgeMotion.quick,
-                    child: Icon(
-                      Icons.keyboard_arrow_down_rounded,
-                      size: 20,
-                      color: c.ink2,
-                    ),
-                  ),
-                ],
-              ),
+      child: RidgePress(
+        onTap: enabled ? _choose : null,
+        depth: widget.compact ? .97 : .985,
+        focusRadius: widget.compact ? 20 : RidgeRadius.control,
+        child: AnimatedContainer(
+          duration: context.reduceMotion ? Duration.zero : RidgeMotion.quick,
+          constraints: BoxConstraints(minHeight: widget.compact ? 40 : 56),
+          padding: widget.compact
+              ? const EdgeInsets.fromLTRB(15, 9, 12, 9)
+              : const EdgeInsets.symmetric(horizontal: 16, vertical: 9),
+          decoration: BoxDecoration(
+            color: enabled ? c.surface : c.canvas,
+            borderRadius: BorderRadius.circular(
+              widget.compact ? 20 : RidgeRadius.control,
             ),
+            border: Border.all(color: open ? c.link : c.line),
           ),
+          child: widget.compact
+              ? Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (widget.icon case final icon?) ...[
+                      Icon(icon, size: 17, color: color),
+                      const SizedBox(width: 7),
+                    ],
+                    Flexible(
+                      child: Text(
+                        value,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: context.type.label.copyWith(color: color),
+                      ),
+                    ),
+                    const SizedBox(width: 7),
+                    caret,
+                  ],
+                )
+              : Row(
+                  children: [
+                    if (widget.icon case final icon?) ...[
+                      Icon(icon, size: 20, color: c.ink2),
+                      const SizedBox(width: 13),
+                    ],
+                    Expanded(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(widget.label, style: context.type.micro),
+                          const SizedBox(height: 1),
+                          Text(
+                            value,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: context.type.lead.copyWith(color: color),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    caret,
+                  ],
+                ),
         ),
       ),
+    );
+    if (!widget.compact) return field;
+
+    // Hugs its value, also in a column that stretches its children.
+    return Align(
+      alignment: AlignmentDirectional.centerStart,
+      widthFactor: 1,
+      heightFactor: 1,
+      child: field,
     );
   }
 }
@@ -187,7 +183,7 @@ class RidgeActionMenu<T extends Object> extends StatelessWidget {
     required this.label,
     required this.options,
     required this.onSelected,
-    this.icon = Icons.more_vert_rounded,
+    this.icon = PhosphorIconsBold.dotsThree,
   });
 
   final String label;
@@ -196,13 +192,13 @@ class RidgeActionMenu<T extends Object> extends StatelessWidget {
   final IconData icon;
 
   @override
-  Widget build(BuildContext context) => IconButton(
-    tooltip: label,
-    icon: Icon(icon, size: 22),
-    onPressed: options.isEmpty
+  Widget build(BuildContext context) => RidgeRoundButton(
+    icon: icon,
+    label: label,
+    onTap: options.isEmpty
         ? null
         : () async {
-            final choice = await _showOptions(
+            final choice = await showRidgeOptions(
               context,
               title: label,
               options: options,
@@ -212,248 +208,193 @@ class RidgeActionMenu<T extends Object> extends StatelessWidget {
   );
 }
 
-Future<T?> _showOptions<T extends Object>(
+/// The sheet behind [RidgeSelect] and [RidgeActionMenu], for a row or button
+/// that needs to ask the same kind of question.
+///
+/// Long lists get a search field and open at the current choice.
+Future<T?> showRidgeOptions<T extends Object>(
   BuildContext context, {
   required String title,
   required List<RidgeOption<T>> options,
   T? selected,
-  String? searchHint,
-  List<Map<String, bool Function(T)>> filterGroups = const [],
-  Map<int, String> selectedFilters = const {},
-  ValueChanged<Map<int, String>>? onFiltersChanged,
-}) => showModalBottomSheet<T>(
-  context: context,
-  isScrollControlled: true,
-  useSafeArea: true,
-  showDragHandle: true,
-  backgroundColor: context.rc.surface,
-  constraints: Theme.of(context).platform == TargetPlatform.android
-      ? null
-      : const BoxConstraints(maxWidth: 500),
-  sheetAnimationStyle: context.reduceMotion
-      ? AnimationStyle.noAnimation
-      : const AnimationStyle(
-          duration: RidgeMotion.standard,
-          reverseDuration: RidgeMotion.exit,
-        ),
-  builder: (_) => _RidgeOptionsSheet<T>(
-    title: title,
-    options: options,
-    selected: selected,
-    searchHint: searchHint,
-    filterGroups: filterGroups,
-    selectedFilters: selectedFilters,
-    onFiltersChanged: onFiltersChanged,
-  ),
+}) => showRidgeSheet<T>(
+  context,
+  title: title,
+  scrollable: false,
+  builder: (_) => _RidgeOptions<T>(options: options, selected: selected),
 );
 
-class _RidgeOptionsSheet<T extends Object> extends StatefulWidget {
-  const _RidgeOptionsSheet({
-    required this.title,
-    required this.options,
-    required this.selected,
-    required this.searchHint,
-    required this.filterGroups,
-    required this.selectedFilters,
-    required this.onFiltersChanged,
-  });
+class _RidgeOptions<T extends Object> extends StatefulWidget {
+  const _RidgeOptions({required this.options, required this.selected});
 
-  final String title;
   final List<RidgeOption<T>> options;
   final T? selected;
-  final String? searchHint;
-  final List<Map<String, bool Function(T)>> filterGroups;
-  final Map<int, String> selectedFilters;
-  final ValueChanged<Map<int, String>>? onFiltersChanged;
 
   @override
-  State<_RidgeOptionsSheet<T>> createState() => _RidgeOptionsSheetState<T>();
+  State<_RidgeOptions<T>> createState() => _RidgeOptionsState<T>();
 }
 
-class _RidgeOptionsSheetState<T extends Object>
-    extends State<_RidgeOptionsSheet<T>> {
+class _RidgeOptionsState<T extends Object> extends State<_RidgeOptions<T>> {
+  /// Rows sit this far outside the text margin, so their fill has room.
+  static const _outset = 12.0;
+  static const _rowHeight = 50.0;
+
   String query = '';
-  late final activeFilters = {
-    for (final entry in widget.selectedFilters.entries)
-      if (entry.key >= 0 &&
-          entry.key < widget.filterGroups.length &&
-          widget.filterGroups[entry.key].containsKey(entry.value))
-        entry.key: entry.value,
-  };
+
+  // Three rows of context above the current choice.
+  late final scroll = ScrollController(
+    initialScrollOffset: ((_selectedIndex - 3) * _rowHeight).clamp(
+      0,
+      double.infinity,
+    ),
+  );
+
+  bool get searchable => widget.options.length >= 12;
+
+  int get _selectedIndex =>
+      widget.options.indexWhere((option) => option.value == widget.selected);
+
+  @override
+  void dispose() {
+    scroll.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
     final c = context.rc;
-    final options = widget.options.where((option) {
-      return option.label.toLowerCase().contains(query) &&
-          activeFilters.entries.every(
-            (entry) =>
-                widget.filterGroups[entry.key][entry.value]!(option.value),
-          );
-    }).toList();
-    return Padding(
-      padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
-      child: SafeArea(
-        top: false,
-        minimum: const EdgeInsets.fromLTRB(16, 0, 16, 14),
-        child: CustomScrollView(
-          primary: false,
-          shrinkWrap: true,
-          keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-          slivers: [
-            SliverToBoxAdapter(
-              child: Padding(
-                padding: const EdgeInsets.only(bottom: 10),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: Padding(
-                        padding: const EdgeInsetsDirectional.only(start: 8),
-                        child: Semantics(
-                          header: true,
-                          child: Text(
-                            widget.title,
-                            style: RidgeType.display(27, color: c.ink),
-                          ),
-                        ),
-                      ),
-                    ),
-                    IconButton(
-                      tooltip: 'Close picker',
-                      onPressed: () => Navigator.pop(context),
-                      icon: const Icon(Icons.close_rounded, size: 20),
-                    ),
-                  ],
-                ),
+    final options = widget.options
+        .where((option) => option.label.toLowerCase().contains(query))
+        .toList();
+    final list = ListView.builder(
+      controller: scroll,
+      // A list that can be searched keeps its height, so the sheet stays still
+      // under the keyboard.
+      shrinkWrap: !searchable,
+      padding: EdgeInsets.fromLTRB(
+        RidgeSpace.gutter - _outset,
+        0,
+        RidgeSpace.gutter - _outset,
+        RidgeSpace.l + MediaQuery.paddingOf(context).bottom,
+      ),
+      keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+      itemCount: options.isEmpty ? 1 : options.length,
+      itemBuilder: (context, index) => options.isEmpty
+          ? Padding(
+              padding: const EdgeInsets.symmetric(
+                horizontal: _outset,
+                vertical: RidgeSpace.l,
               ),
+              child: Text(
+                'Nothing by that name',
+                style: context.type.body.copyWith(color: c.ink2),
+              ),
+            )
+          : _OptionRow(
+              option: options[index],
+              selected: widget.selected == null
+                  ? null
+                  : options[index].value == widget.selected,
+              onTap: () => Navigator.pop(context, options[index].value),
             ),
-            if (widget.searchHint != null || widget.options.length >= 12)
-              SliverToBoxAdapter(
-                child: Padding(
-                  padding: const EdgeInsets.only(bottom: 10),
-                  child: TextField(
-                    decoration: InputDecoration(
-                      hintText: widget.searchHint ?? 'Search options',
-                      prefixIcon: const Icon(Icons.search_rounded),
-                    ),
-                    onChanged: (value) =>
-                        setState(() => query = value.trim().toLowerCase()),
-                  ),
+    );
+    if (!searchable) return list;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(
+            RidgeSpace.gutter,
+            0,
+            RidgeSpace.gutter,
+            RidgeSpace.m,
+          ),
+          child: RidgeSearchField(
+            hint: 'Search',
+            color: c.sunk,
+            onChanged: (value) =>
+                setState(() => query = value.trim().toLowerCase()),
+          ),
+        ),
+        Flexible(child: list),
+      ],
+    );
+  }
+}
+
+class _OptionRow extends StatelessWidget {
+  const _OptionRow({
+    required this.option,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final RidgeOption<Object> option;
+
+  /// Null for commands, which have no current choice.
+  final bool? selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.rc;
+    final chosen = selected ?? false;
+    final color = option.destructive ? c.signal : c.ink;
+    return Semantics(
+      container: true,
+      selected: selected,
+      child: RidgePress(
+        haptic: true,
+        depth: .985,
+        onTap: onTap,
+        child: Container(
+          constraints: const BoxConstraints(minHeight: 50),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
+          decoration: chosen
+              ? ShapeDecoration(
+                  color: context.isNight ? c.line : c.sunk,
+                  shape: ridgeShape(RidgeRadius.control),
+                )
+              : null,
+          child: Row(
+            children: [
+              if (option.icon case final icon?) ...[
+                Icon(
+                  icon,
+                  size: 21,
+                  color: option.destructive ? c.signal : c.ink2,
+                ),
+                const SizedBox(width: 14),
+              ],
+              Expanded(
+                child: Text(
+                  option.label,
+                  style:
+                      (selected == null || chosen
+                              ? context.type.lead
+                              : context.type.body)
+                          .copyWith(color: color),
                 ),
               ),
-            if (widget.filterGroups.isNotEmpty)
-              SliverToBoxAdapter(
-                child: Padding(
-                  padding: const EdgeInsets.only(bottom: 10),
-                  child: Wrap(
-                    spacing: 8,
-                    runSpacing: 4,
-                    children: [
-                      for (final (index, group) in widget.filterGroups.indexed)
-                        for (final label in group.keys)
-                          RidgeChip(
-                            label,
-                            selected: activeFilters[index] == label,
-                            onSelected: () {
-                              setState(() {
-                                if (activeFilters[index] == label) {
-                                  activeFilters.remove(index);
-                                } else {
-                                  activeFilters[index] = label;
-                                }
-                              });
-                              widget.onFiltersChanged?.call(
-                                Map.of(activeFilters),
-                              );
-                            },
-                          ),
-                    ],
+              if (chosen) ...[
+                const SizedBox(width: 12),
+                Container(
+                  width: 22,
+                  height: 22,
+                  decoration: BoxDecoration(
+                    color: c.primary,
+                    shape: BoxShape.circle,
+                  ),
+                  child: Icon(
+                    PhosphorIconsBold.check,
+                    size: 13,
+                    color: c.onPrimary,
                   ),
                 ),
-              ),
-            if (options.isEmpty)
-              SliverToBoxAdapter(
-                child: Padding(
-                  padding: const EdgeInsets.all(14),
-                  child: Text(
-                    'No options match',
-                    style: TextStyle(color: c.ink2),
-                  ),
-                ),
-              ),
-            SliverList.separated(
-              itemCount: options.length,
-              separatorBuilder: (_, _) =>
-                  const Divider(indent: 14, endIndent: 14, height: 5),
-              itemBuilder: (context, index) {
-                final option = options[index];
-                final selected = option.value == widget.selected;
-                return Semantics(
-                  selected: widget.selected == null ? null : selected,
-                  button: true,
-                  child: Material(
-                    color: selected
-                        ? Color.alphaBlend(
-                            c.fynbos.withValues(alpha: .12),
-                            c.surface,
-                          )
-                        : Colors.transparent,
-                    shape: ridgeShape(13),
-                    clipBehavior: Clip.antiAlias,
-                    child: InkWell(
-                      onTap: () => Navigator.pop(context, option.value),
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 14,
-                          vertical: 13,
-                        ),
-                        child: ConstrainedBox(
-                          constraints: const BoxConstraints(minHeight: 23),
-                          child: Row(
-                            children: [
-                              if (option.icon case final icon?) ...[
-                                Icon(
-                                  icon,
-                                  color: option.destructive ? c.signal : c.ink2,
-                                  size: 19,
-                                ),
-                                const SizedBox(width: 10),
-                              ],
-                              Expanded(
-                                child: Text(
-                                  option.label,
-                                  style: TextStyle(
-                                    color: c.ink,
-                                    fontSize: 15,
-                                    fontWeight: selected
-                                        ? FontWeight.w600
-                                        : FontWeight.w400,
-                                  ),
-                                ),
-                              ),
-                              if (widget.selected != null) ...[
-                                const SizedBox(width: 12),
-                                SizedBox(
-                                  width: 20,
-                                  child: selected
-                                      ? Icon(
-                                          Icons.check_rounded,
-                                          size: 20,
-                                          color: c.fynbos,
-                                        )
-                                      : null,
-                                ),
-                              ],
-                            ],
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                );
-              },
-            ),
-          ],
+              ],
+            ],
+          ),
         ),
       ),
     );

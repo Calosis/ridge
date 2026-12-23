@@ -1,5 +1,8 @@
-import 'package:material_ui/material_ui.dart';
+import 'dart:math' as math;
+
 import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:phosphor_icons/phosphor_icons.dart';
 
 import '../core/campus_clock.dart';
 import '../theme/ridge_theme.dart';
@@ -13,90 +16,171 @@ Future<DateTime?> showScheduleDatePicker({
   DateTime? firstDate,
   DateTime? lastDate,
   String confirmLabel = 'Show day',
-}) => showModalBottomSheet<DateTime>(
-  context: context,
-  isScrollControlled: true,
-  useSafeArea: true,
-  showDragHandle: true,
-  backgroundColor: context.rc.canvas,
-  constraints: Theme.of(context).platform == TargetPlatform.android
-      ? null
-      : const BoxConstraints(maxWidth: 480),
-  sheetAnimationStyle: context.reduceMotion
-      ? AnimationStyle.noAnimation
-      : const AnimationStyle(
-          duration: RidgeMotion.standard,
-          reverseDuration: RidgeMotion.exit,
-        ),
-  builder: (_) => ScheduleDatePicker(
-    initialDate: initialDate,
-    today: today,
-    firstDate: firstDate,
-    lastDate: lastDate,
+}) {
+  final picker = GlobalKey<_ScheduleDatePickerState>();
+  final selected = ValueNotifier(
+    _bounded(initialDate, firstDate ?? _earliest, lastDate ?? _latest(today)),
+  );
+  Widget choice(BuildContext sheet) => _Choice(
+    selected: selected,
     confirmLabel: confirmLabel,
-  ),
-);
+    onToday:
+        _bounded(today, firstDate ?? _earliest, lastDate ?? _latest(today)) ==
+            _date(today)
+        ? () => picker.currentState?._goTo(_date(today))
+        : null,
+  );
+  return showRidgeSheet<DateTime>(
+    context,
+    title: 'Choose a date',
+    builder: (sheet) => ScheduleDatePicker(
+      key: picker,
+      selected: selected,
+      today: today,
+      firstDate: firstDate,
+      lastDate: lastDate,
+      beside: choice(sheet),
+    ),
+    footer: (sheet) =>
+        pickerIsWide(sheet) ? const SizedBox.shrink() : choice(sheet),
+  );
+}
 
+/// Whether a picker has its button beside it. On a phone on its side, one below
+/// would take the height that the picker needs.
+bool pickerIsWide(BuildContext context) =>
+    context.window.short && context.window.size.width >= 600;
+
+final _earliest = DateTime.utc(2000);
+
+DateTime _latest(DateTime today) => DateTime.utc(today.year + 5, 12, 31);
+
+DateTime _date(DateTime d) => DateTime.utc(d.year, d.month, d.day);
+
+DateTime _bounded(DateTime value, DateTime first, DateTime last) {
+  final date = _date(value);
+  return date.isBefore(_date(first))
+      ? _date(first)
+      : date.isAfter(_date(last))
+      ? _date(last)
+      : date;
+}
+
+String _label(DateTime d) => '${campusDate(d)} ${d.year}';
+
+/// The chosen date in words, and the button that uses it.
+class _Choice extends StatelessWidget {
+  const _Choice({
+    required this.selected,
+    required this.confirmLabel,
+    required this.onToday,
+  });
+
+  final ValueNotifier<DateTime> selected;
+  final String confirmLabel;
+
+  /// Null when today cannot be chosen.
+  final VoidCallback? onToday;
+
+  @override
+  Widget build(BuildContext context) => ValueListenableBuilder(
+    valueListenable: selected,
+    builder: (context, date, _) {
+      final words = Semantics(
+        liveRegion: true,
+        child: AnimatedSwitcher(
+          duration: context.reduceMotion ? Duration.zero : RidgeMotion.quick,
+          layoutBuilder: (child, previous) => Stack(
+            alignment: Alignment.centerLeft,
+            children: [...previous, ?child],
+          ),
+          child: SizedBox(
+            key: ValueKey(date),
+            width: double.infinity,
+            child: Text(_label(date), style: context.type.lead),
+          ),
+        ),
+      );
+      final confirm = RidgeButton(
+        label: confirmLabel,
+        onPressed: () => Navigator.pop(context, date),
+      );
+      final today = onToday == null
+          ? null
+          : RidgeButton(
+              label: 'Today',
+              variant: RidgeButtonStyle.tonal,
+              onPressed: onToday,
+            );
+      return Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        spacing: RidgeSpace.m,
+        children: [
+          words,
+          if (pickerIsWide(context)) ...[
+            confirm,
+            ?today,
+          ] else
+            Row(
+              spacing: RidgeSpace.m,
+              children: [
+                ?today,
+                Expanded(child: confirm),
+              ],
+            ),
+        ],
+      );
+    },
+  );
+}
+
+/// Months to slide through and a year to jump to. Today is the sun, the choice
+/// is ink.
 class ScheduleDatePicker extends StatefulWidget {
   const ScheduleDatePicker({
     super.key,
-    required this.initialDate,
+    required this.selected,
     required this.today,
+    required this.beside,
     this.firstDate,
     this.lastDate,
-    this.confirmLabel = 'Show day',
   });
 
-  final DateTime initialDate;
+  final ValueNotifier<DateTime> selected;
   final DateTime today;
   final DateTime? firstDate;
   final DateTime? lastDate;
-  final String confirmLabel;
+
+  /// Shown next to the calendar when [pickerIsWide].
+  final Widget beside;
 
   @override
   State<ScheduleDatePicker> createState() => _ScheduleDatePickerState();
 }
 
 class _ScheduleDatePickerState extends State<ScheduleDatePicker> {
-  late final first = _date(widget.firstDate ?? DateTime.utc(2000));
-  late final last = _date(
-    widget.lastDate ?? DateTime.utc(widget.today.year + 5, 12, 31),
-  );
-  late final firstYear = first.year;
-  late final lastYear = last.year;
-  late DateTime selected = _bounded(widget.initialDate);
+  late final first = _date(widget.firstDate ?? _earliest);
+  late final last = _date(widget.lastDate ?? _latest(widget.today));
+
+  DateTime get selected => widget.selected.value;
   late DateTime month = DateTime.utc(selected.year, selected.month);
   late final pages = PageController(initialPage: _index(month));
   late final years = ScrollController(
     initialScrollOffset:
-        ((month.year - firstYear) ~/ 4 - 2).clamp(0, 100) * 52.0,
+        ((month.year - first.year) ~/ 4 - 2).clamp(0, 100) * 52.0,
   );
   bool choosingYear = false;
 
-  DateTime _date(DateTime d) => DateTime.utc(d.year, d.month, d.day);
+  /// Keeps the month and the year list when the device turns.
+  final _calendarKey = GlobalKey();
 
-  DateTime _bounded(DateTime value) {
-    final date = _date(value);
-    return date.isBefore(first)
-        ? first
-        : date.isAfter(last)
-        ? last
-        : date;
-  }
+  bool _allowed(DateTime day) => !day.isBefore(first) && !day.isAfter(last);
 
-  int _index(DateTime d) => (d.year - firstYear) * 12 + d.month - first.month;
-
-  int get monthCount =>
-      (last.year - first.year) * 12 + last.month - first.month + 1;
-
-  bool _same(DateTime a, DateTime b) =>
-      a.year == b.year && a.month == b.month && a.day == b.day;
-
-  String _label(DateTime d) =>
-      '${campusDays[d.weekday - 1]}, ${d.day} ${campusMonths[d.month - 1]} ${d.year}';
+  int _index(DateTime d) => (d.year - first.year) * 12 + d.month - first.month;
 
   void _move(int delta) {
-    final target = (_index(month) + delta).clamp(_index(first), _index(last));
+    final target = (_index(month) + delta).clamp(0, _index(last));
     if (context.reduceMotion) {
       pages.jumpToPage(target);
     } else {
@@ -110,7 +194,23 @@ class _ScheduleDatePickerState extends State<ScheduleDatePicker> {
 
   void _select(DateTime day) {
     HapticFeedback.selectionClick();
-    setState(() => selected = day);
+    setState(() => widget.selected.value = day);
+  }
+
+  void _goTo(DateTime day) {
+    _select(day);
+    _show(day);
+  }
+
+  /// Shows [target]'s month, also when the calendar is still behind the years.
+  void _show(DateTime target) {
+    setState(() {
+      month = DateTime.utc(target.year, target.month);
+      choosingYear = false;
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && pages.hasClients) pages.jumpToPage(_index(month));
+    });
   }
 
   @override
@@ -122,60 +222,33 @@ class _ScheduleDatePickerState extends State<ScheduleDatePicker> {
 
   @override
   Widget build(BuildContext context) {
-    final c = context.rc;
     final duration = context.reduceMotion ? Duration.zero : RidgeMotion.quick;
-    // Grow the day targets with the user's font size, and allow the sheet to
-    // scroll on short screens rather than clipping its controls.
-    final dayHeight = 48.0 + (MediaQuery.textScalerOf(context).scale(18) - 18);
-    return SafeArea(
-      top: false,
-      child: SingleChildScrollView(
-        padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
+    final beside = pickerIsWide(context);
+    // Day targets grow with the text, and the sheet scrolls on short screens.
+    final dayHeight =
+        (beside
+            ? 34.0
+            : context.window.size.height < 640
+            ? 42.0
+            : 46.0) +
+        (MediaQuery.textScalerOf(context).scale(18) - 18);
+    final calendar = Column(
+      key: _calendarKey,
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
           children: [
-            Row(
-              children: [
-                Expanded(
-                  child: Text('Choose a date', style: RidgeType.display(28)),
-                ),
-                IconButton(
-                  tooltip: 'Close date picker',
-                  onPressed: () => Navigator.pop(context),
-                  icon: const Icon(Icons.close_rounded, size: 21),
-                ),
-              ],
-            ),
-            Semantics(
-              liveRegion: true,
-              child: AnimatedSwitcher(
-                duration: duration,
-                layoutBuilder: (child, previous) => Stack(
-                  alignment: Alignment.centerLeft,
-                  children: [...previous, ?child],
-                ),
-                child: Text(
-                  _label(selected),
-                  key: ValueKey(selected),
-                  style: TextStyle(fontSize: 14, color: c.ink2),
-                ),
-              ),
-            ),
-            const SizedBox(height: 20),
-            Row(
-              children: [
-                Expanded(
-                  child: Align(
-                    alignment: Alignment.centerLeft,
-                    child: TextButton(
-                      style: TextButton.styleFrom(
-                        foregroundColor: c.ink,
-                        padding: const EdgeInsets.symmetric(horizontal: 8),
-                        minimumSize: const Size(48, 48),
-                      ),
-                      onPressed: () =>
-                          setState(() => choosingYear = !choosingYear),
+            Expanded(
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: Semantics(
+                  container: true,
+                  expanded: choosingYear,
+                  child: RidgePress(
+                    onTap: () => setState(() => choosingYear = !choosingYear),
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(minHeight: 44),
                       child: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
@@ -184,19 +257,17 @@ class _ScheduleDatePickerState extends State<ScheduleDatePicker> {
                               choosingYear
                                   ? 'Choose year'
                                   : '${campusMonths[month.month - 1]} ${month.year}',
-                              style: const TextStyle(
-                                fontSize: 17,
-                                fontWeight: FontWeight.w600,
-                              ),
+                              style: context.type.lead,
                             ),
                           ),
-                          const SizedBox(width: 6),
+                          const SizedBox(width: 7),
                           AnimatedRotation(
                             turns: choosingYear ? .5 : 0,
                             duration: duration,
-                            child: const Icon(
-                              Icons.keyboard_arrow_down_rounded,
-                              size: 20,
+                            child: Icon(
+                              PhosphorIconsBold.caretDown,
+                              size: 13,
+                              color: context.rc.ink2,
                             ),
                           ),
                         ],
@@ -204,169 +275,167 @@ class _ScheduleDatePickerState extends State<ScheduleDatePicker> {
                     ),
                   ),
                 ),
-                if (!choosingYear) ...[
-                  IconButton(
-                    tooltip: 'Previous month',
-                    onPressed: _index(month) > _index(first)
-                        ? () => _move(-1)
-                        : null,
-                    icon: const Icon(Icons.chevron_left_rounded, size: 22),
-                  ),
-                  IconButton(
-                    tooltip: 'Next month',
-                    onPressed: _index(month) < _index(last)
-                        ? () => _move(1)
-                        : null,
-                    icon: const Icon(Icons.chevron_right_rounded, size: 22),
-                  ),
-                ],
-              ],
-            ),
-            const SizedBox(height: 8),
-            SizedBox(
-              height: 32 + dayHeight * 6,
-              child: IndexedStack(
-                index: choosingYear ? 1 : 0,
-                children: [
-                  Column(
-                    key: const ValueKey('calendar'),
-                    children: [
-                      SizedBox(
-                        height: 32,
-                        child: Row(
-                          children: [
-                            for (final day in const [
-                              'Mon',
-                              'Tue',
-                              'Wed',
-                              'Thu',
-                              'Fri',
-                              'Sat',
-                              'Sun',
-                            ])
-                              Expanded(
-                                child: Center(
-                                  child: Text(
-                                    day,
-                                    style: TextStyle(
-                                      fontSize: 12,
-                                      color: c.ink3,
-                                    ),
-                                  ),
-                                ),
-                              ),
-                          ],
-                        ),
-                      ),
-                      Expanded(
-                        child: PageView.builder(
-                          controller: pages,
-                          itemCount: monthCount,
-                          physics: const ClampingScrollPhysics(),
-                          onPageChanged: (index) {
-                            HapticFeedback.selectionClick();
-                            setState(
-                              () => month = DateTime.utc(
-                                firstYear,
-                                first.month + index,
-                              ),
-                            );
-                          },
-                          itemBuilder: (context, index) => _days(
-                            DateTime.utc(firstYear, first.month + index),
-                            dayHeight,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                  _years(dayHeight),
-                ],
               ),
             ),
-            const SizedBox(height: 16),
-            Divider(height: 1, color: c.line),
-            const SizedBox(height: 16),
-            Row(
-              children: [
-                RidgeButton(
-                  label: 'Today',
-                  variant: RidgeButtonStyle.outline,
-                  onPressed: () {
-                    final today = _date(widget.today);
-                    _select(today);
-                    setState(() {
-                      month = DateTime.utc(today.year, today.month);
-                      choosingYear = false;
-                    });
-                    // The calendar can be returning from the year chooser.
-                    WidgetsBinding.instance.addPostFrameCallback((_) {
-                      if (mounted && pages.hasClients) {
-                        pages.jumpToPage(_index(today));
-                      }
-                    });
-                  },
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: RidgeButton(
-                    label: widget.confirmLabel,
-                    onPressed: () => Navigator.pop(context, selected),
-                  ),
-                ),
-              ],
-            ),
+            if (!choosingYear) ...[
+              RidgeRoundButton(
+                icon: PhosphorIconsRegular.caretLeft,
+                label: 'Previous month',
+                background: Colors.transparent,
+                onTap: _index(month) > 0 ? () => _move(-1) : null,
+              ),
+              RidgeRoundButton(
+                icon: PhosphorIconsRegular.caretRight,
+                label: 'Next month',
+                background: Colors.transparent,
+                onTap: _index(month) < _index(last) ? () => _move(1) : null,
+              ),
+            ],
           ],
         ),
-      ),
+        const SizedBox(height: 4),
+        SizedBox(
+          height: 28 + dayHeight * 6,
+          child: IndexedStack(
+            index: choosingYear ? 1 : 0,
+            sizing: StackFit.expand,
+            children: [
+              _fade(!choosingYear, _calendar(dayHeight)),
+              _fade(choosingYear, _years(dayHeight)),
+            ],
+          ),
+        ),
+      ],
+    );
+    if (!beside) return calendar;
+
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Expanded(flex: 8, child: calendar),
+        const SizedBox(width: RidgeSpace.xl),
+        Expanded(
+          flex: 5,
+          child: Padding(
+            padding: const EdgeInsets.only(top: 10),
+            child: widget.beside,
+          ),
+        ),
+      ],
     );
   }
 
+  Widget _fade(bool shown, Widget child) => AnimatedOpacity(
+    opacity: shown ? 1 : 0,
+    duration: context.reduceMotion ? Duration.zero : RidgeMotion.standard,
+    child: child,
+  );
+
+  Widget _calendar(double dayHeight) => LayoutBuilder(
+    builder: (context, box) => MediaQuery.withClampedTextScaling(
+      // Seven to a row leave no room for the largest text. All numbers stop
+      // growing together, when two digits fill their place.
+      maxScaleFactor: math.max(1, (box.maxWidth / 7 - 18) / 22),
+      child: _pagedDays(dayHeight),
+    ),
+  );
+
+  Widget _pagedDays(double dayHeight) => Column(
+    children: [
+      SizedBox(
+        height: 28,
+        child: ExcludeSemantics(
+          child: Row(
+            children: [
+              for (final day in campusDays)
+                Expanded(
+                  child: Center(
+                    child: Text(
+                      day.substring(0, 3),
+                      maxLines: 1,
+                      softWrap: false,
+                      textScaler: MediaQuery.textScalerOf(context)
+                          .clamp(maxScaleFactor: 1.3),
+                      style: context.type.micro.copyWith(
+                        color: context.rc.ink3,
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+      Expanded(
+        child: PageView.builder(
+          controller: pages,
+          itemCount: _index(last) + 1,
+          physics: const ClampingScrollPhysics(),
+          onPageChanged: (index) {
+            HapticFeedback.selectionClick();
+            setState(
+              () => month = DateTime.utc(first.year, first.month + index),
+            );
+          },
+          itemBuilder: (context, index) =>
+              _days(DateTime.utc(first.year, first.month + index), dayHeight),
+        ),
+      ),
+    ],
+  );
+
   Widget _years(double dayHeight) => GridView.builder(
-    key: const ValueKey('years'),
     controller: years,
+    padding: EdgeInsets.zero,
     gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
       crossAxisCount: 4,
       mainAxisExtent: dayHeight,
       crossAxisSpacing: 8,
-      mainAxisSpacing: 4,
+      mainAxisSpacing: 6,
     ),
-    itemCount: lastYear - firstYear + 1,
+    itemCount: last.year - first.year + 1,
     itemBuilder: (context, index) {
-      final year = firstYear + index;
-      return TextButton(
-        style: TextButton.styleFrom(
-          foregroundColor: year == month.year
-              ? context.rc.onPrimary
-              : context.rc.ink,
-          backgroundColor: year == month.year
-              ? context.rc.primary
-              : Colors.transparent,
+      final year = first.year + index;
+      final active = year == month.year;
+      return Semantics(
+        container: true,
+        selected: active,
+        child: RidgePress(
+          haptic: true,
+          onTap: () {
+            final target = DateTime.utc(year, month.month);
+            final earliest = DateTime.utc(first.year, first.month);
+            _show(
+              target.isBefore(earliest)
+                  ? earliest
+                  : target.isAfter(last)
+                  ? last
+                  : target,
+            );
+          },
+          child: DecoratedBox(
+            decoration: ShapeDecoration(
+              color: active ? context.rc.primary : Colors.transparent,
+              shape: ridgeShape(RidgeRadius.tile),
+            ),
+            child: Center(
+              child: Text(
+                '$year',
+                style: context.type.label.copyWith(
+                  color: active ? context.rc.onPrimary : null,
+                ),
+              ),
+            ),
+          ),
         ),
-        onPressed: () {
-          setState(() {
-            month = DateTime.utc(year, month.month);
-            if (month.isBefore(DateTime.utc(first.year, first.month))) {
-              month = DateTime.utc(first.year, first.month);
-            }
-            if (month.isAfter(last)) {
-              month = DateTime.utc(last.year, last.month);
-            }
-            choosingYear = false;
-          });
-          WidgetsBinding.instance.addPostFrameCallback((_) {
-            if (mounted && pages.hasClients) pages.jumpToPage(_index(month));
-          });
-        },
-        child: Text('$year'),
       );
     },
   );
 
   Widget _days(DateTime monthStart, double dayHeight) {
-    final c = context.rc;
     final count = DateTime.utc(monthStart.year, monthStart.month + 1, 0).day;
     final offset = monthStart.weekday - 1;
+    final today = _date(widget.today);
     return Column(
       children: [
         for (var row = 0; row < 6; row++)
@@ -374,70 +443,92 @@ class _ScheduleDatePickerState extends State<ScheduleDatePicker> {
             height: dayHeight,
             child: Row(
               children: [
-                for (var col = 0; col < 7; col++)
+                for (var column = 0; column < 7; column++)
                   Expanded(
-                    child: Builder(
-                      builder: (context) {
-                        final number = row * 7 + col - offset + 1;
-                        if (number < 1 || number > count) {
-                          return const SizedBox.shrink();
-                        }
+                    child: switch (row * 7 + column - offset + 1) {
+                      final number when number >= 1 && number <= count => () {
                         final day = DateTime.utc(
                           monthStart.year,
                           monthStart.month,
                           number,
                         );
-                        final active = _same(day, selected);
-                        final today = _same(day, widget.today);
-                        return Padding(
-                          padding: const EdgeInsets.all(2),
-                          child: Semantics(
-                            selected: active,
-                            child: RidgePress(
-                              label: '${_label(day)}${today ? ', today' : ''}',
-                              onTap: day.isBefore(first) || day.isAfter(last)
-                                  ? null
-                                  : () => _select(day),
-                              child: AnimatedContainer(
-                                duration: context.reduceMotion
-                                    ? Duration.zero
-                                    : RidgeMotion.quick,
-                                alignment: Alignment.center,
-                                decoration: BoxDecoration(
-                                  color: active
-                                      ? c.primary
-                                      : Colors.transparent,
-                                  borderRadius: BorderRadius.circular(14),
-                                  border: today && !active
-                                      ? Border.all(color: c.ink3)
-                                      : null,
-                                ),
-                                child: Text(
-                                  '$number',
-                                  style: TextStyle(
-                                    fontSize: 16,
-                                    fontWeight: active || today
-                                        ? FontWeight.w600
-                                        : FontWeight.w400,
-                                    color:
-                                        day.isBefore(first) || day.isAfter(last)
-                                        ? c.ink3.withValues(alpha: .4)
-                                        : active
-                                        ? c.onPrimary
-                                        : c.ink,
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ),
+                        return _PickerDay(
+                          day: day,
+                          label: _label(day),
+                          selected: day == selected,
+                          today: day == today,
+                          onTap: _allowed(day) ? () => _select(day) : null,
                         );
-                      },
-                    ),
+                      }(),
+                      _ => const SizedBox.shrink(),
+                    },
                   ),
               ],
             ),
           ),
       ],
+    );
+  }
+}
+
+class _PickerDay extends StatelessWidget {
+  const _PickerDay({
+    required this.day,
+    required this.label,
+    required this.selected,
+    required this.today,
+    required this.onTap,
+  });
+
+  final DateTime day;
+  final String label;
+  final bool selected;
+  final bool today;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.rc;
+    return Semantics(
+      container: true,
+      selected: selected,
+      child: RidgePress(
+        label: '$label${today ? ', today' : ''}',
+        onTap: onTap,
+        child: AnimatedContainer(
+          duration: context.reduceMotion ? Duration.zero : RidgeMotion.quick,
+          margin: const EdgeInsets.all(2),
+          alignment: Alignment.center,
+          decoration: ShapeDecoration(
+            color: selected ? c.primary : c.primary.withValues(alpha: 0),
+            shape: ridgeShape(RidgeRadius.tile),
+          ),
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 5),
+            decoration: today
+                ? ShapeDecoration(color: c.sun, shape: const StadiumBorder())
+                : null,
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Text(
+                '${day.day}',
+                maxLines: 1,
+                softWrap: false,
+                style: context.type.lead.copyWith(
+                  fontWeight: selected || today ? null : FontWeight.w400,
+                  color: today
+                      ? c.onSun
+                      : onTap == null
+                      ? c.ink3.withValues(alpha: .45)
+                      : selected
+                      ? c.onPrimary
+                      : null,
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
     );
   }
 }

@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:phosphor_icons/phosphor_icons.dart';
 
 import 'package:ridge/theme/ridge_theme.dart';
 import 'package:ridge/ui/ridge_date_picker.dart';
@@ -9,58 +10,75 @@ import 'package:ridge/ui/ridge_select.dart';
 import 'package:ridge/ui/ridge_time_picker.dart';
 
 void main() {
-  testWidgets('Android date and time sheets reach all three screen edges', (
-    tester,
-  ) async {
-    tester.view.physicalSize = const Size(720, 900);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.resetPhysicalSize);
-    addTearDown(tester.view.resetDevicePixelRatio);
-    final theme = ridgeTheme(Brightness.light);
-    final date = DateTime.utc(2026, 11, 17);
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: theme,
-        home: Scaffold(
-          body: Builder(
-            builder: (context) => Column(
-              children: [
-                TextButton(
-                  onPressed: () => showScheduleDatePicker(
-                    context: context,
-                    initialDate: date,
-                    today: date,
+  testWidgets(
+    'Android date and time sheets fill a phone and float on a tablet',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final theme = ridgeTheme(Brightness.light);
+      final date = DateTime.utc(2026, 11, 17);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: theme,
+          home: Scaffold(
+            body: Builder(
+              builder: (context) => Column(
+                children: [
+                  TextButton(
+                    onPressed: () => showScheduleDatePicker(
+                      context: context,
+                      initialDate: date,
+                      today: date,
+                    ),
+                    child: const Text('Date'),
                   ),
-                  child: const Text('Date'),
-                ),
-                TextButton(
-                  onPressed: () => showRidgeTimePicker(
-                    context: context,
-                    initialTime: const TimeOfDay(hour: 9, minute: 0),
+                  TextButton(
+                    onPressed: () => showRidgeTimePicker(
+                      context: context,
+                      initialTime: const TimeOfDay(hour: 9, minute: 0),
+                    ),
+                    child: const Text('Time'),
                   ),
-                  child: const Text('Time'),
-                ),
-              ],
+                ],
+              ),
             ),
           ),
         ),
-      ),
-    );
-    for (final label in ['Date', 'Time']) {
-      await tester.tap(find.text(label));
-      await tester.pumpAndSettle();
-      final surface = find.byWidgetPredicate(
-        (widget) =>
-            widget is Material && widget.shape == theme.bottomSheetTheme.shape,
       );
-      final bounds = tester.getRect(surface);
-      expect(bounds.left, 0);
-      expect(bounds.right, 720);
-      expect(bounds.bottom, 900);
-      Navigator.of(tester.element(surface)).pop();
-      await tester.pumpAndSettle();
-    }
-  }, variant: const TargetPlatformVariant({TargetPlatform.android}));
+      for (final (label, width) in const [
+        ('Date', 412.0),
+        ('Time', 412.0),
+        ('Date', 720.0),
+        ('Time', 720.0),
+      ]) {
+        tester.view.physicalSize = Size(width, 900);
+        await tester.pumpAndSettle();
+        await tester.tap(find.text(label));
+        await tester.pumpAndSettle();
+        final surface = find.byWidgetPredicate(
+          (widget) =>
+              widget is Material &&
+              widget.shape == theme.bottomSheetTheme.shape,
+        );
+        // The route's own surface is behind the one that is seen.
+        final bounds = tester.getRect(surface.last);
+        if (width < 600) {
+          // No gap for the page to show through on any side.
+          expect(bounds.left, 0);
+          expect(bounds.right, width);
+          expect(bounds.bottom, 900);
+        } else {
+          expect(bounds.left, greaterThan(0));
+          expect(bounds.right, width - bounds.left);
+          expect(bounds.bottom, lessThanOrEqualTo(900));
+        }
+        Navigator.of(tester.element(surface.last)).pop();
+        await tester.pumpAndSettle();
+      }
+    },
+    variant: const TargetPlatformVariant({TargetPlatform.android}),
+  );
 
   test('Android sheet corners meet the bottom edge', () {
     debugDefaultTargetPlatformOverride = TargetPlatform.android;
@@ -101,8 +119,8 @@ void main() {
       await tester.sendKeyEvent(LogicalKeyboardKey.enter);
       await tester.pumpAndSettle();
       expect(find.text('Boarding stop'), findsOneWidget);
-      expect(find.byIcon(Icons.check_rounded), findsOneWidget);
-      await tester.tap(find.byTooltip('Close picker'));
+      expect(find.byIcon(PhosphorIconsBold.check), findsOneWidget);
+      await tester.tap(find.byTooltip('Close'));
       await tester.pumpAndSettle();
       expect(value, 'south');
 
@@ -160,7 +178,7 @@ void main() {
     final search = find.byType(TextField);
     await tester.enterText(search, 'missing');
     await tester.pumpAndSettle();
-    expect(find.text('No options match'), findsOneWidget);
+    expect(find.text('Nothing by that name'), findsOneWidget);
     await tester.enterText(search, 'COURSE 14');
     await tester.pumpAndSettle();
     await tester.tap(find.text('Course 14 · Introduction to art history'));
