@@ -1,5 +1,8 @@
 import 'dart:convert';
 
+import 'package:ridge/data/campus/building_source.dart';
+import 'package:ridge/data/live/live_data.dart';
+import 'package:ridge/data/live/live_storage.dart';
 import 'package:ridge/api/portal/student_portal.dart';
 import 'package:ridge/app/campus_store.dart';
 import 'package:ridge/data/campus/uct_content.dart';
@@ -197,8 +200,6 @@ void main() {
       final prefs = await SharedPreferences.getInstance();
       final store = CampusStore(prefs);
       await store.load();
-      expect(store.buildings.length, 2);
-      expect(store.buildings.any((b) => b.matches('Menzies')), isTrue);
       await store.toggleFavorite('route:0');
       final restored = CampusStore(prefs);
       expect(restored.isFavorite('route:0'), isTrue);
@@ -206,6 +207,48 @@ void main() {
       expect(restored.isFavorite('route:0'), isFalse);
       store.dispose();
       restored.dispose();
+    },
+  );
+  test(
+    'Buildings come from UCT’s own page, and only when one is opened',
+    () async {
+      SharedPreferences.setMockInitialValues({});
+      final asked = <Uri>[];
+      final page = [
+        '<article class="node--view-mode-full"><table><tr><th>Building</th><th>Campus</th>',
+        '<th>Co-ordinates</th></tr>',
+        '<tr><td>Menzies Building</td><td>Upper Campus</td><td>D4</td></tr>',
+        for (var i = 1; i < 24; i++)
+          '<tr><td>Hall $i</td><td>Middle Campus</td><td>B$i</td></tr>',
+        '</table></article>',
+      ].join();
+      final store = CampusStore(
+        await SharedPreferences.getInstance(),
+        client: MockClient((_) async => http.Response('', 503)),
+        live: LiveData(
+          client: MockClient((request) async {
+            asked.add(request.url);
+            return http.Response(
+              page,
+              200,
+              headers: {'content-type': 'text/html; charset=utf-8'},
+            );
+          }),
+          storage: LiveStorage.memory(),
+        ),
+      );
+      await store.load();
+      expect(store.buildings, isEmpty);
+      expect(asked, isEmpty, reason: 'starting Ridge asks nobody');
+
+      var changes = 0;
+      store.addListener(() => changes++);
+      await store.live.feed(buildingDirectory).open();
+      expect(asked, hasLength(1));
+      expect(store.buildings, hasLength(24));
+      expect(store.buildings.any((b) => b.matches('Menzies')), isTrue);
+      expect(changes, greaterThan(0), reason: 'Search and Saved listen here');
+      store.dispose();
     },
   );
   test('global sign-out clears secondary credentials and primary session before closing personal routes', () async {

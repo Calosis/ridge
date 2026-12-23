@@ -60,6 +60,7 @@ void main() {
         );
       }),
     );
+    portal.authenticated = true;
     final store = CampusStore(
       await SharedPreferences.getInstance(),
       portal: portal,
@@ -72,7 +73,7 @@ void main() {
     expect(store.routes, isEmpty);
 
     await store.content.refresh();
-    expect(store.content.error, startsWith('UCT content is unavailable'));
+    expect(store.content.error, startsWith('UCT isn’t answering right now.'));
 
     online = true;
     await store.content.refresh(force: true);

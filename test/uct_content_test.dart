@@ -44,12 +44,13 @@ void main() {
   Future<UctContent> make(
     Future<http.Response> Function(http.Request) handler, {
     DateTime Function() now = DateTime.now,
+    bool signedIn = true,
   }) async {
     final portal = StudentPortal(
       client: MockClient(handler),
       cookieReader: () async => 'own-session=test',
       cookieWriter: (_, _) async {},
-    );
+    )..authenticated = signedIn;
     addTearDown(portal.dispose);
     final content = UctContent(
       portal,
@@ -85,37 +86,136 @@ void main() {
         );
       }, now: () => now);
 
+      // One after the other while there is a copy to show, so a refresh that
+      // fails has asked once.
       await content.refresh();
-      expect(requests, 3);
+      expect(requests, 1);
       expect(content.error, isNotNull);
 
       now = start.add(const Duration(minutes: 1));
       await content.refresh();
-      expect(requests, 3);
+      expect(requests, 1);
 
       now = start.add(const Duration(minutes: 2));
       await content.refresh();
-      expect(requests, 6);
+      expect(requests, 2);
 
       now = start.add(const Duration(minutes: 5));
       await content.refresh();
-      expect(requests, 6);
+      expect(requests, 2);
 
       available = true;
       await content.refresh(force: true);
-      expect(requests, 9);
+      expect(requests, 5);
       expect(content.error, isNull);
       expect(content.updatedAt, now);
 
       available = false;
       now = start.add(const Duration(minutes: 20));
       await content.refresh();
-      expect(requests, 12);
+      expect(requests, 6);
       now = start.add(const Duration(minutes: 22));
       await content.refresh();
-      expect(requests, 15);
+      expect(requests, 7);
     },
   );
+
+  http.Response answer(http.Request request) => http.Response(
+    jsonEncode(
+      request.url.path.contains('startupmep')
+          ? catalogue
+          : request.url.path.contains('/pg/')
+          ? guide
+          : maps,
+    ),
+    200,
+    headers: {'content-type': 'application/json; charset=utf-8'},
+  );
+
+  test(
+    'Nobody is asked for a visitor, and nothing is called a failure',
+    () async {
+      var requests = 0;
+      final content = await make((request) async {
+        requests++;
+        return http.Response('No personID', 500);
+      }, signedIn: false);
+      await content.refresh();
+      await content.refresh(force: true);
+      expect(requests, 0);
+      expect(content.needsAccount, isTrue);
+      expect(content.loading, isFalse);
+      expect(content.error, isNull);
+    },
+  );
+
+  test(
+    'Signing in loads the content, and signing out keeps the copy',
+    () async {
+      var requests = 0;
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      const session = MethodChannel('ridge/session');
+      messenger.setMockMethodCallHandler(session, (_) async => null);
+      addTearDown(() => messenger.setMockMethodCallHandler(session, null));
+      final content = await make((request) async {
+        requests++;
+        return request.url.path == '/campusm/sso/state'
+            ? http.Response(
+                jsonEncode({
+                  'personID': 123,
+                  'profileID': '13307',
+                  'authUserInfo': {'profileGroupId': '11769'},
+                }),
+                200,
+              )
+            : answer(request);
+      }, signedIn: false);
+      final loaded = Completer<void>();
+      content.addListener(() {
+        if (content.updatedAt != null && !loaded.isCompleted) loaded.complete();
+      });
+      expect(await content.portal.restore(), isTrue);
+      await loaded.future;
+      expect(content.needsAccount, isFalse);
+      expect(content.features, isNotEmpty);
+
+      await content.portal.signOut();
+      final asked = requests, checked = content.updatedAt;
+      await content.refresh(force: true);
+      expect(requests, asked);
+      expect(content.needsAccount, isTrue);
+      expect(content.features, isNotEmpty);
+      expect(content.error, isNull);
+
+      // The next start, still as a visitor.
+      final later = UctContent(content.portal, content.preferences);
+      addTearDown(later.dispose);
+      await later.load();
+      expect(later.features, isNotEmpty);
+      expect(later.positions, isNotEmpty);
+      expect(later.updatedAt, checked);
+    },
+  );
+
+  test('No connection and no answer are told apart', () async {
+    Object? broken;
+    final content = await make((request) async {
+      if (broken case final broken?) throw broken;
+      return http.Response('', 500);
+    });
+    content.features = [];
+    await content.refresh(force: true);
+    expect(content.error, startsWith('UCT isn’t answering right now.'));
+
+    broken = http.ClientException('Failed host lookup');
+    await content.refresh(force: true);
+    expect(content.error, startsWith('Ridge can’t reach UCT right now.'));
+
+    broken = TimeoutException('slow');
+    await content.refresh(force: true);
+    expect(content.error, startsWith('UCT isn’t answering right now.'));
+  });
 
   test('Startup reads bundled assets only when the cache needs them', () async {
     final portal = StudentPortal(cookieReader: () async => '');
@@ -240,7 +340,7 @@ void main() {
         headers: {'content-type': 'application/json; charset=utf-8'},
       );
     });
-    await content.refresh(force: true, profileId: '13307');
+    await content.refresh(force: true);
     expect(content.feature('new')!.title, 'New university service');
     expect(content.portal.outlookIntegrationProfile, '9988');
     expect(requests, 3);
@@ -279,7 +379,7 @@ void main() {
         headers: {'content-type': 'application/json; charset=utf-8'},
       ),
     );
-    await content.refresh(force: true, profileId: '13307');
+    await content.refresh(force: true);
     expect(content.error, isNotNull);
     expect(content.feature('broken'), isNull);
     expect(content.maps, hasLength(3));
@@ -290,6 +390,7 @@ void main() {
     () async {
       final responses = Completer<void>();
       final content = await make((r) async {
+        if (r.url.path.endsWith('/signout')) return http.Response('', 200);
         await responses.future;
         return http.Response(
           jsonEncode(
@@ -303,7 +404,7 @@ void main() {
           headers: {'content-type': 'application/json; charset=utf-8'},
         );
       });
-      final refresh = content.refresh(force: true, profileId: '13307');
+      final refresh = content.refresh(force: true);
       // Changing generation is exercised by the real sign-out path, including clear.
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
           .setMockMethodCallHandler(
