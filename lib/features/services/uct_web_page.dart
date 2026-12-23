@@ -3,15 +3,16 @@ import 'dart:convert';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:phosphor_icons/phosphor_icons.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 import 'package:webview_flutter_android/webview_flutter_android.dart';
 
+import '../../core/screen_privacy.dart';
 import '../../core/uct_sso.dart';
 import '../../data/exams/exam_sync.dart';
-import '../../theme/ridge_theme.dart';
+import '../../data/trouble.dart';
 import '../../ui/common.dart';
 import '../../ui/ridge_components.dart';
-import '../../ui/ridge_refresh.dart';
 
 /// The same first-party web applications used by the original app. Platform
 /// cookies handle SSO normally; no tokens/passwords are injected or inspected.
@@ -36,10 +37,15 @@ class UctWebPage extends StatefulWidget {
 class _UctWebPageState extends State<UctWebPage> {
   late final WebViewController controller;
   int progress = 0;
-  String? error;
+
+  /// The page itself did not load, so there is nothing behind the message.
+  String? failure;
+
+  /// The page is there, but Ridge could not use what is on it.
+  String? notice;
   String host = '';
   bool hasHistory = false;
-  bool _compactLoading = false;
+  bool _shown = false;
   Timer? _pageTimeout;
 
   @override
@@ -53,15 +59,19 @@ class _UctWebPageState extends State<UctWebPage> {
       ..setNavigationDelegate(
         NavigationDelegate(
           onProgress: (p) {
-            if (mounted) setState(() => progress = p);
+            if (!mounted) return;
+            setState(() {
+              progress = p;
+              if (p >= 70 && failure == null) _shown = true;
+            });
           },
           onPageStarted: (_) {
             _pageTimeout?.cancel();
             if (mounted) {
               setState(() {
-                error = null;
+                failure = null;
+                notice = null;
                 progress = 0;
-                _compactLoading = false;
               });
             }
             if (widget.onPageHtml != null) {
@@ -69,7 +79,7 @@ class _UctWebPageState extends State<UctWebPage> {
                 if (mounted) {
                   setState(() {
                     progress = 100;
-                    error = 'UCT’s exam page took too long to load. Retry or return to your timetable.';
+                    failure = 'UCT’s exam site isn’t answering right now. Try again, or go back to your timetable.';
                   });
                 }
               });
@@ -77,7 +87,12 @@ class _UctWebPageState extends State<UctWebPage> {
           },
           onPageFinished: (url) async {
             _pageTimeout?.cancel();
-            if (mounted) setState(() => progress = 100);
+            if (mounted) {
+              setState(() {
+                progress = 100;
+                if (failure == null) _shown = true;
+              });
+            }
             final uri = Uri.tryParse(url);
             if (widget.onPageHtml != null &&
                 uri != null &&
@@ -95,7 +110,7 @@ class _UctWebPageState extends State<UctWebPage> {
               } catch (_) {
                 if (mounted) {
                   setState(
-                    () => error = 'The exam timetable could not be imported. Reload to retry.',
+                    () => notice = 'Your exams didn’t load from this page.',
                   );
                 }
               }
@@ -112,10 +127,10 @@ class _UctWebPageState extends State<UctWebPage> {
           onWebResourceError: (e) {
             if (mounted && e.isForMainFrame == true) {
               _pageTimeout?.cancel();
-              progress = 100;
-              setState(
-                () => error = 'This service couldn’t load. Check your connection and retry.',
-              );
+              setState(() {
+                progress = 100;
+                failure = Trouble.offline.words('this page');
+              });
             }
           },
           onNavigationRequest: (r) {
@@ -146,7 +161,6 @@ class _UctWebPageState extends State<UctWebPage> {
         ),
       )
       ..loadRequest(uri);
-    unawaited(_observeWebScroll());
     if (controller.platform case final AndroidWebViewController android) {
       android.setOnShowFileSelector((params) async {
         final files = await FilePicker.pickFiles();
@@ -155,18 +169,6 @@ class _UctWebPageState extends State<UctWebPage> {
             .map((f) => Uri.file(f.path!).toString())
             .toList();
       });
-    }
-  }
-
-  Future<void> _observeWebScroll() async {
-    try {
-      await controller.setOnScrollPositionChange((offset) {
-        if (mounted && progress < 100 && !_compactLoading && offset.y >= 18) {
-          setState(() => _compactLoading = true);
-        }
-      });
-    } on UnimplementedError {
-      // The WebView still renders normally on platforms without scroll events.
     }
   }
 
@@ -179,9 +181,18 @@ class _UctWebPageState extends State<UctWebPage> {
   Future<void> back() async {
     if (await controller.canGoBack()) {
       await controller.goBack();
-    } else if (mounted) {
+    } else if (mounted && !RidgePane.isRoot(context)) {
       Navigator.pop(context);
     }
+  }
+
+  void reload() {
+    setState(() {
+      failure = null;
+      notice = null;
+      progress = 0;
+    });
+    controller.reload();
   }
 
   @override
@@ -190,71 +201,47 @@ class _UctWebPageState extends State<UctWebPage> {
     onPopInvokedWithResult: (didPop, _) {
       if (!didPop) back();
     },
-    child: Scaffold(
-      appBar: AppBar(
-        leading: IconButton(
-          tooltip: 'Back',
-          onPressed: back,
-          icon: const Icon(Icons.arrow_back),
-        ),
-        title: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(widget.title),
-            Text(host, style: TextStyle(fontSize: 11, color: context.rc.ink2)),
-          ],
-        ),
+    // Some services send people to UCT's sign-in on the way.
+    child: PrivateScreen(
+      active: isPasswordAddress(host),
+      child: RidgeWebPage(
+        title: widget.title,
+        host: host,
+        progress: progress < 100 ? progress / 100 : null,
+        // Beside a list there is nothing to go back to but the site itself.
+        onBack: hasHistory || !RidgePane.isRoot(context) ? back : null,
+        onReload: reload,
         actions: [
           if (widget.onPageHtml != null)
-            IconButton(
-              tooltip: 'Return to exam timetable',
-              onPressed: () => Navigator.pop(context),
-              icon: const Icon(Icons.close),
+            RidgeRoundButton(
+              icon: PhosphorIconsRegular.x,
+              label: 'Return to exam timetable',
+              onTap: () => Navigator.pop(context),
             ),
-          IconButton(
-            tooltip: 'Open in browser',
-            onPressed: () => openLink(context, widget.url),
-            icon: const Icon(Icons.open_in_new, size: 20),
-          ),
-          IconButton(
-            tooltip: 'Reload service',
-            onPressed: () {
-              setState(() => error = null);
-              controller.reload();
-            },
-            icon: const Icon(Icons.refresh),
+          RidgeRoundButton(
+            icon: PhosphorIconsRegular.arrowUpRight,
+            label: 'Open in browser',
+            onTap: () => openLink(context, widget.url, outside: true),
           ),
         ],
-      ),
-      body: RidgeLoadingOverlay(
-        visible: progress < 100,
-        compact: _compactLoading,
-        label: 'Loading ${widget.title}',
-        child: Column(
-          children: [
-            if (error != null)
-              Padding(
-                padding: const EdgeInsets.all(12),
-                child: RidgeNote(
-                  error!,
-                  action: 'Retry',
-                  onAction: () {
-                    setState(() => error = null);
-                    controller.reload();
-                  },
-                ),
+        bottom: notice == null
+            ? null
+            : RidgeNote(
+                notice!,
+                tone: RidgeTone.caution,
+                action: 'Try again',
+                onAction: reload,
               ),
-            Expanded(
-              child: controller.platform is AndroidWebViewController
-                  ? WebViewWidget.fromPlatformCreationParams(
-                      params: AndroidWebViewWidgetCreationParams(
-                        controller: controller.platform,
-                        displayWithHybridComposition: true,
-                      ),
-                    )
-                  : WebViewWidget(controller: controller),
-            ),
-          ],
+        child: WebPageStage(
+          waiting: !_shown,
+          failure: failure,
+          onRetry: reload,
+          onBrowser: () => openLink(context, widget.url, outside: true),
+          // Beside a list there is no page to go back to.
+          onStop: RidgePane.isRoot(context)
+              ? null
+              : () => Navigator.pop(context),
+          child: ridgeWebView(controller),
         ),
       ),
     ),

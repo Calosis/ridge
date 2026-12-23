@@ -1,20 +1,24 @@
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:phosphor_icons/phosphor_icons.dart';
 
 import '../../api/polls/poll_client.dart';
 import '../../api/portal/student_portal.dart';
 import '../../app/campus_store.dart';
-import '../../data/campus/uct_content.dart';
+import '../../data/content_json.dart';
+import '../../data/freshness.dart';
 import '../../data/portal/student_models.dart';
 import '../../data/services/uct_products.dart';
 import '../../theme/ridge_theme.dart';
-import '../../ui/campus_landscape.dart';
 import '../../ui/common.dart';
 import '../../ui/ridge_components.dart';
-import '../../ui/ridge_navigation.dart';
+import '../../ui/ridge_skeleton.dart';
 import '../student/student_login_page.dart';
-import 'service_pages.dart';
+import 'content_status.dart';
+import 'poll_options.dart';
+import 'service_widgets.dart';
 
+/// Polls to answer, and the ones already answered.
 class QuickPollsPage extends StatefulWidget {
   const QuickPollsPage({
     super.key,
@@ -30,151 +34,364 @@ class QuickPollsPage extends StatefulWidget {
 }
 
 class _QuickPollsPageState extends State<QuickPollsPage> {
-  String tab = 'Open';
-  List<QuickPoll> polls = [];
-  String? error;
-  bool loading = true;
+  bool history = false;
+  List<QuickPoll> open = const [];
+  List<QuickPoll> answered = const [];
+  Object? error;
+  bool loading = false;
+
+  /// Asking UCT whether the last session still holds.
+  bool asking = false;
+
+  /// When UCT last answered.
+  DateTime? at;
   int revision = 0;
-  late final client = PollClient(widget.store.studentPortal);
+  late int generation;
 
-  @override
-  void initState() {
-    super.initState();
-    widget.store.studentPortal.addListener(session);
-    load();
-  }
+  /// Whose polls these are.
+  String? owner;
+  late final client = PollClient(portal);
 
-  int generation = -1;
+  StudentPortal get portal => widget.store.studentPortal;
 
-  void session() {
-    if (generation != widget.store.studentPortal.generation) {
-      generation = widget.store.studentPortal.generation;
-      polls = [];
-      load();
-    }
-  }
-
-  @override
-  void dispose() {
-    revision++;
-    widget.store.studentPortal.removeListener(session);
-    super.dispose();
-  }
+  List<QuickPoll> get polls => history ? answered : open;
 
   Map<String, dynamic> get config => object(
     object(widget.store.content.config['productContent'])[widget.productId],
   );
 
-  Future<void> load() async {
+  @override
+  void initState() {
+    super.initState();
+    // Read here: a lazy first read would come after a change, and miss it.
+    generation = portal.generation;
+    owner = portal.account;
+    portal.addListener(session);
+    portal.authenticated ? load() : ask();
+  }
+
+  void session() {
+    if (generation == portal.generation) {
+      // "UCT did not answer" may have turned into "ended".
+      setState(() {});
+      return;
+    }
+
+    generation = portal.generation;
+    revision++;
+    setState(() {
+      loading = false;
+      error = null;
+      // Only UCT ending the sign-in, or somebody else, takes the polls away.
+      if (portal.session == StudentSession.ended || portal.account != owner) {
+        open = answered = const [];
+        at = null;
+      }
+      owner = portal.account;
+    });
+    if (portal.authenticated) load();
+  }
+
+  /// Asks UCT again who is signed in. The polls follow by themselves.
+  Future<void> ask() async {
+    if (asking) return;
+    setState(() => asking = true);
+    await portal.restore();
+    if (mounted) setState(() => asking = false);
+  }
+
+  @override
+  void dispose() {
+    revision++;
+    portal.removeListener(session);
+    super.dispose();
+  }
+
+  /// [asked] when the student wants newer ones, and is told when there are none
+  /// to be had.
+  Future<void> load({bool asked = false}) async {
+    if (!portal.authenticated) return;
     final current = ++revision;
+    final past = history;
     setState(() {
       loading = true;
       error = null;
     });
     try {
-      final rows = await client.load(history: tab == 'History');
-      if (mounted && current == revision) setState(() => polls = rows);
+      final rows = await client.load(history: past);
+      if (mounted && current == revision) {
+        setState(() {
+          past ? answered = rows : open = rows;
+          at = DateTime.now();
+        });
+      }
     } catch (e) {
       if (mounted && current == revision) {
-        setState(
-          () => error = e is PortalException
-              ? e.message
-              : 'Your quick polls didn’t load. Please retry.',
-        );
+        setState(() => error = e);
+        if (asked && polls.isNotEmpty) {
+          showRidgeTrouble(context, e, onRetry: () => load(asked: true));
+        }
       }
     } finally {
       if (mounted && current == revision) setState(() => loading = false);
     }
   }
 
-  @override
-  Widget build(BuildContext context) => RidgePage(
-    title: 'Quick polls',
-    subtitle: 'Your voice on campus',
-    actions: [
-      IconButton(
-        tooltip: 'Refresh polls',
-        onPressed: load,
-        icon: const Icon(Icons.refresh),
-      ),
-    ],
-    children: [
-      RidgeSegment(
-        value: tab,
-        values: const {
-          'Open': 'Open',
-          'History': 'History',
-          'Information': 'Information',
+  Future<void> signIn() async {
+    // The new session loads the polls by itself.
+    await StudentLoginPage.open(context, portal);
+  }
+
+  /// A poll is open beside the list. Its id also holds the answer it was opened
+  /// with, so that choosing another one there counts.
+  static bool _shows(BuildContext context, QuickPoll poll) =>
+      switch (RidgeListDetail.selected(context)) {
+        (final String id, _) => id == poll.occurrence,
+        _ => false,
+      };
+
+  void show(BuildContext context, QuickPoll poll, {String? choice}) {
+    if (choice == null && _shows(context, poll)) return;
+    RidgeListDetail.open(
+      context,
+      PollDetailPage(
+        key: ValueKey((poll.occurrence, history, choice)),
+        store: widget.store,
+        poll: poll,
+        client: client,
+        history: history,
+        config: config,
+        initialChoice: choice,
+        onAnswered: () {
+          if (mounted) load();
         },
-        onChanged: (v) {
-          setState(() => tab = v);
-          if (v != 'Information') load();
-        },
       ),
-      const SizedBox(height: 24),
-      if (tab == 'Information') ...[
-        for (final block in (config['help'] as List? ?? []))
+      id: (poll.occurrence, choice),
+    );
+  }
+
+  void about(List<String> help) => showRidgeSheet<void>(
+    context,
+    title: 'About quick polls',
+    builder: (context) => Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        for (final block in help)
           Padding(
-            padding: const EdgeInsets.only(bottom: 16),
-            child: Text(
-              block.toString(),
-              style: TextStyle(color: context.rc.ink2, height: 1.6),
-            ),
+            padding: const EdgeInsets.only(bottom: 14),
+            child: Text(block, style: context.type.body),
           ),
         ContentStatus(content: widget.store.content),
-      ] else ...[
-        if (loading) const Center(child: RidgeLoader()),
-        if (!widget.store.studentPortal.authenticated)
-          RidgeButton(
-            label: 'Sign in with UCT',
-            onPressed: () async {
-              await ridgePush(
-                context,
-                StudentLoginPage(portal: widget.store.studentPortal),
-              );
-              if (mounted) load();
-            },
-          ),
-        if (error != null) RidgeNote(error!, action: 'Retry', onAction: load),
-        if (!loading && error == null && polls.isEmpty)
-          RidgeEmpty(
-            title: tab == 'Open'
-                ? 'You’re all caught up.'
-                : 'No responses yet.',
-            message: tab == 'Open'
-                ? 'There are no open UCT quick polls right now. Check back for new questions.'
-                : 'Your submitted quick polls will appear here.',
-          ),
-        RidgeGroup(
-          children: polls
-              .map(
-                (p) => RidgeRow(
-                  title: p.question,
-                  subtitle: p.posted == null
-                      ? null
-                      : '${tab == 'History' ? 'Responded' : 'Posted'} ${shortDate((tab == 'History' ? p.responded : p.posted) ?? p.posted!)}',
-                  icon: PhosphorIconsDuotone.chatCircleDots,
-                  color: context.rc.protea,
-                  onTap: () async {
-                    await ridgePush(
-                      context,
-                      PollDetailPage(
-                        store: widget.store,
-                        poll: p,
-                        client: client,
-                        history: tab == 'History',
-                        config: config,
-                      ),
-                    );
-                    if (mounted) load();
-                  },
-                ),
-              )
-              .toList(),
-        ),
       ],
-    ],
+    ),
   );
+
+  @override
+  Widget build(BuildContext context) {
+    final help = [
+      for (final block in (config['help'] as List? ?? const []))
+        block.toString(),
+    ];
+    final state = portal.session;
+    final ended = state == StudentSession.ended;
+    final offline = portal.offline && !asking;
+    return ServicePanes(
+      placeholder: const PanePlaceholder(title: 'Choose a poll'),
+      builder: (context, split) => RidgePage(
+        title: 'Quick polls',
+        onRefresh: () => portal.authenticated ? load(asked: true) : ask(),
+        refreshLabel: 'Checking for polls',
+        actions: [
+          if (help.isNotEmpty)
+            RidgeRoundButton(
+              icon: PhosphorIconsRegular.info,
+              label: 'About quick polls',
+              onTap: () => about(help),
+            ),
+        ],
+        pinned: portal.authenticated
+            ? RidgeSegment<bool>(
+                value: history,
+                values: const {false: 'To answer', true: 'Answered'},
+                onChanged: (value) {
+                  if (value == history) return;
+                  setState(() => history = value);
+                  load();
+                },
+              )
+            : null,
+        children: [
+          const SizedBox(height: 4),
+          if (ended || state == StudentSession.visitor)
+            RidgeSignIn(
+              title: 'Answer UCT’s quick polls',
+              scene: DeskScene.polls,
+              gives: const [
+                RidgeBenefit(
+                  PhosphorIconsDuotone.chatCircleText,
+                  'Short questions from UCT',
+                  RidgeHue.erica,
+                ),
+                RidgeBenefit(
+                  PhosphorIconsDuotone.chartBar,
+                  'What others said, if UCT shares it',
+                  RidgeHue.atlantic,
+                ),
+                RidgeBenefit(
+                  PhosphorIconsDuotone.clockCounterClockwise,
+                  'Your answers, to look back at',
+                  RidgeHue.fynbos,
+                ),
+              ],
+              message: ended ? 'Sign in again to see your polls.' : null,
+              ended: ended,
+              onSignIn: signIn,
+            )
+          else if (offline && at == null)
+            RidgeOfflineNote(waiting: 'UCT’s polls', onRetry: ask)
+          else ...[
+            if (error != null && polls.isEmpty)
+              RidgeTrouble(error!, what: 'the polls', onRetry: load),
+            if ((loading || at == null && error == null) && polls.isEmpty)
+              const RidgeLoadingCards(count: 2)
+            else if (!loading && error == null && polls.isEmpty)
+              RidgeEmpty(
+                title: history
+                    ? 'Nothing answered yet'
+                    : 'You’re all caught up',
+                message: history
+                    ? 'Polls you answer are kept here.'
+                    : 'No open polls right now. New ones show up here.',
+              ),
+            if (history && polls.isNotEmpty)
+              RidgeGroup(
+                inset: 16,
+                children: [
+                  for (final poll in polls)
+                    RidgeRow(
+                      title: poll.question,
+                      titleLines: 4,
+                      subtitle: _answer(poll),
+                      selected: _shows(context, poll),
+                      onTap: () => show(context, poll),
+                    ),
+                ],
+              )
+            else if (polls.isNotEmpty)
+              RidgeColumns(
+                flow: true,
+                children: [
+                  for (final (index, poll) in polls.indexed)
+                    RidgeEntrance(
+                      key: ValueKey(poll.occurrence),
+                      order: index,
+                      child: _OpenPoll(
+                        poll: poll,
+                        chosen: _shows(context, poll),
+                        onOpen: ([choice]) =>
+                            show(context, poll, choice: choice),
+                      ),
+                    ),
+                ],
+              ),
+            if (polls.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.only(top: RidgeSpace.xl),
+                child: RidgeUpdated(
+                  at,
+                  goodFor: GoodFor.days,
+                  loading: loading,
+                  onRetry: offline ? ask : () => load(asked: true),
+                ),
+              ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  static String _answer(QuickPoll poll) {
+    final chosen = poll.anonymous || poll.freeText
+        ? ''
+        : [
+            for (final answer in poll.answers)
+              if (poll.chosen.contains(scalar(answer['answerId'])))
+                plainText(answer['answer']),
+          ].join(', ');
+    final date = poll.responded;
+    return [
+      if (chosen.isNotEmpty) 'You chose $chosen',
+      if (date != null) 'Answered ${shortDate(uctTime(date))}',
+    ].join('\n');
+  }
+}
+
+/// A question with its answers in reach: choosing one starts the reply.
+class _OpenPoll extends StatelessWidget {
+  const _OpenPoll({
+    required this.poll,
+    required this.chosen,
+    required this.onOpen,
+  });
+
+  final QuickPoll poll;
+
+  /// Being answered beside the list.
+  final bool chosen;
+  final void Function([String? choice]) onOpen;
+
+  static const _limit = 5;
+
+  @override
+  Widget build(BuildContext context) {
+    final answers = poll.answers;
+    final posted = poll.posted;
+    return RidgeCard(
+      onTap: onOpen,
+      color: chosen ? context.rc.washOf(context.rc.link) : null,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(poll.question, style: context.type.lead),
+          const SizedBox(height: 14),
+          if (poll.freeText)
+            RidgeSearchField(
+              hint: 'Write your answer',
+              icon: PhosphorIconsRegular.pencilSimple,
+              color: context.isNight ? context.rc.raised : context.rc.sunk,
+              onTap: onOpen,
+            )
+          else
+            Wrap(
+              spacing: RidgeSpace.s,
+              runSpacing: RidgeSpace.s,
+              children: [
+                for (final answer in answers.take(_limit))
+                  RidgeChip(
+                    plainText(answer['answer']),
+                    selected: false,
+                    onSelected: () => onOpen(scalar(answer['answerId'])),
+                  ),
+                if (answers.length > _limit)
+                  RidgeChip(
+                    '${answers.length - _limit} more',
+                    selected: false,
+                    onSelected: onOpen,
+                  ),
+              ],
+            ),
+          const SizedBox(height: 14),
+          Text(
+            [
+              pollInstruction(poll),
+              if (posted != null) 'Posted ${shortDate(uctTime(posted))}',
+            ].join(' · '),
+            style: context.type.meta,
+          ),
+        ],
+      ),
+    );
+  }
 }
 
 class PollDetailPage extends StatefulWidget {
@@ -185,6 +402,8 @@ class PollDetailPage extends StatefulWidget {
     required this.client,
     required this.history,
     required this.config,
+    this.initialChoice,
+    this.onAnswered,
   });
 
   final CampusStore store;
@@ -193,16 +412,40 @@ class PollDetailPage extends StatefulWidget {
   final bool history;
   final Map<String, dynamic> config;
 
+  /// An answer already picked on the way here.
+  final String? initialChoice;
+
+  /// Lets the list behind this page catch up.
+  final VoidCallback? onAnswered;
+
   @override
   State<PollDetailPage> createState() => _PollDetailPageState();
 }
 
 class _PollDetailPageState extends State<PollDetailPage> {
-  final selected = <String>{};
+  late final selected = {?widget.initialChoice};
   final input = TextEditingController();
   bool busy = false;
   bool submitted = false;
+  bool counting = false;
   String? error;
+  String? resultsError;
+  PollResults? results;
+
+  QuickPoll get poll => widget.poll;
+
+  bool get done => widget.history || submitted;
+
+  bool get hasResults => widget.config['results'] == true && !poll.freeText;
+
+  bool get ready =>
+      poll.freeText ? input.text.trim().isNotEmpty : selected.isNotEmpty;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.history && hasResults) loadResults();
+  }
 
   @override
   void dispose() {
@@ -210,24 +453,47 @@ class _PollDetailPageState extends State<PollDetailPage> {
     super.dispose();
   }
 
+  Future<void> loadResults() async {
+    setState(() {
+      counting = true;
+      resultsError = null;
+    });
+    try {
+      final data = await widget.client.results(poll);
+      if (mounted) {
+        setState(
+          () => results = PollResults.parse(object(data['data'] ?? data)),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() => resultsError = troubleWords(e));
+      }
+    } finally {
+      if (mounted) setState(() => counting = false);
+    }
+  }
+
   Future<void> submit() async {
+    FocusScope.of(context).unfocus();
     setState(() {
       busy = true;
       error = null;
     });
     try {
-      await widget.client.respond(
-        widget.poll,
-        answers: selected,
-        text: input.text,
-      );
-      if (mounted) setState(() => submitted = true);
+      await widget.client.respond(poll, answers: selected, text: input.text);
+      if (!mounted) return;
+      HapticFeedback.mediumImpact();
+      setState(() => submitted = true);
+      widget.onAnswered?.call();
+      if (hasResults) loadResults();
     } catch (e) {
       if (mounted) {
         setState(
-          () => error = e is PortalException
-              ? e.message
-              : 'Your response could not be submitted.',
+          () => error = switch (e) {
+            PortalException(trouble: Trouble.other, :final message) => message,
+            _ => undoneWords('Not sent', e),
+          },
         );
       }
     } finally {
@@ -235,165 +501,272 @@ class _PollDetailPageState extends State<PollDetailPage> {
     }
   }
 
+  void choose(String id) => setState(() {
+    if (poll.multiple) {
+      if (!selected.remove(id)) selected.add(id);
+    } else {
+      selected
+        ..clear()
+        ..add(id);
+    }
+  });
+
   @override
   Widget build(BuildContext context) {
-    final p = widget.poll, c = context.rc;
-    final history = widget.history;
-    final answered = scalar(p.raw['selectedAnswer'])
-        .replaceAll(' ', '')
-        .split(',')
-        .toSet();
+    final responded = poll.responded;
+    final chosen = widget.history
+        ? (poll.anonymous ? const <String>{} : poll.chosen)
+        : selected;
     return RidgePage(
-      title: history ? 'Your response' : 'Have your say',
+      title: poll.question,
+      longTitle: true,
+      paint: context.rc.paint(RidgeHue.protea),
+      seed: poll.question,
+      header: RidgeByline(
+        name: 'Quick poll',
+        detail: widget.history
+            ? responded == null
+                  ? 'You answered this poll'
+                  : 'You answered on ${shortDate(uctTime(responded))}'
+            : submitted
+            ? null
+            : pollInstruction(poll),
+        icon: PhosphorIconsDuotone.chartBarHorizontal,
+      ),
+      bottomBar: widget.history || submitted && RidgePane.isRoot(context)
+          ? null
+          : RidgeActionBar(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (error != null)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 12),
+                      child: RidgeNote(error!, tone: RidgeTone.error),
+                    ),
+                  submitted
+                      ? RidgeButton(
+                          label: 'Back to polls',
+                          expand: true,
+                          variant: RidgeButtonStyle.tonal,
+                          onPressed: () => Navigator.pop(context),
+                        )
+                      : RidgeButton(
+                          label: 'Send answer',
+                          expand: true,
+                          loading: busy,
+                          onPressed: ready ? submit : null,
+                        ),
+                ],
+              ),
+            ),
       children: [
-        Text(p.question, style: RidgeType.display(28)),
-        const SizedBox(height: 18),
-        if (p.wellbeing)
-          const RidgeNote('This poll collects wellbeing information.'),
-        if (p.anonymous)
-          const RidgeNote('UCT has marked this poll as anonymous.'),
-        if (error != null) RidgeNote(error!),
-        if (submitted) ...[
-          const Icon(PhosphorIconsDuotone.checkCircle, size: 48),
-          const SizedBox(height: 20),
-          for (final block in p.responseMessage(
-            selected,
-            (widget.config['acknowledgement'] as List? ??
-                    ['Thank you for your response.'])
-                .map((s) => s.toString())
-                .toList(),
-          ))
-            Padding(
-              padding: const EdgeInsets.only(bottom: 12),
-              child: Text(block.toString()),
-            ),
-          RidgeButton(
-            label: 'Back to polls',
-            onPressed: () => Navigator.pop(context),
-          ),
-        ] else ...[
-          if (p.freeText)
-            history
-                ? RidgeCard(child: Text(plainText(p.raw['freeTextResponse'])))
-                : TextField(
-                    controller: input,
-                    minLines: 4,
-                    maxLines: 8,
-                    maxLength: p.characterLimit,
-                    onChanged: (_) => setState(() {}),
-                    decoration: const InputDecoration(
-                      labelText: 'Your response',
-                    ),
-                  )
+        const SizedBox(height: RidgeSpace.l),
+        RidgeResize(
+          curve: RidgeMotion.enter,
+          child: submitted
+              ? _Thanks(
+                  blocks: poll.responseMessage(selected, [
+                    for (final block
+                        in (widget.config['acknowledgement'] as List? ??
+                            const []))
+                      block.toString(),
+                  ]),
+                )
+              : const SizedBox(width: double.infinity),
+        ),
+        if (poll.wellbeing || poll.anonymous)
+          _Disclosures([
+            if (poll.wellbeing)
+              (
+                PhosphorIconsRegular.heartbeat,
+                'This poll asks about your wellbeing.',
+              ),
+            if (poll.anonymous)
+              (
+                PhosphorIconsRegular.eyeSlash,
+                widget.history
+                    ? 'UCT marked this poll as anonymous, so your choice isn’t shown.'
+                    : 'UCT has marked this poll as anonymous.',
+              ),
+          ]),
+        const SizedBox(height: 8),
+        if (poll.freeText)
+          if (done)
+            RidgeCard(
+              child: Text(
+                widget.history
+                    ? plainText(poll.raw['freeTextResponse'])
+                    : input.text.trim(),
+                style: context.type.body,
+              ),
+            )
           else
-            RidgeGroup(
-              children: p.answers.map((a) {
-                final id = scalar(a['answerId']);
-                final checked = history
-                    ? !p.anonymous && answered.contains(id)
-                    : selected.contains(id);
-                return RidgePress(
-                  onTap: history || busy
-                      ? null
-                      : () {
-                          setState(() {
-                            if (!p.multiple) selected.clear();
-                            checked ? selected.remove(id) : selected.add(id);
-                          });
-                        },
-                  child: Padding(
-                    padding: const EdgeInsets.all(18),
-                    child: Row(
-                      children: [
-                        Icon(
-                          checked
-                              ? (p.multiple
-                                    ? Icons.check_box
-                                    : Icons.radio_button_checked)
-                              : (p.multiple
-                                    ? Icons.check_box_outline_blank
-                                    : Icons.radio_button_off),
-                          color: checked ? c.atlantic : c.ink3,
-                        ),
-                        const SizedBox(width: 14),
-                        Expanded(
-                          child: Text(
-                            plainText(a['answer']),
-                            style: const TextStyle(fontSize: 15),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                );
-              }).toList(),
+            RidgeTextField(
+              label: 'Your answer',
+              controller: input,
+              minLines: 5,
+              maxLines: 10,
+              maxLength: poll.characterLimit,
+              enabled: !busy,
+              onChanged: (_) => setState(() {}),
+            )
+        else
+          for (final answer in poll.answers)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 10),
+              child: PollOption(
+                label: plainText(answer['answer']),
+                multiple: poll.multiple,
+                selected: chosen.contains(scalar(answer['answerId'])),
+                share: results?.share(answer),
+                locked: done || results != null,
+                onTap: done || busy || results != null
+                    ? null
+                    : () => choose(scalar(answer['answerId'])),
+              ),
             ),
-          const SizedBox(height: 22),
-          if (!history)
+        if (hasResults) _resultsFooter(context),
+      ],
+    );
+  }
+
+  Widget _resultsFooter(BuildContext context) {
+    final results = this.results;
+    if (resultsError != null) {
+      return Padding(
+        padding: const EdgeInsets.only(top: 6),
+        child: RidgeNote(
+          resultsError!,
+          title: 'Couldn’t load the poll’s results',
+          action: 'Try again',
+          onAction: loadResults,
+        ),
+      );
+    }
+    if (results != null) {
+      return Row(
+        children: [
+          Expanded(
+            child: Text(switch (results.total) {
+              0 => 'No answers yet',
+              1 => '1 answer',
+              final total => '${groupedNumber(total)} answers',
+            }, style: context.type.meta),
+          ),
+          if (!done)
             RidgeButton(
-              label: busy ? 'Submitting…' : 'Submit response',
-              onPressed:
-                  busy ||
-                      (p.freeText
-                          ? input.text.trim().isEmpty
-                          : selected.isEmpty)
-                  ? null
-                  : submit,
-            ),
-          if (history && p.responded != null)
-            Text(
-              'Responded ${shortDate(p.responded!)}',
-              style: TextStyle(color: c.ink2),
-            ),
-          if (widget.config['results'] == true && !p.freeText)
-            TextButton(
-              onPressed: () async {
-                final data = await widget.client.results(p);
-                if (context.mounted) {
-                  ridgePush(
-                    context,
-                    PollResultsPage(data: object(data['data'] ?? data)),
-                  );
-                }
-              },
-              child: const Text('View poll results'),
+              label: 'Back to answering',
+              variant: RidgeButtonStyle.quiet,
+              small: true,
+              onPressed: () => setState(() => this.results = null),
             ),
         ],
-      ],
+      );
+    }
+    return Align(
+      alignment: AlignmentDirectional.centerStart,
+      child: counting
+          ? Padding(
+              padding: const EdgeInsets.symmetric(vertical: 10),
+              child: Text('Counting answers', style: context.type.meta),
+            )
+          : RidgeButton(
+              label: 'See the results so far',
+              variant: RidgeButtonStyle.quiet,
+              small: true,
+              onPressed: loadResults,
+            ),
     );
   }
 }
 
-class PollResultsPage extends StatelessWidget {
-  const PollResultsPage({super.key, required this.data});
+/// What happens with an answer, before it is given.
+class _Disclosures extends StatelessWidget {
+  const _Disclosures(this.lines);
 
-  final Map<String, dynamic> data;
+  final List<(IconData, String)> lines;
+
+  @override
+  Widget build(BuildContext context) => Container(
+    margin: const EdgeInsets.only(bottom: 10),
+    padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+    decoration: ShapeDecoration(
+      color: context.rc.neutralFill,
+      shape: ridgeShape(RidgeRadius.control),
+    ),
+    child: Column(
+      spacing: 6,
+      children: [
+        for (final (icon, text) in lines)
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Icon(icon, size: inlineIcon(context, 18), color: context.rc.ink2),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  text,
+                  style: context.type.meta.copyWith(color: context.rc.ink),
+                ),
+              ),
+            ],
+          ),
+      ],
+    ),
+  );
+}
+
+/// UCT's own reply to the answer, which can include where to find support.
+class _Thanks extends StatelessWidget {
+  const _Thanks({required this.blocks});
+
+  final List<String> blocks;
 
   @override
   Widget build(BuildContext context) {
-    final raw = data['pollAnswerStats'];
-    final rows = raw is Map
-        ? raw.values
-              .whereType<Map>()
-              .map((v) => Map<String, dynamic>.from(v))
-              .toList()
-        : records(raw);
-    return RidgePage(
-      title: 'Poll results',
-      children: [
-        Text(plainText(data['question']), style: RidgeType.display(26)),
-        const SizedBox(height: 16),
-        Text('${data['totalNumOfResponses'] ?? 0} responses'),
-        for (final row in rows)
-          Padding(
-            padding: const EdgeInsets.only(top: 16),
-            child: RidgeCard(
-              child: Text(
-                '${plainText(row['answer'])}\n${row['numOfResponses'] ?? row['count'] ?? 0} responses',
+    final c = context.rc;
+    return Semantics(
+      liveRegion: true,
+      child: Padding(
+        padding: const EdgeInsets.only(bottom: 14),
+        child: RidgeCard(
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              TweenAnimationBuilder<double>(
+                tween: Tween(begin: context.reduceMotion ? 1 : 0, end: 1),
+                duration: RidgeMotion.emphasized,
+                curve: RidgeMotion.settle,
+                builder: (context, scale, child) =>
+                    Transform.scale(scale: scale, child: child),
+                child: Icon(
+                  PhosphorIconsFill.checkCircle,
+                  size: 28,
+                  color: c.fynbos,
+                ),
               ),
-            ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.only(top: 3),
+                      child: Text('Answer sent', style: context.type.lead),
+                    ),
+                    for (final block in blocks)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 6),
+                        child: Text(block, style: context.type.body),
+                      ),
+                  ],
+                ),
+              ),
+            ],
           ),
-      ],
+        ),
+      ),
     );
   }
 }

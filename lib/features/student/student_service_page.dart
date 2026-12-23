@@ -1,33 +1,105 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
+import 'package:phosphor_icons/phosphor_icons.dart';
 
 import '../../api/portal/student_portal.dart';
+import '../../core/campus_clock.dart';
+import '../../data/freshness.dart';
 import '../../data/portal/student_models.dart';
+import '../../data/schedule/student_timetable.dart';
 import '../../theme/ridge_theme.dart';
-import '../../ui/common.dart';
-import '../../ui/results_summary.dart';
 import '../../ui/ridge_components.dart';
-import '../../ui/ridge_select.dart';
+import '../../ui/ridge_navigation.dart';
 import '../../ui/ridge_skeleton.dart';
-import 'alert_detail_page.dart';
+import 'fees_view.dart';
+import 'results_view.dart';
+import 'service_states.dart';
 import 'student_login_page.dart';
+import 'timetable_view.dart';
 
-export 'alert_detail_page.dart';
-
-enum StudentArea { alerts, results, fees, timetable }
+enum StudentArea { results, fees, timetable }
 
 extension StudentAreaLabel on StudentArea {
   String get label => switch (this) {
-    StudentArea.alerts => 'Alerts',
     StudentArea.results => 'Course results',
     StudentArea.fees => 'Fee account',
     StudentArea.timetable => 'Timetable',
   };
 
   IconData get icon => switch (this) {
-    StudentArea.alerts => Icons.notifications_outlined,
-    StudentArea.results => Icons.school_outlined,
-    StudentArea.fees => Icons.account_balance_wallet_outlined,
-    StudentArea.timetable => Icons.calendar_month_outlined,
+    StudentArea.results => PhosphorIconsDuotone.certificate,
+    StudentArea.fees => PhosphorIconsDuotone.receipt,
+    StudentArea.timetable => PhosphorIconsDuotone.calendarDots,
+  };
+
+  /// Completes "sign in to see …" and "could not load …".
+  String get _subject => switch (this) {
+    StudentArea.results => 'your course results',
+    StudentArea.fees => 'your fee account',
+    StudentArea.timetable => 'your timetable',
+  };
+
+  /// What signing in gives here.
+  String get _offer => switch (this) {
+    StudentArea.results => 'Your results from every year',
+    StudentArea.fees => 'What you owe on your fees',
+    StudentArea.timetable => 'Your week at UCT',
+  };
+
+  DeskScene get _scene => switch (this) {
+    StudentArea.results => DeskScene.results,
+    StudentArea.fees => DeskScene.fees,
+    StudentArea.timetable => DeskScene.timetable,
+  };
+
+  List<RidgeBenefit> get _gives => switch (this) {
+    StudentArea.results => const [
+      RidgeBenefit(
+        PhosphorIconsDuotone.certificate,
+        'New ones as UCT releases them',
+        RidgeHue.disa,
+      ),
+      RidgeBenefit(
+        PhosphorIconsDuotone.chartBar,
+        'Your average, worked out for you',
+        RidgeHue.atlantic,
+      ),
+      RidgeBenefit(
+        PhosphorIconsDuotone.hourglassMedium,
+        'Which ones are still to come',
+        RidgeHue.erica,
+      ),
+    ],
+    StudentArea.fees => const [
+      RidgeBenefit(
+        PhosphorIconsDuotone.receipt,
+        'How much is on your account',
+        RidgeHue.fynbos,
+      ),
+      RidgeBenefit(
+        PhosphorIconsDuotone.hash,
+        'How to pay, and with which reference',
+        RidgeHue.atlantic,
+      ),
+    ],
+    StudentArea.timetable => const [
+      RidgeBenefit(
+        PhosphorIconsDuotone.calendarDots,
+        'Your classes, week by week',
+        RidgeHue.atlantic,
+      ),
+      RidgeBenefit(
+        PhosphorIconsDuotone.mapPin,
+        'Where each one is',
+        RidgeHue.disa,
+      ),
+      RidgeBenefit(
+        PhosphorIconsDuotone.videoCamera,
+        'Links to online classes',
+        RidgeHue.erica,
+      ),
+    ],
   };
 }
 
@@ -36,10 +108,18 @@ class StudentServicePage extends StatefulWidget {
     super.key,
     required this.portal,
     required this.area,
-  });
+    this.classes,
+    this.onPay,
+  }) : assert(area != StudentArea.fees || onPay != null);
 
   final StudentPortal portal;
   final StudentArea area;
+
+  /// Adds the venues that the student wrote down to the timetable.
+  final StudentTimetable? classes;
+
+  /// Opens the guide to paying. Fees need it.
+  final VoidCallback? onPay;
 
   @override
   State<StudentServicePage> createState() => _StudentServicePageState();
@@ -47,43 +127,63 @@ class StudentServicePage extends StatefulWidget {
 
 class _StudentServicePageState extends State<StudentServicePage> {
   bool loading = false;
-  String? error;
+  Object? error;
   Object? data;
+  DateTime? loadedAt;
   List<AcademicTerm> terms = [];
   String? termCode;
+
+  /// Years already read during this visit, so going back to one is instant.
+  final _grades = <String, List<CourseResult>>{};
+
   int _request = 0;
-  late int _generation = widget.portal.generation;
+
+  /// Read in initState. A lazy first read would happen after the session
+  /// changed, and miss that it did.
+  late int _generation;
   late DateTime week = _thisWeek();
 
-  DateTime _thisWeek() {
-    final now = uctTime(DateTime.now());
-    return DateTime.utc(
-      now.year,
-      now.month,
-      now.day,
-    ).subtract(Duration(days: now.weekday - 1));
-  }
+  /// Asking UCT whether the last session still holds.
+  bool _asking = false;
+
+  DateTime _thisWeek() => weekOf(uctTime(DateTime.now()));
 
   @override
   void initState() {
     super.initState();
+    _generation = widget.portal.generation;
     widget.portal.addListener(sessionChanged);
     if (widget.portal.authenticated) {
       load();
     } else {
-      widget.portal.restore().then((ok) {
-        if (mounted && ok && !loading) load();
-      });
+      _ask();
     }
   }
 
+  Future<void> _ask() async {
+    setState(() => _asking = true);
+    final ok = await widget.portal.restore();
+    if (!mounted) return;
+
+    setState(() => _asking = false);
+    if (ok && !loading && data == null) unawaited(load());
+  }
+
+  /// Only a new generation takes records off the screen: UCT ended the session,
+  /// or the account changed. No signal does neither.
   void sessionChanged() {
-    if (_generation == widget.portal.generation) return;
+    if (_generation == widget.portal.generation) {
+      // "UCT did not answer" may have turned into "ended".
+      setState(() {});
+      return;
+    }
 
     _generation = widget.portal.generation;
     _request++;
+    _grades.clear();
     setState(() {
       data = null;
+      loadedAt = null;
       terms = [];
       termCode = null;
       error = null;
@@ -98,7 +198,9 @@ class _StudentServicePageState extends State<StudentServicePage> {
     super.dispose();
   }
 
-  Future<void> load({bool gradesOnly = false}) async {
+  /// Keeps what is on screen while [refresh] runs. A failed refresh leaves it
+  /// there and says so.
+  Future<void> load({bool gradesOnly = false, bool refresh = false}) async {
     if (!widget.portal.authenticated) return;
 
     final request = ++_request;
@@ -106,22 +208,21 @@ class _StudentServicePageState extends State<StudentServicePage> {
     setState(() {
       loading = true;
       error = null;
-      data = null;
+      if (!refresh) data = null;
     });
     try {
       Object result;
       switch (widget.area) {
-        case StudentArea.alerts:
-          result = await widget.portal.alerts();
         case StudentArea.fees:
           result = parseFees(await widget.portal.fees());
         case StudentArea.timetable:
-          result = await widget.portal.timetable(
+          final feed = await widget.portal.timetable(
             week.subtract(const Duration(hours: 2)),
             week
                 .add(const Duration(days: 7))
                 .subtract(const Duration(hours: 2, seconds: 1)),
           );
+          result = widget.classes?.placedFeed(feed) ?? feed;
         case StudentArea.results:
           if (!gradesOnly) {
             final response = await widget.portal.terms();
@@ -138,517 +239,294 @@ class _StudentServicePageState extends State<StudentServicePage> {
               termCode = terms.isEmpty ? null : terms.last.code;
             }
           }
-          if (termCode == null) {
+          final term = termCode;
+          if (term == null) {
             result = <CourseResult>[];
           } else {
-            final response = await widget.portal.grades(termCode!);
+            final response = await widget.portal.grades(term);
             result = objectList(response['grades'], 'course results')
                 .map(CourseResult.fromJson)
-                .where((g) => g.termCode == termCode)
+                .where((g) => g.termCode == term)
                 .toList();
           }
       }
       if (mounted &&
           request == _request &&
           generation == widget.portal.generation) {
-        setState(() => data = result);
+        if (result is List<CourseResult> && termCode != null) {
+          if (!gradesOnly) _grades.clear();
+          _grades[termCode!] = result;
+        }
+        setState(() {
+          data = result;
+          loadedAt = DateTime.now();
+        });
       }
-    } on PortalException catch (e) {
-      if (mounted && request == _request) setState(() => error = e.message);
-    } catch (_) {
+    } catch (e) {
       if (mounted && request == _request) {
-        setState(
-          () => error = 'Could not load this UCT service. Check your connection and retry.',
-        );
+        setState(() => error = e);
+        if (refresh && data != null) {
+          showRidgeTrouble(context, e, onRetry: () => load(refresh: true));
+        }
       }
     } finally {
       if (mounted && request == _request) setState(() => loading = false);
     }
   }
 
+  void chooseTerm(String code) {
+    if (code == termCode) return;
+    final known = _grades[code];
+    if (known == null) {
+      setState(() => termCode = code);
+      load(gradesOnly: true);
+      return;
+    }
+    // Any request still running belongs to the year that was left.
+    _request++;
+    setState(() {
+      termCode = code;
+      data = known;
+      loading = false;
+      error = null;
+    });
+  }
+
   Future<void> login() async {
-    await Navigator.push<bool>(
-      context,
-      MaterialPageRoute(
-        builder: (_) => StudentLoginPage(portal: widget.portal),
-      ),
-    );
+    await ridgePush<bool>(context, StudentLoginPage(portal: widget.portal));
     if (mounted && widget.portal.authenticated && data == null && !loading) {
-      load();
+      unawaited(load());
     }
   }
 
-  @override
-  Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(
-      title: Text(widget.area.label),
-      actions: [
-        IconButton(
-          tooltip: 'Refresh ${widget.area.label.toLowerCase()}',
-          onPressed: loading || !widget.portal.authenticated
-              ? null
-              : () => load(),
-          icon: const Icon(Icons.refresh),
-        ),
-      ],
-    ),
-    body: PageBody(
-      children: [
-        Text(
-          widget.area.label,
-          style: Theme.of(context).textTheme.headlineMedium
-              ?.copyWith(fontWeight: FontWeight.w700),
-        ),
-        const SizedBox(height: 8),
-        const Text(
-          'Connected to UCT • Personal information is not saved offline.',
-        ),
-        const SizedBox(height: 20),
-        if (!widget.portal.authenticated) ...[
-          const Notice(
-            'Sign in with your UCT Microsoft account to access this service.',
-          ),
-          FilledButton.icon(
-            onPressed: login,
-            icon: const Icon(Icons.login),
-            label: const Text('Sign in with UCT'),
-          ),
-        ] else ...[
-          if (widget.area == StudentArea.timetable) _weekPicker(),
-          if (widget.area == StudentArea.results && terms.isNotEmpty) ...[
-            RidgeSelect<String>(
-              label: 'Academic term',
-              icon: Icons.calendar_today_outlined,
-              value: termCode,
-              options: [
-                for (final term in terms)
-                  RidgeOption(term.code, term.description),
-              ],
-              onChanged: loading
-                  ? null
-                  : (value) {
-                      setState(() => termCode = value);
-                      load(gradesOnly: true);
-                    },
-            ),
-            const SizedBox(height: 18),
-          ],
-          if (loading) const RidgeLoadingCards(count: 3),
-          if (error != null) ...[
-            Notice(error!, icon: Icons.cloud_off_outlined),
-            OutlinedButton.icon(
-              onPressed: () => load(),
-              icon: const Icon(Icons.refresh),
-              label: const Text('Retry'),
-            ),
-          ],
-          if (!loading && error == null && data != null) ...content(),
-        ],
-      ],
-    ),
-  );
+  /// Years stand beside the chosen one where three columns fit.
+  bool get _besideYears =>
+      widget.area == StudentArea.results &&
+      context.window.expanded &&
+      !context.window.short &&
+      (loading || terms.isNotEmpty);
 
-  List<Widget> content() => switch (widget.area) {
-    StudentArea.alerts => alertContent(data! as List<CampusAlert>),
-    StudentArea.results => resultsContent(data! as List<CourseResult>),
-    StudentArea.fees => feesContent(data! as List<FeeBalance>),
-    StudentArea.timetable => timetableContent(data! as CalendarFeed),
+  double get _width => switch ((widget.area, data)) {
+    (StudentArea.fees, final List<FeeBalance> balances) => feesWidth(balances),
+    _ => RidgeSpace.maxWide,
   };
 
-  List<Widget> alertContent(List<CampusAlert> alerts) => [
-    SectionTitle(
-      '${alerts.where((a) => !a.read).length} unread · ${alerts.length} total',
-    ),
-    if (alerts.isEmpty)
-      const EmptyState(
-        title: 'You’re all caught up',
-        message: 'UCT has not returned any alerts for this account.',
-        icon: Icons.notifications_none,
-      ),
-    ...alerts.map(
-      (alert) => Card(
-        child: ListTile(
-          contentPadding: const EdgeInsets.symmetric(
-            horizontal: 18,
-            vertical: 12,
+  @override
+  Widget build(BuildContext context) {
+    final signedIn = widget.portal.authenticated;
+    final content = data;
+    return RidgePage(
+      title: widget.area.label,
+      maxWidth: _width,
+      actions: [
+        if (signedIn)
+          RidgeRoundButton(
+            icon: PhosphorIconsRegular.arrowClockwise,
+            label: 'Refresh ${widget.area.label.toLowerCase()}',
+            onTap: loading ? null : () => load(refresh: data != null),
           ),
-          leading: Icon(
-            alert.read
-                ? Icons.mark_email_read_outlined
-                : Icons.mark_email_unread_outlined,
-            color: Theme.of(context).colorScheme.primary,
-          ),
-          title: Text(
-            alert.title.isEmpty ? 'UCT alert' : alert.title,
-            style: TextStyle(
-              fontWeight: alert.read ? FontWeight.w500 : FontWeight.w800,
-            ),
-          ),
-          subtitle: Text(
-            alert.date == null
-                ? 'Date unavailable'
-                : '${shortDate(uctTime(alert.date!))} · ${hhmm(alert.date!)} SAST',
-          ),
-          trailing: RidgeActionMenu<String>(
-            label: 'Alert actions',
-            onSelected: (action) =>
-                action == 'delete' ? deleteAlert(alert) : readAlert(alert),
-            options: [
-              if (!alert.read)
-                const RidgeOption(
-                  'read',
-                  'Mark as read',
-                  icon: Icons.mark_email_read_outlined,
-                ),
-              const RidgeOption(
-                'delete',
-                'Delete alert',
-                icon: Icons.delete_outline_rounded,
-                destructive: true,
-              ),
-            ],
-          ),
-          onTap: () async {
-            await Navigator.push<void>(
-              context,
-              MaterialPageRoute(
-                builder: (_) =>
-                    AlertDetailPage(alert: alert, portal: widget.portal),
-              ),
-            );
-            if (mounted && widget.portal.authenticated) load();
-          },
-        ),
-      ),
-    ),
-  ];
-
-  Future<void> readAlert(CampusAlert alert) async {
-    try {
-      await widget.portal.markAlertRead(alert.code);
-      if (mounted) load();
-    } catch (_) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Could not update this alert. Please retry.'),
-          ),
-        );
-      }
-    }
-  }
-
-  Future<void> deleteAlert(CampusAlert alert) async {
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (c) => AlertDialog(
-        title: const Text('Delete this alert?'),
-        content: const Text('This removes the alert from your UCT inbox.'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(c, false),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(c, true),
-            child: const Text('Delete'),
-          ),
-        ],
-      ),
-    );
-    if (confirmed != true) return;
-
-    try {
-      await widget.portal.deleteAlert(alert.code);
-      if (mounted) load();
-    } catch (_) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Could not delete this alert. Please retry.'),
-          ),
-        );
-      }
-    }
-  }
-
-  List<Widget> resultsContent(List<CourseResult> results) => [
-    if (results.isEmpty)
-      const RidgeEmpty(
-        title: 'Not released yet',
-        message:
-            'Your course results will appear here when UCT publishes them.',
-      ),
-    ResultsSummary(results: results),
-    if (results.isNotEmpty)
-      RidgeGroup(
-        children: results
-            .map(
-              (result) => Padding(
-                padding: const EdgeInsets.all(16),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    GradeRing(result: result),
-                    const SizedBox(width: 14),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            result.title.isEmpty
-                                ? 'Course result'
-                                : result.title,
-                            style: const TextStyle(
-                              fontSize: 15,
-                              fontWeight: FontWeight.w500,
-                            ),
-                          ),
-                          const SizedBox(height: 5),
-                          Text(
-                            result.code,
-                            style: RidgeType.mono(color: context.rc.ink2),
-                          ),
-                          const SizedBox(height: 7),
-                          Text(
-                            result.finalGrade.isEmpty
-                                ? 'Not released yet'
-                                : 'Final grade: ${result.finalGrade}',
-                            style: TextStyle(
-                              fontSize: 13,
-                              color: context.rc.ink2,
-                            ),
-                          ),
-                          if (result.midtermGrade.isNotEmpty)
-                            Text(
-                              'Midterm grade: ${result.midtermGrade}',
-                              style: TextStyle(color: context.rc.ink2),
-                            ),
-                          if (result.details.isNotEmpty)
-                            Text(
-                              result.details,
-                              style: TextStyle(
-                                fontSize: 12.5,
-                                color: context.rc.ink2,
-                              ),
-                            ),
-                          if (Uri.tryParse(result.link)?.scheme == 'https')
-                            TextButton(
-                              onPressed: () => openLink(context, result.link),
-                              child: const Text('More information ↗'),
-                            ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            )
-            .toList(),
-      ),
-    if (results.isNotEmpty)
-      Padding(
-        padding: const EdgeInsets.fromLTRB(8, 16, 8, 0),
-        child: Text(
-          'Provisional until the faculty publishes final results. The average shown is unweighted; official academic standing is determined by UCT.',
-          style: TextStyle(fontSize: 12.5, color: context.rc.ink2, height: 1.5),
-        ),
-      ),
-  ];
-
-  List<Widget> feesContent(List<FeeBalance> balances) => [
-    const Notice(
-      'Amounts below are returned directly by UCT. A missing record is not a zero balance.',
-    ),
-    if (balances.isEmpty)
-      const EmptyState(
-        title: 'No fee information returned',
-        message: 'The UCT fee service did not return an account record. Refresh later or check the official student portal.',
-        icon: Icons.account_balance_wallet_outlined,
-      ),
-    ...balances.map(
-      (balance) => Card(
-        child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                balance.businessUnit.isEmpty
-                    ? 'Student fee account'
-                    : balance.businessUnit,
-                style: Theme.of(context).textTheme.titleLarge,
-              ),
-              if (balance.studentId.isNotEmpty)
-                Padding(
-                  padding: const EdgeInsets.only(top: 8),
-                  child: Text('Student ID: ${balance.studentId}'),
-                ),
-              const SizedBox(height: 24),
-              const Text(
-                'TERM BALANCE',
-                style: TextStyle(letterSpacing: 1.5, fontSize: 12),
-              ),
-              const SizedBox(height: 8),
-              Text(
-                balance.balance.isEmpty
-                    ? 'Unavailable'
-                    : 'R ${balance.balance}',
-                style: Theme.of(context).textTheme.headlineLarge
-                    ?.copyWith(fontWeight: FontWeight.w700),
-              ),
-            ],
-          ),
-        ),
-      ),
-    ),
-  ];
-
-  Widget _weekPicker() => Padding(
-    padding: const EdgeInsets.only(bottom: 20),
-    child: Row(
-      children: [
-        IconButton(
-          tooltip: 'Previous week',
-          onPressed: loading
-              ? null
-              : () {
-                  setState(() => week = week.subtract(const Duration(days: 7)));
-                  load();
-                },
-          icon: const Icon(Icons.chevron_left),
-        ),
-        Expanded(
-          child: Text(
-            '${shortDate(week)} – ${shortDate(week.add(const Duration(days: 6)))}\nAfrica/Johannesburg (SAST)',
-            textAlign: TextAlign.center,
-          ),
-        ),
-        IconButton(
-          tooltip: 'Next week',
-          onPressed: loading
-              ? null
-              : () {
-                  setState(() => week = week.add(const Duration(days: 7)));
-                  load();
-                },
-          icon: const Icon(Icons.chevron_right),
-        ),
-        TextButton(
-          onPressed: loading
-              ? null
-              : () {
-                  setState(() => week = _thisWeek());
-                  load();
-                },
-          child: const Text('Today'),
-        ),
       ],
+      onRefresh: signedIn ? () => load(refresh: data != null) : null,
+      refreshing: loading && content != null,
+      refreshLabel: 'Checking UCT',
+      pinned: signedIn && !_besideYears ? _controls(content) : null,
+      slivers: [
+        if (!signedIn)
+          _padded(context, [
+            _asking ? _skeleton() : _signedOut(),
+            if (!_asking) ..._anyway,
+          ])
+        else if (_besideYears)
+          _padded(context, [_yearsBeside(context, content)])
+        else if (content != null)
+          ..._content(context, content)
+        else if (error != null)
+          _padded(context, [_failure(), ..._anyway])
+        else
+          _padded(context, [_skeleton()]),
+      ],
+    );
+  }
+
+  /// Why there is nothing to show. A phone without signal is not asked to sign
+  /// in: UCT has not said that the session is over.
+  Widget _signedOut() => switch (widget.portal.session) {
+    StudentSession.active || StudentSession.unconfirmed => RidgeTrouble(
+      Trouble.offline,
+      what: widget.area._subject,
+      onRetry: _ask,
+    ),
+    StudentSession.ended => RidgeSignIn(
+      title: widget.area._offer,
+      scene: widget.area._scene,
+      ended: true,
+      message: 'Sign in again to see ${widget.area._subject}.',
+      onSignIn: login,
+    ),
+    StudentSession.visitor => RidgeSignIn(
+      title: widget.area._offer,
+      scene: widget.area._scene,
+      gives: widget.area._gives,
+      onSignIn: login,
+    ),
+  };
+
+  /// What UCT publishes for everybody, also without the student's own record.
+  List<Widget> get _anyway => [
+    if (widget.area == StudentArea.fees) ...[
+      const SizedBox(height: RidgeSpace.xl),
+      FeesPaying(onOpen: widget.onPay!),
+    ],
+  ];
+
+  Widget _failure() =>
+      RidgeTrouble(error!, what: widget.area._subject, onRetry: load);
+
+  Widget _padded(BuildContext context, List<Widget> children) => SliverPadding(
+    padding: ridgeGutters(context, max: _width).copyWith(top: RidgeSpace.s),
+    sliver: SliverList.list(children: ridgeCascade(children)),
+  );
+
+  Widget _yearsBeside(BuildContext context, Object? content) => Row(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    spacing: RidgeSpace.xl,
+    children: [
+      SizedBox(
+        width:
+            172 *
+            (MediaQuery.textScalerOf(context).scale(16) / 16).clamp(1.0, 1.5),
+        child: YearList(years: _years, value: termCode, onChanged: chooseTerm),
+      ),
+      Expanded(
+        child: content is List<CourseResult>
+            ? Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  _Fresh(id: termCode, child: resultsContent(context, content)),
+                  _updated,
+                ],
+              )
+            : error != null
+            ? _failure()
+            : _skeleton(),
+      ),
+    ],
+  );
+
+  /// UCT lists the oldest year first.
+  Map<String, String> get _years => {
+    for (final term in terms.reversed)
+      term.code: term.description.isEmpty ? term.code : term.description,
+  };
+
+  Widget _skeleton() => switch (widget.area) {
+    StudentArea.results => const ResultsSkeleton(),
+    StudentArea.fees => Align(
+      alignment: AlignmentDirectional.centerStart,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: RidgeSpace.maxContent),
+        child: const FeesSkeleton(),
+      ),
+    ),
+    StudentArea.timetable => const DatedRowsSkeleton(),
+  };
+
+  Widget get _updated => Padding(
+    padding: const EdgeInsets.only(top: RidgeSpace.l),
+    child: RidgeUpdated(
+      loadedAt,
+      goodFor: GoodFor.days,
+      loading: loading,
+      onRetry: () => load(refresh: true),
     ),
   );
 
-  List<Widget> timetableContent(CalendarFeed feed) {
-    final items = <Widget>[
-      ...feed.errors.map((e) => Notice(e, icon: Icons.warning_amber_rounded)),
-    ];
-    if (feed.events.isEmpty && feed.errors.isEmpty) {
-      items.add(
-        const EmptyState(
-          title: 'No events this week',
-          message: 'UCT has not returned any timetable events for the selected week.',
-          icon: Icons.event_available_outlined,
-        ),
-      );
-    }
-    String? previousDay;
-    for (final event in feed.events) {
-      final day = event.start == null
-          ? 'Date unavailable'
-          : shortDate(uctTime(event.start!));
-      if (day != previousDay) {
-        items.add(SectionTitle(day));
-        previousDay = day;
-      }
-      items.add(
-        Card(
-          child: ListTile(
-            contentPadding: const EdgeInsets.symmetric(
-              horizontal: 20,
-              vertical: 12,
-            ),
-            leading: const Icon(Icons.event_note_outlined),
-            title: Text(
-              event.title.isEmpty ? 'Timetable event' : event.title,
-              style: const TextStyle(fontWeight: FontWeight.w700),
-            ),
-            subtitle: Padding(
-              padding: const EdgeInsets.only(top: 8),
-              child: Text(
-                [
-                  event.allDay
-                      ? 'All day'
-                      : event.start == null
-                      ? 'Time unavailable'
-                      : '${hhmm(event.start!)}${event.end == null ? '' : ' – ${hhmm(event.end!)}'}',
-                  if (event.location.isNotEmpty) event.location,
-                  if (event.courseCode.isNotEmpty) event.courseCode,
-                  event.calendar,
-                ].join('\n'),
-              ),
-            ),
-            onTap: () => showModalBottomSheet<void>(
-              context: context,
-              showDragHandle: true,
-              isScrollControlled: true,
-              builder: (c) => SafeArea(
-                child: SingleChildScrollView(
-                  child: Padding(
-                    padding: const EdgeInsets.fromLTRB(24, 0, 24, 32),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        Text(
-                          event.title,
-                          style: Theme.of(c).textTheme.headlineSmall,
-                        ),
-                        const SizedBox(height: 18),
-                        ...[
-                              event.subtitle,
-                              event.details,
-                              event.location,
-                              event.teacher,
-                              event.calendar,
-                            ]
-                            .where((s) => s.isNotEmpty)
-                            .map(
-                              (s) => Padding(
-                                padding: const EdgeInsets.only(bottom: 12),
-                                child: Text(s),
-                              ),
-                            ),
-                        if (Uri.tryParse(event.meeting)?.scheme == 'https')
-                          FilledButton.icon(
-                            onPressed: () => openLink(c, event.meeting),
-                            icon: const Icon(Icons.videocam_outlined),
-                            label: const Text('Join meeting'),
-                          ),
-                        if (Uri.tryParse(event.locationUrl)?.scheme == 'https')
-                          OutlinedButton.icon(
-                            onPressed: () => openLink(c, event.locationUrl),
-                            icon: const Icon(Icons.map_outlined),
-                            label: const Text('Open location'),
-                          ),
-                      ],
-                    ),
+  Widget? _controls(Object? content) {
+    switch (widget.area) {
+      case StudentArea.timetable:
+        return WeekBar(
+          week: week,
+          current: _thisWeek(),
+          onChanged: loading
+              ? null
+              : (value) {
+                  setState(() => week = value);
+                  load();
+                },
+        );
+      case StudentArea.results:
+        if (terms.isEmpty) {
+          return loading
+              ? const RidgeSkeleton(
+                  child: Row(
+                    spacing: RidgeSpace.s,
+                    children: [
+                      SkeletonBlock(width: 72, height: 40, radius: 20),
+                      SkeletonBlock(width: 72, height: 40, radius: 20),
+                      SkeletonBlock(width: 72, height: 40, radius: 20),
+                    ],
                   ),
-                ),
-              ),
-            ),
-          ),
-        ),
-      );
+                )
+              : null;
+        }
+        return RidgeChipBar<String>(
+          value: termCode,
+          values: _years,
+          onChanged: chooseTerm,
+        );
+      case StudentArea.fees:
+        return null;
     }
-    return items;
   }
+
+  List<Widget> _content(BuildContext context, Object content) {
+    switch (widget.area) {
+      case StudentArea.results:
+        return [
+          _padded(context, [
+            _Fresh(
+              id: termCode,
+              child: resultsContent(context, content as List<CourseResult>),
+            ),
+            _updated,
+          ]),
+        ];
+      case StudentArea.fees:
+        return feesSlivers(
+          context,
+          content as List<FeeBalance>,
+          checked: 'Today, ${hhmm(loadedAt ?? DateTime.now())}',
+          onPay: widget.onPay!,
+        );
+      case StudentArea.timetable:
+        return [
+          _padded(context, [
+            ...timetableContent(
+              context,
+              content as CalendarFeed,
+              ClockScope.now(context),
+              onRetry: () => load(refresh: true),
+            ),
+            _updated,
+          ]),
+        ];
+    }
+  }
+}
+
+/// Fades to the next year in place when another one is chosen.
+class _Fresh extends StatelessWidget {
+  const _Fresh({required this.id, required this.child});
+
+  final Object? id;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => AnimatedSwitcher(
+    duration: context.reduceMotion ? Duration.zero : RidgeMotion.standard,
+    switchInCurve: RidgeMotion.curve,
+    switchOutCurve: const Threshold(1),
+    layoutBuilder: (current, _) => current ?? const SizedBox.shrink(),
+    child: KeyedSubtree(key: ValueKey(id), child: child),
+  );
 }

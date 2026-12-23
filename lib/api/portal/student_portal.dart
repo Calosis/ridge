@@ -10,6 +10,8 @@ import 'package:http/http.dart' as http;
 import '../../data/portal/portal_exception.dart';
 import '../../data/portal/student_models.dart';
 import '../transport/buffered_request.dart';
+import '../transport/reading.dart';
+import '../transport/request_log.dart';
 
 export '../../data/portal/portal_exception.dart';
 
@@ -20,7 +22,30 @@ const studentLoginUrl =
 
 typedef _CalendarSource = ({String type, String label});
 
-/// Cookies stay in the platform WebView store. The exam calendar is cached in secure storage.
+/// What Ridge knows about the UCT sign-in on this phone.
+///
+/// Only a clear answer ends a session: UCT names no student, asks to sign in
+/// again (a redirect, 401 or 403), or the phone has no session cookie left to
+/// ask with. A timeout, no network, a server error or a page where data should
+/// be says nothing about it. AlertCheck.kt follows the same rule.
+enum StudentSession {
+  /// Nobody is signed in on this phone.
+  visitor,
+
+  /// UCT has confirmed who is signed in since Ridge started.
+  active,
+
+  /// Someone signed in here before, and UCT has not answered since Ridge
+  /// started. What is saved for them may be shown, with its age. Nothing is
+  /// fetched or sent for them.
+  unconfirmed,
+
+  /// UCT answered, and the session is over.
+  ended,
+}
+
+/// Cookies stay in the platform WebView store. The exam calendar, the account
+/// number and the first name are kept in secure storage until sign-out.
 class StudentPortal extends ChangeNotifier {
   StudentPortal({
     http.Client? client,
@@ -28,7 +53,7 @@ class StudentPortal extends ChangeNotifier {
     Future<void> Function()? cookieClearer,
     Future<void> Function(String, List<String>)? cookieWriter,
     this._requestTimeout = const Duration(seconds: 25),
-  }) : _client = client ?? http.Client(),
+  }) : _client = client ?? keptBriefly(),
        _cookieReader = cookieReader == null
            ? ((path) async =>
                  await _channel.invokeMethod<String>('portalCookies', {
@@ -57,8 +82,10 @@ class StudentPortal extends ChangeNotifier {
   final Future<String> Function(String path) _cookieReader;
   final Future<void> Function() _cookieClearer;
   final Future<void> Function(String, List<String>) _cookieWriter;
+
+  /// UCT has confirmed the session. Everything personal that is fetched or sent
+  /// needs this, whatever [session] says about saved data.
   bool authenticated = false;
-  bool checking = false;
   bool _signingOut = false;
   bool _disposed = false;
   String? displayName;
@@ -73,6 +100,36 @@ class StudentPortal extends ChangeNotifier {
   String gradesProductId = '24522';
   String outlookIntegrationProfile = '1301';
 
+  /// Who signed in here last. Outlives a restart, but not a sign-out.
+  ({String id, String first})? _account;
+  bool _ended = false;
+  bool _asked = false;
+  Future<void>? _recalling;
+  bool _recalled = false;
+  ({int generation, Future<bool> result})? _pendingRestore;
+
+  StudentSession get session => authenticated
+      ? StudentSession.active
+      : _ended
+      ? StudentSession.ended
+      : _account != null
+      ? StudentSession.unconfirmed
+      : StudentSession.visitor;
+
+  /// UCT was asked and did not answer. Right after a start the session is
+  /// unconfirmed for a moment too, and that needs no words.
+  bool get offline => session == StudentSession.unconfirmed && _asked;
+
+  /// The account whose saved data may be on screen, in every state but
+  /// [StudentSession.visitor]. For telling accounts apart, never for a request.
+  String? get account => personId ?? _account?.id;
+
+  /// For a greeting, also without a connection.
+  String? get firstName {
+    final first = _account?.first ?? '';
+    return first.isEmpty ? displayName?.split(' ').first : first;
+  }
+
   void configureServices(Map<String, dynamic> config) {
     final integrations = config['integrations'];
     if (integrations is! Map) return;
@@ -86,16 +143,55 @@ class StudentPortal extends ChangeNotifier {
   List<StudentEvent> examEvents = [];
   DateTime? examsUpdated;
 
-  static const _examCacheKey = 'uct.exam-timetable.v1';
-  static const _examStorage = FlutterSecureStorage();
+  /// What UCT moved, as `ExamChange` writes it down. Kept with the exams.
+  List<Map<String, dynamic>> examChanges = const [];
 
-  Future<void> _examCacheWrites = Future.value();
+  /// The sentence that this student agreed to on UCT's exam site, once and in
+  /// Ridge. Signing out forgets it.
+  String? examAgreement;
+
+  static const _examCacheKey = 'uct.exam-timetable.v1';
+  static const _examAgreementKey = 'uct.exam-agreement.v1';
+  static const _accountKey = 'uct.account.v1';
+  static const _storage = FlutterSecureStorage();
+
+  /// Secure storage can fail, and on some phones it does not answer at all.
+  /// Neither may hold up a start or a sign-in.
+  static const _storagePatience = Duration(seconds: 2);
+
+  static Future<String?> _read(String key) =>
+      _storage.read(key: key).timeout(_storagePatience);
+
+  Future<void> _writes = Future.value();
+
+  /// Waits for [write], but not on storage that does not answer.
+  static Future<void> _settled(Future<void> write) =>
+      write.timeout(_storagePatience, onTimeout: () {});
   String? _examOwner;
 
-  void updateExams(List<StudentEvent> events) {
+  /// Remembers [sentence] for whoever is signed in.
+  void agreeToExamRules(String sentence) {
+    if (_disposed || !authenticated || _signingOut) return;
+
+    examAgreement = sentence;
+    if (personId case final owner?) {
+      _examOwner = owner;
+      _write(
+        _examAgreementKey,
+        jsonEncode({'owner': owner, 'sentence': sentence}),
+      );
+    }
+    _notify();
+  }
+
+  void updateExams(
+    List<StudentEvent> events, {
+    List<Map<String, dynamic>> changes = const [],
+  }) {
     if (_disposed || !authenticated || _signingOut) return;
 
     examEvents = List.unmodifiable(events);
+    examChanges = List.unmodifiable(changes);
     examsUpdated = DateTime.now();
     final owner = personId;
     if (owner != null) {
@@ -104,32 +200,127 @@ class StudentPortal extends ChangeNotifier {
         'owner': owner,
         'updated': examsUpdated!.toUtc().toIso8601String(),
         'events': events.map((event) => event.toJson()).toList(),
+        if (changes.isNotEmpty) 'changes': changes,
       });
       _writeExamCache(snapshot);
     }
     _notify();
   }
 
-  Future<void> _writeExamCache(String? snapshot) {
-    return _examCacheWrites = _examCacheWrites.then((_) async {
+  Future<void> _writeExamCache(String? snapshot) =>
+      _write(_examCacheKey, snapshot);
+
+  Future<void> _write(String key, String? value) {
+    return _writes = _writes.then((_) async {
       try {
-        if (snapshot == null) {
-          await _examStorage.delete(key: _examCacheKey);
+        if (value == null) {
+          await _storage.delete(key: key);
         } else {
-          await _examStorage.write(key: _examCacheKey, value: snapshot);
+          await _storage.write(key: key, value: value);
         }
       } on Exception {
-        // The in-memory calendar still works if secure storage is unavailable.
+        // What is in memory still works if secure storage is unavailable.
       }
     });
   }
 
-  Future<void> _restoreExamCache(int generation) async {
+  Future<void> _writeAccount() {
+    final account = _account;
+    return _write(
+      _accountKey,
+      account == null
+          ? null
+          : jsonEncode({
+              'id': account.id,
+              'first': account.first,
+              if (_ended) 'ended': true,
+            }),
+    );
+  }
+
+  /// Remembers who was signed in when Ridge last ran, so that a start without
+  /// a network does not make a visitor of a student. Asks nobody.
+  Future<void> recall() =>
+      _recalling ??= _recall().whenComplete(() => _recalled = true);
+
+  Future<void> _recall() async {
+    final generation = _generation;
+    ({String id, String first})? account;
+    var ended = false;
+    try {
+      final saved = await _read(_accountKey);
+      if (saved != null) {
+        final data = jsonDecode(saved);
+        if (data is Map && _isAccount(data['id'])) {
+          account = (id: data['id'] as String, first: scalar(data['first']));
+          ended = data['ended'] == true;
+        }
+      } else if (await _read(_examCacheKey) case final exams?) {
+        // From a version that kept only the exams.
+        final data = jsonDecode(exams);
+        if (data is Map && _isAccount(data['owner'])) {
+          account = (id: data['owner'] as String, first: '');
+        }
+      }
+    } on Exception {
+      return; // Nothing readable is the same as nobody.
+    }
+    if (account == null ||
+        _disposed ||
+        _signingOut ||
+        _account != null ||
+        generation != _generation) {
+      return;
+    }
+    _account = account;
+    _ended = ended;
+    _notify();
+  }
+
+  static bool _isAccount(Object? id) =>
+      id is String && (int.tryParse(id) ?? 0) > 0;
+
+  /// Completes when the exams saved on this phone have been looked for.
+  Future<void> get examsRestored => _examsRestored;
+  Future<void> _examsRestored = Future.value();
+
+  Future<void> _restoreExamCache(int generation) => _examsRestored =
+      Future.wait([_readExamAgreement(generation), _readExamCache(generation)]);
+
+  Future<void> _readExamAgreement(int generation) async {
+    if (examAgreement != null) return;
+
+    try {
+      await _settled(_writes);
+      final saved = await _read(_examAgreementKey);
+      if (saved == null ||
+          _disposed ||
+          _signingOut ||
+          generation != _generation ||
+          examAgreement != null) {
+        return;
+      }
+      final data = jsonDecode(saved);
+      if (data is! Map || data['owner'] is! String) return;
+      if (account case final account? when data['owner'] != account) {
+        await _write(_examAgreementKey, null);
+        return;
+      }
+      if (data['sentence'] case final String sentence) {
+        _examOwner ??= data['owner'] as String;
+        examAgreement = sentence;
+      }
+    } on Exception {
+      // Then Ridge asks once more.
+    }
+  }
+
+  Future<void> _readExamCache(int generation) async {
     if (examsUpdated != null) return;
 
     try {
-      await _examCacheWrites;
-      final snapshot = await _examStorage.read(key: _examCacheKey);
+      await _settled(_writes);
+      final snapshot = await _read(_examCacheKey);
       if (snapshot == null ||
           _disposed ||
           _signingOut ||
@@ -139,7 +330,7 @@ class StudentPortal extends ChangeNotifier {
       }
       final data = jsonDecode(snapshot);
       if (data is! Map || data['owner'] is! String) return;
-      if (personId != null && data['owner'] != personId) {
+      if (account case final account? when data['owner'] != account) {
         await _writeExamCache(null);
         return;
       }
@@ -153,6 +344,9 @@ class StudentPortal extends ChangeNotifier {
       if (events.any((event) => event.start == null)) return;
       _examOwner = data['owner'] as String;
       examEvents = List.unmodifiable(events);
+      examChanges = List.unmodifiable(
+        objectList(data['changes'] ?? const [], 'cached exam changes'),
+      );
       examsUpdated = updated;
       _notify();
     } on Exception {
@@ -162,6 +356,8 @@ class StudentPortal extends ChangeNotifier {
 
   void _clearExams() {
     examEvents = [];
+    examChanges = const [];
+    examAgreement = null;
     examsUpdated = null;
     _examOwner = null;
   }
@@ -172,45 +368,38 @@ class StudentPortal extends ChangeNotifier {
     if (!_disposed) super.notifyListeners();
   }
 
-  Future<http.Response> _request(
-    String path, {
-    Map<String, String>? query,
-    Map<String, String>? form,
-    Map<String, dynamic>? jsonBody,
-    bool requireSession = true,
-    bool requireCookies = false,
-    bool htmlPage = false,
-    bool primaryAuthentication = true,
-  }) async {
-    if (_disposed) {
-      throw const PortalException(
-        'This session has closed.',
-        requiresLogin: true,
-      );
-    }
-    if (!path.startsWith('/') ||
-        path.startsWith('//') ||
-        path.contains('://')) {
-      throw const PortalException('Invalid service address.');
-    }
-    if (requireSession && !authenticated) {
-      throw const PortalException(
-        'Sign in with your UCT account to continue.',
-        requiresLogin: true,
-      );
-    }
+  static const _refusals = {301, 302, 303, 307, 308, 401, 403};
 
-    final generationAtStart = _generation;
-    final cookies = await _cookieReader(path);
-    if (requireCookies && cookies.isEmpty) {
-      if (!_signingOut && generationAtStart == _generation) _expire();
-      throw const PortalException(
-        'Sign in with your UCT account to continue.',
-        requiresLogin: true,
-      );
+  static bool _saysSignedOut(Object? value) =>
+      value is Map &&
+      (value['noSSOSession'] == true || value['authGuardFailure'] == true);
+
+  /// Whether a good status carries a refusal. They are short, so a page of data
+  /// is not read twice.
+  static bool _refusesInJson(
+    http.Response response,
+    bool Function(Object? value) refuses,
+  ) {
+    if (response.statusCode != 200 || response.bodyBytes.length > 16 * 1024) {
+      return false;
     }
-    final uri = Uri.parse(portalOrigin)
-        .replace(path: path, queryParameters: query);
+    try {
+      return refuses(jsonDecode(utf8.decode(response.bodyBytes)));
+    } on FormatException {
+      return false;
+    }
+  }
+
+  /// One question with [cookies]. With [generation], only while that account is
+  /// still the one in use.
+  Future<http.Response> _send(
+    Uri uri,
+    String cookies, {
+    required Map<String, String>? form,
+    required Map<String, dynamic>? jsonBody,
+    required bool htmlPage,
+    required int? generation,
+  }) async {
     late http.Response response;
     try {
       response = await sendBufferedRequest(
@@ -230,7 +419,7 @@ class StudentPortal extends ChangeNotifier {
           if (form != null) {
             request.headers.addAll({
               'Origin': portalOrigin,
-              'Referer': '$portalOrigin$path',
+              'Referer': '$portalOrigin${uri.path}',
             });
             request.bodyFields = form;
           }
@@ -245,19 +434,86 @@ class StudentPortal extends ChangeNotifier {
         },
       );
     } on TimeoutException {
-      throw const PortalException(
-        'UCT took too long to respond. Please retry.',
-      );
-    } on http.ClientException {
-      throw const PortalException(
-        'Could not connect to UCT. Check your connection and retry.',
+      throw const PortalException.of(Trouble.noAnswer, detail: 'Timeout');
+    } on Exception {
+      // Also a network that answers in UCT's place, as a Wi-Fi sign-in page
+      // does. Its certificate is not UCT's.
+      throw const PortalException.of(Trouble.offline);
+    }
+    if (generation != null && generation != _generation) {
+      throw const PortalException.of(Trouble.superseded, requiresLogin: true);
+    }
+    return response;
+  }
+
+  Future<http.Response> _request(
+    String path, {
+    Map<String, String>? query,
+    Map<String, String>? form,
+    Map<String, dynamic>? jsonBody,
+    bool requireSession = true,
+    bool requireCookies = false,
+    bool htmlPage = false,
+    bool primaryAuthentication = true,
+    bool Function(Object? value) refuses = _saysSignedOut,
+  }) async {
+    if (_disposed) {
+      throw const PortalException.of(
+        Trouble.superseded,
+        requiresLogin: true,
+        detail: 'Closed',
       );
     }
-    if (requireSession && generationAtStart != _generation) {
-      throw const PortalException(
-        'The account changed. Please load this page again.',
-        requiresLogin: true,
+    if (!path.startsWith('/') ||
+        path.startsWith('//') ||
+        path.contains('://')) {
+      throw const PortalException.of(
+        Trouble.noAnswer,
+        detail: 'Invalid service address',
       );
+    }
+    if (requireSession && session == StudentSession.unconfirmed) {
+      throw const PortalException.of(Trouble.offline);
+    }
+    if (requireSession && !authenticated) {
+      throw session == StudentSession.visitor
+          ? const PortalException(
+              'Sign in with UCT to see this.',
+              requiresLogin: true,
+            )
+          : const PortalException.of(Trouble.signIn);
+    }
+
+    final generationAtStart = _generation;
+    final cookies = await _cookieReader(path);
+    if (requireCookies && cookies.isEmpty) {
+      if (!_signingOut && generationAtStart == _generation) _expire();
+      throw const PortalException.of(Trouble.signIn);
+    }
+    final uri = Uri.parse(portalOrigin)
+        .replace(path: path, queryParameters: query);
+    Future<http.Response> ask(String cookies) => _send(
+      uri,
+      cookies,
+      form: form,
+      jsonBody: jsonBody,
+      htmlPage: htmlPage,
+      generation: requireSession ? generationAtStart : null,
+    );
+    var response = await ask(cookies);
+    if (form == null &&
+        jsonBody == null &&
+        (_refusals.contains(response.statusCode) ||
+            _refusesInJson(response, refuses))) {
+      // Another answer may have renewed the session while this was on its way.
+      // Then UCT refused the old one, which says nothing about the new one.
+      final renewed = await _cookieReader(path);
+      if (renewed.isNotEmpty &&
+          renewed != cookies &&
+          !_signingOut &&
+          generationAtStart == _generation) {
+        response = await ask(renewed);
+      }
     }
 
     final setCookie = response.headers['set-cookie'];
@@ -267,19 +523,23 @@ class StudentPortal extends ChangeNotifier {
           .map((s) => s.trim())
           .where((s) => s.isNotEmpty)
           .toList();
-      if (cookies.isNotEmpty) await _cookieWriter(path, cookies);
+      try {
+        if (cookies.isNotEmpty) await _cookieWriter(path, cookies);
+      } on PlatformException {
+        // The answer is here, whether the phone keeps the cookies or not.
+      } on MissingPluginException {
+        // As above.
+      }
     }
-    if ([301, 302, 303, 307, 308, 401, 403].contains(response.statusCode)) {
+    if (_refusals.contains(response.statusCode)) {
       if (!primaryAuthentication) throw const MailConnectionRequired();
-      _expire();
-      throw const PortalException(
-        'Your UCT session has expired. Please sign in again.',
-        requiresLogin: true,
-      );
+      if (generationAtStart == _generation) _expire();
+      throw const PortalException.of(Trouble.signIn);
     }
     if (response.statusCode != 200) {
-      throw const PortalException(
-        'The UCT service could not be reached. Please try again.',
+      throw PortalException.of(
+        Trouble.noAnswer,
+        detail: 'Status ${response.statusCode}',
       );
     }
 
@@ -292,78 +552,93 @@ class StudentPortal extends ChangeNotifier {
     Map<String, String>? form,
     bool requireSession = true,
     bool requireCookies = false,
+    bool Function(Object? value) refuses = _saysSignedOut,
   }) async {
+    final generation = _generation;
     final response = await _request(
       path,
       query: query,
       form: form,
       requireSession: requireSession,
       requireCookies: requireCookies,
+      refuses: refuses,
     );
     dynamic value;
     try {
       value = jsonDecode(utf8.decode(response.bodyBytes));
-    } on FormatException {
-      throw const PortalException(
-        'The UCT service returned an unexpected response.',
+    } on FormatException catch (error) {
+      logAnswer(path.split('/').take(3).join('/'), error);
+      throw const PortalException.of(
+        Trouble.noAnswer,
+        detail: 'The UCT service returned an unexpected response',
       );
     }
-    if (value is Map &&
-        (value['noSSOSession'] == true || value['authGuardFailure'] == true)) {
-      _expire();
-      throw const PortalException(
-        'Please sign in to UCT again.',
-        requiresLogin: true,
-      );
+    if (_saysSignedOut(value)) {
+      if (generation == _generation) _expire();
+      throw const PortalException.of(Trouble.signIn);
     }
     if (value is Map &&
         (value['type'] == 'E' ||
             (value['errorMsg'] != null &&
                 value['errorMsg'] != false &&
                 value['errorMsg'] != ''))) {
-      throw const PortalException(
-        'UCT could not load this service. Please retry or check the official portal.',
+      logAnswer(path.split('/').take(3).join('/'), 'error reply');
+      throw const PortalException.of(
+        Trouble.noAnswer,
+        detail: 'UCT could not load this service. Please retry or check the official portal',
       );
     }
 
     return value;
   }
 
-  Future<bool> restore() async {
-    if (_disposed) return false;
-    if (_signingOut) return false;
-    if (checking) return authenticated;
+  /// Asks UCT whether the session is still good. Everyone who asks at the same
+  /// time gets the same answer. False says only that nothing was confirmed;
+  /// [session] says why.
+  Future<bool> restore() {
+    if (_disposed || _signingOut) return Future.value(false);
+    if (_pendingRestore case final pending?
+        when pending.generation == _generation) {
+      return pending.result;
+    }
 
+    late final Future<bool> result;
+    result = _restore().whenComplete(() {
+      if (identical(_pendingRestore?.result, result)) _pendingRestore = null;
+    });
+    _pendingRestore = (generation: _generation, result: result);
+    return result;
+  }
+
+  Future<bool> _restore() async {
     final generationAtStart = _generation;
-    checking = true;
     try {
+      if (!_recalled) await recall();
+      if (_signingOut || generationAtStart != _generation) return false;
       final value = await _json(
         '/campusm/sso/state',
         requireSession: false,
         requireCookies: true,
+        refuses: (value) =>
+            _saysSignedOut(value) || value is Map && !_namesStudent(value),
       );
       if (_signingOut || generationAtStart != _generation) return false;
       if (value is! Map) {
+        _expire(over: false);
+        return false;
+      }
+      if (!_namesStudent(value)) {
         _expire();
         return false;
       }
-      final id = value['personID']?.toString();
-      final profile = value['profileID']?.toString();
-      final auth = value['authUserInfo'];
-      final studentGroup =
-          auth is Map && auth['profileGroupId']?.toString() == '11769';
-      if (id == null ||
-          int.tryParse(id) == null ||
-          int.parse(id) <= 0 ||
-          profile != studentProfileId ||
-          (value['anonUser'] != null &&
-              value['anonUser'] != false &&
-              value['anonUser'] != '') ||
-          (!studentGroup && auth is Map && auth.isNotEmpty)) {
-        _expire();
-        return false;
-      }
+      final id = '${value['personID']}';
       final changed = personId != id || !authenticated;
+      final account = (id: id, first: scalar(value['firstname']));
+      if (account != _account || _ended) {
+        _account = account;
+        _ended = false;
+        _writeAccount();
+      }
       personId = id;
       displayName = [
         value['firstname'],
@@ -372,7 +647,10 @@ class StudentPortal extends ChangeNotifier {
       authenticated = true;
       if (changed) {
         if (_examOwner != id) {
-          if (_examOwner != null) _writeExamCache(null);
+          if (_examOwner != null) {
+            _writeExamCache(null);
+            _write(_examAgreementKey, null);
+          }
           _clearExams();
         }
         _generation++;
@@ -389,34 +667,67 @@ class StudentPortal extends ChangeNotifier {
     } on MissingPluginException {
       return false;
     } finally {
-      checking = false;
       if (!authenticated && !_signingOut && generationAtStart == _generation) {
+        if (!_asked) {
+          _asked = true;
+          if (offline) _notify();
+        }
         await _restoreExamCache(generationAtStart);
       }
     }
   }
 
-  void _expire() {
+  /// Whether UCT's answer about the session is about a student or member of
+  /// staff, and not a guest, another profile or nobody.
+  static bool _namesStudent(Map<dynamic, dynamic> value) {
+    final id = int.tryParse('${value['personID']}') ?? 0;
+    final auth = value['authUserInfo'];
+    final studentGroup =
+        auth is Map && auth['profileGroupId']?.toString() == '11769';
+    return id > 0 &&
+        value['profileID']?.toString() == studentProfileId &&
+        const {null, false, ''}.contains(value['anonUser']) &&
+        (studentGroup || auth is! Map || auth.isEmpty);
+  }
+
+  /// Takes the confirmation back. [over] when UCT said that the session is, and
+  /// not when its answer made no sense.
+  void _expire({bool over = true}) {
+    final before = session;
+    if (over && before != StudentSession.visitor && !_ended) {
+      _ended = true;
+      if (_account != null) _writeAccount();
+    }
     if (authenticated) {
       authenticated = false;
       displayName = null;
       personId = null;
       unreadAlerts = null;
       _generation++;
-      _notify();
+      // This was an answer to a question, also when it says nothing.
+      _asked = true;
     }
+    if (session != before) _notify();
   }
+
+  /// The last sign-out could not remove UCT's cookies. Its sign-in page would
+  /// let anybody in again without a password.
+  bool get cookiesLeft => _cookiesLeft;
+  bool _cookiesLeft = false;
 
   Future<void> signOut() async {
     if (_signingOut) return;
 
     _signingOut = true;
-    final wasAuthenticated = authenticated;
+    _cookiesLeft = true;
+    // UCT is told too, if it can be reached by now.
+    final known = authenticated || session == StudentSession.unconfirmed;
     _clearExams();
-    _expire();
-    _generation++;
-    if (!wasAuthenticated) _notify();
-    final clearExamCache = _writeExamCache(null);
+    _forgetSession();
+    _notify();
+    _writeExamCache(null);
+    _write(_examAgreementKey, null);
+    final cleared = _writeAccount();
     try {
       try {
         await _channel.invokeMethod<bool>('setAlertNotifications', {
@@ -428,23 +739,30 @@ class StudentPortal extends ChangeNotifier {
         /* Clearing the platform session also cancels the job. */
       }
       try {
-        if (wasAuthenticated) {
+        if (known) {
           await _request('/campusm/signout', requireSession: false);
         }
       } catch (_) {
         /* Clear local cookies even if the server is unavailable. */
       }
       await _cookieClearer();
+      _cookiesLeft = false;
     } finally {
-      await clearExamCache;
-      authenticated = false;
-      displayName = null;
-      personId = null;
-      unreadAlerts = null;
-      _generation++;
+      await _settled(cleared);
+      _forgetSession();
       _signingOut = false;
       _notify();
     }
+  }
+
+  void _forgetSession() {
+    authenticated = false;
+    displayName = null;
+    personId = null;
+    unreadAlerts = null;
+    _account = null;
+    _ended = false;
+    _generation++;
   }
 
   /// UCT's configured Outlook OAuth connection. Never persist or log this reply.
@@ -486,7 +804,7 @@ class StudentPortal extends ChangeNotifier {
   static Map<String, dynamic> _decodeContentJson(List<int> bytes) {
     final value = jsonDecode(utf8.decode(bytes));
     if (value is! Map || value['noSSOSession'] == true) {
-      throw const PortalException('Sign in to refresh UCT content.');
+      throw const PortalException.of(Trouble.signIn, requiresLogin: false);
     }
 
     return Map<String, dynamic>.from(value);
@@ -505,15 +823,13 @@ class StudentPortal extends ChangeNotifier {
       primaryAuthentication: !secondary,
     );
     final value = jsonDecode(utf8.decode(response.bodyBytes));
-    if (value is Map &&
-        (value['noSSOSession'] == true || value['authGuardFailure'] == true)) {
-      throw const PortalException(
-        'Reconnect your UCT account to load this service.',
-      );
+    if (_saysSignedOut(value)) {
+      throw const PortalException.of(Trouble.signIn, requiresLogin: false);
     }
     if (value is Map && (value['type'] == 'E' || value['success'] == false)) {
-      throw const PortalException(
-        'UCT could not complete this request. Please retry.',
+      throw const PortalException.of(
+        Trouble.noAnswer,
+        detail: 'UCT could not complete this request. Please retry',
       );
     }
 
@@ -533,8 +849,9 @@ class StudentPortal extends ChangeNotifier {
       secondary: secondary,
     );
     if (value is! Map) {
-      throw const PortalException(
-        'UCT returned an unexpected service response.',
+      throw const PortalException.of(
+        Trouble.noAnswer,
+        detail: 'UCT returned an unexpected service response',
       );
     }
 
@@ -543,26 +860,30 @@ class StudentPortal extends ChangeNotifier {
 
   String contentProfile(String profile) {
     if (!RegExp(r'^\d+$').hasMatch(profile)) {
-      throw const PortalException('Invalid profile.');
+      throw const PortalException.of(
+        Trouble.noAnswer,
+        detail: 'Invalid profile',
+      );
     }
 
     return profile;
   }
 
-  Future<Map<String, dynamic>> configuration({
-    String profile = studentProfileId,
-  }) => contentJson('/campusm/startupmep/${contentProfile(profile)}');
+  Future<Map<String, dynamic>> configuration() =>
+      contentJson('/campusm/startupmep/$studentProfileId');
 
-  Future<Map<String, dynamic>> pocketGuide({
-    String profile = studentProfileId,
-  }) => contentJson('/campusm/pg/${contentProfile(profile)}');
+  Future<Map<String, dynamic>> pocketGuide() =>
+      contentJson('/campusm/pg/$studentProfileId');
 
-  Future<Map<String, dynamic>> mapData({String profile = studentProfileId}) =>
-      contentJson('/campusm/mapsdata/${contentProfile(profile)}');
+  Future<Map<String, dynamic>> mapData() =>
+      contentJson('/campusm/mapsdata/$studentProfileId');
 
   Future<Map<String, dynamic>> livePositions(String service) {
     if (!RegExp(r'^[A-Za-z0-9_-]+$').hasMatch(service)) {
-      throw const PortalException('Invalid location service.');
+      throw const PortalException.of(
+        Trouble.noAnswer,
+        detail: 'Invalid location service',
+      );
     }
 
     return contentJson('/campusm/map-rt-positions/$service');
@@ -573,7 +894,10 @@ class StudentPortal extends ChangeNotifier {
     String? menuCode,
   }) async {
     if (Uri.tryParse(url)?.scheme != 'https') {
-      throw const PortalException('Invalid news feed.');
+      throw const PortalException.of(
+        Trouble.noAnswer,
+        detail: 'Invalid news feed',
+      );
     }
 
     final value = await contentJson(
@@ -587,7 +911,10 @@ class StudentPortal extends ChangeNotifier {
     );
     final rows = value['items'];
     if (rows is! List) {
-      throw const PortalException('UCT did not return news items.');
+      throw const PortalException.of(
+        Trouble.noAnswer,
+        detail: 'UCT did not return news items',
+      );
     }
 
     return rows
@@ -662,8 +989,9 @@ class StudentPortal extends ChangeNotifier {
   Future<dynamic> fees() async {
     final metadata = await _json('/campusm/startupmep/$studentProfileId');
     if (metadata is! Map) {
-      throw const PortalException(
-        'UCT did not return fee service configuration.',
+      throw const PortalException.of(
+        Trouble.noAnswer,
+        detail: 'UCT did not return fee service configuration',
       );
     }
 
@@ -691,8 +1019,9 @@ class StudentPortal extends ChangeNotifier {
         (address.hasAuthority &&
             (address.host != 'uct.ombiel.co.uk' ||
                 address.scheme != 'https'))) {
-      throw const PortalException(
-        'UCT did not provide a recognised fee service address.',
+      throw const PortalException.of(
+        Trouble.noAnswer,
+        detail: 'UCT did not provide a recognised fee service address',
       );
     }
 
@@ -711,8 +1040,9 @@ class StudentPortal extends ChangeNotifier {
         (location.hasAuthority &&
             (location.host != 'uct.ombiel.co.uk' ||
                 location.scheme != 'https'))) {
-      throw const PortalException(
-        'The fee service returned an invalid address.',
+      throw const PortalException.of(
+        Trouble.noAnswer,
+        detail: 'The fee service returned an invalid address',
       );
     }
 
@@ -749,7 +1079,10 @@ class StudentPortal extends ChangeNotifier {
   Future<List<_CalendarSource>> _loadCalendarDirectory() async {
     final views = await _json('/campusm/sso/calendars/CAL');
     if (views is! Map) {
-      throw const PortalException('UCT did not return calendar information.');
+      throw const PortalException.of(
+        Trouble.noAnswer,
+        detail: 'UCT did not return calendar information',
+      );
     }
 
     final sources = <_CalendarSource>[];
@@ -761,7 +1094,10 @@ class StudentPortal extends ChangeNotifier {
           type.contains(String.fromCharCode(92)) ||
           type == '..' ||
           type.contains(RegExp(r'[\x00-\x1f]'))) {
-        throw const PortalException('UCT returned an invalid calendar type.');
+        throw const PortalException.of(
+          Trouble.noAnswer,
+          detail: 'UCT returned an invalid calendar type',
+        );
       }
       sources.add((
         type: type,
@@ -773,10 +1109,7 @@ class StudentPortal extends ChangeNotifier {
 
   void _checkCalendarSession(int generation) {
     if (_disposed || _generation != generation || !authenticated) {
-      throw const PortalException(
-        'The account changed. Please load this page again.',
-        requiresLogin: true,
-      );
+      throw const PortalException.of(Trouble.superseded, requiresLogin: true);
     }
   }
 
@@ -799,14 +1132,17 @@ class StudentPortal extends ChangeNotifier {
             query: query,
           );
           if (feed is! Map) {
-            throw const PortalException('Calendar data was not returned.');
+            throw const PortalException.of(
+              Trouble.noAnswer,
+              detail: 'Calendar data was not returned',
+            );
           }
           for (final raw in objectList(feed['events'], 'timetable events')) {
             final event = StudentEvent.fromJson(raw, calendar: calendar.label);
             final eventStart = event.start;
             if (eventStart == null) {
               errors.add(
-                'An event in ${calendar.label} has no usable start time.',
+                'UCT gave no time for something in ${calendar.label}.',
               );
             } else if (!eventStart.isBefore(start) &&
                 eventStart.isBefore(end)) {
@@ -815,7 +1151,7 @@ class StudentPortal extends ChangeNotifier {
           }
         } on PortalException catch (error) {
           if (error.requiresLogin) rethrow;
-          errors.add('Could not load ${calendar.label}.');
+          errors.add('Couldn’t load ${calendar.label}.');
         }
       }),
     );

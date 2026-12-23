@@ -7,13 +7,15 @@ import '../../data/portal/student_models.dart';
 import '../../data/services/library_models.dart';
 import '../portal/student_portal.dart';
 import '../transport/buffered_request.dart';
+import '../transport/reading.dart';
 
 export '../../data/services/library_models.dart';
 
 class LibraryConnectionRequired extends PortalException {
   const LibraryConnectionRequired()
     : super(
-        'Your library account needs a connection. Catalogue search is still available.',
+        'Sign in to see your library account. You can search without it.',
+        who: 'the library',
       );
 }
 
@@ -27,7 +29,7 @@ class LibraryClient {
     this.productId = '2062',
     http.Client? client,
   }) : base = Uri.parse(baseUrl),
-       _client = client ?? http.Client() {
+       _client = client ?? keptBriefly() {
     if (base.scheme != 'https' ||
         !base.host.endsWith('.exlibrisgroup.com') ||
         base.userInfo.isNotEmpty) {
@@ -121,7 +123,11 @@ class LibraryClient {
         .resolve(path)
         .replace(queryParameters: {'vid': vid, 'lang': 'en', ...?query});
     if (uri.origin != base.origin) {
-      throw const PortalException('Invalid library service address.');
+      throw const PortalException.of(
+        Trouble.noAnswer,
+        who: 'the library',
+        detail: 'Leads to another host',
+      );
     }
 
     final response = await sendBufferedRequest(
@@ -142,7 +148,7 @@ class LibraryClient {
       },
     );
     if (_disposed || epoch != portal.generation) {
-      throw const PortalException('The UCT account changed. Reload this page.');
+      throw const PortalException.of(Trouble.superseded, who: 'the library');
     }
     if (token != null) _rememberCookies(response);
     if (response.statusCode == 401 || response.statusCode == 403) {
@@ -150,16 +156,20 @@ class LibraryClient {
       throw const LibraryConnectionRequired();
     }
     if (response.statusCode != 200) {
-      throw const PortalException(
-        'The library service could not load. Please retry.',
+      throw PortalException.of(
+        response.statusCode == 429 ? Trouble.busy : Trouble.noAnswer,
+        who: 'the library',
+        detail: 'Status ${response.statusCode}',
       );
     }
 
     try {
       return jsonDecode(utf8.decode(response.bodyBytes));
     } catch (_) {
-      throw const PortalException(
-        'The library returned an unexpected response.',
+      throw const PortalException.of(
+        Trouble.noAnswer,
+        who: 'the library',
+        detail: 'Not JSON',
       );
     }
   }
@@ -173,7 +183,11 @@ class LibraryClient {
     String? searchScope,
   }) async {
     if (!{'any', 'title', 'creator', 'sub', 'isbn', 'issn'}.contains(field)) {
-      throw const PortalException('Invalid library search field.');
+      throw const PortalException.of(
+        Trouble.noAnswer,
+        who: 'the library',
+        detail: 'Unknown search field',
+      );
     }
 
     final query = text.replaceAll(RegExp(r'[,;]'), ' ').trim();
@@ -195,8 +209,10 @@ class LibraryClient {
       ),
     );
     if (data['docs'] is! List) {
-      throw const PortalException(
-        'The library did not return catalogue records.',
+      throw const PortalException.of(
+        Trouble.noAnswer,
+        who: 'the library',
+        detail: 'No list of records',
       );
     }
 
@@ -210,7 +226,7 @@ class LibraryClient {
     if (_disposed || !portal.authenticated) {
       return Future.error(
         const PortalException(
-          'Sign in with UCT to connect your library account.',
+          'Sign in with UCT to see your library account.',
           requiresLogin: true,
         ),
       );
@@ -254,11 +270,16 @@ class LibraryClient {
     String? token;
     for (var i = 0; i < 5; i++) {
       if (uri.origin != base.origin) throw const LibraryConnectionRequired();
-      final request = http.Request('GET', uri)..followRedirects = false;
-      if (_cookies.isNotEmpty) request.headers['Cookie'] = _cookieHeader;
-      final response = await _client.send(request).timeout(_timeout);
+      final response = await sendBufferedRequest(
+        _client,
+        'GET',
+        uri,
+        timeout: _timeout,
+        configure: (request) {
+          if (_cookies.isNotEmpty) request.headers['Cookie'] = _cookieHeader;
+        },
+      );
       final location = response.headers['location'];
-      await response.stream.drain<void>().timeout(_timeout);
       _checkConnection(epoch);
       _rememberCookies(response);
       if (location == null) break;
@@ -341,7 +362,11 @@ class LibraryClient {
     bool history = false,
   }) async {
     if (!{'loans', 'requests', 'fines', 'blocks_messages'}.contains(area)) {
-      throw const PortalException('Invalid library account section.');
+      throw const PortalException.of(
+        Trouble.noAnswer,
+        who: 'the library',
+        detail: 'Unknown part of the account',
+      );
     }
     final data = await _accountRequest(
       area,

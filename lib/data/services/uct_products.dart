@@ -224,9 +224,12 @@ class QuickPoll {
   }
 }
 
-String pollUserCode(String personId, {String organisation = '283'}) {
+/// UCT's number in the addresses of CampusM.
+const _organisation = '283';
+
+String pollUserCode(String personId) {
   var hash = 0;
-  for (final unit in '$organisation$personId'.codeUnits) {
+  for (final unit in '$_organisation$personId'.codeUnits) {
     hash = (hash * 31 + unit).toSigned(32);
   }
   return '$hash#$personId';

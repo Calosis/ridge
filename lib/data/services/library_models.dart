@@ -1,13 +1,42 @@
 import '../content_json.dart';
 import '../portal/student_models.dart' show plainText;
 
+/// Primo repeats a value after `$$Q`, in the form it links by.
+final _linkForm = RegExp(r'(?<=\S)\s*\$\$Q.*?(?=\s;\s|$)', dotAll: true);
+
+/// A catalogue value as it is meant to be read.
 String libraryText(Object? value) {
   if (value is List) {
     return value.map(libraryText).where((s) => s.isNotEmpty).join('; ');
   }
   if (value is Map) return libraryText(value['_string'] ?? value['value']);
 
-  return plainText(value).replaceAll(RegExp(r'\$\$[A-Z]'), ' ').trim();
+  return plainText(value)
+      .replaceAll(_linkForm, '')
+      .replaceAll(RegExp(r'\$\$[A-Z]'), ' ')
+      .trim();
+}
+
+/// People as the catalogue names them, without its closing punctuation. An
+/// initial or a short form such as "Jr." keeps its full stop.
+List<String> libraryNames(Object? value) => [
+  for (final name in libraryText(value).split(RegExp(r'\s*;\s+')))
+    if (name.replaceFirst(_closing, '').trim() case final name
+        when name.isNotEmpty)
+      name,
+];
+
+final _closing = RegExp(r'\s*(,|;|(?<=\p{L}{3})\.)\s*$', unicode: true);
+
+/// A catalogue title without the spaced punctuation and the statement of
+/// responsibility that cataloguing rules put after it.
+String libraryTitle(Object? value, {String otherwise = 'Library item'}) {
+  final title = libraryText(value)
+      .replaceFirst(RegExp(r'\s+/\s+.*$'), '')
+      .replaceAllMapped(RegExp(r'\s+([:;])\s+'), (match) => '${match[1]} ')
+      .replaceFirst(RegExp(r'\s*[/:;]\s*$'), '')
+      .trim();
+  return title.isEmpty ? otherwise : title;
 }
 
 class LibraryRecord {
@@ -23,8 +52,22 @@ class LibraryRecord {
 
   String get title => libraryText(display['title']);
 
-  String get author =>
-      libraryText(display['creator'] ?? display['contributor']);
+  /// The people who made it, or whoever else the catalogue credits.
+  String get author {
+    final creators = libraryNames(display['creator']);
+    return (creators.isEmpty ? libraryNames(display['contributor']) : creators)
+        .join('; ');
+  }
+
+  /// Everyone credited besides the [author].
+  String get contributor {
+    final creators = libraryNames(display['creator']);
+    return creators.isEmpty
+        ? ''
+        : libraryNames(display['contributor'])
+              .where((name) => !creators.contains(name))
+              .join('; ');
+  }
 
   String get date => libraryText(display['creationdate']);
 
@@ -50,8 +93,15 @@ class LibraryRecord {
           .where((l) => ['https', 'http'].contains(Uri.tryParse(l.url)?.scheme))
           .toList();
 
-  String get citation =>
-      '${author.isEmpty ? '' : '$author. '}${date.isEmpty ? '' : '($date). '}$title. $publisher';
+  String get citation => [
+    for (final part in [
+      author,
+      if (date.isNotEmpty) '($date)',
+      libraryTitle(title, otherwise: title),
+      publisher,
+    ])
+      if (part.isNotEmpty) RegExp(r'[.?!]$').hasMatch(part) ? part : '$part.',
+  ].join(' ');
 }
 
 class LibrarySearch {

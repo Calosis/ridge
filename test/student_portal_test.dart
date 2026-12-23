@@ -64,7 +64,7 @@ void main() {
         isA<PortalException>().having(
           (error) => error.message,
           'message',
-          contains('took too long'),
+          contains('isn’t answering'),
         ),
       ),
     );
@@ -147,6 +147,55 @@ void main() {
     },
   );
 
+  test('an answer to the exam rules is kept for one account only', () async {
+    FlutterSecureStorage.setMockInitialValues({});
+    var account = 123;
+    StudentPortal openPortal() => StudentPortal(
+      cookieReader: () async => 'test-session=opaque',
+      cookieClearer: () async {},
+      client: MockClient(
+        (_) async => jsonResponse({...signedState, 'personID': account}),
+      ),
+    );
+    final visitor = openPortal()..agreeToExamRules('A made-up sentence');
+    expect(visitor.examAgreement, isNull);
+    visitor.dispose();
+
+    Future<StudentPortal> start() async {
+      final portal = openPortal();
+      expect(await portal.restore(), isTrue);
+      await portal.examsRestored;
+      return portal;
+    }
+
+    final first = await start();
+    expect(first.examAgreement, isNull);
+    first.agreeToExamRules('A made-up sentence');
+    await Future<void>.delayed(Duration.zero);
+    first.dispose();
+
+    final again = await start();
+    expect(again.examAgreement, 'A made-up sentence');
+
+    // Another student has not agreed to anything.
+    account = 456;
+    expect(await again.restore(), isTrue);
+    expect(again.examAgreement, isNull);
+    again.dispose();
+    final other = await start();
+    expect(other.examAgreement, isNull);
+
+    other.agreeToExamRules('A made-up sentence');
+    await Future<void>.delayed(Duration.zero);
+    await other.signOut();
+    expect(other.examAgreement, isNull);
+    other.dispose();
+    expect(await const FlutterSecureStorage().readAll(), isEmpty);
+    final later = await start();
+    expect(later.examAgreement, isNull);
+    later.dispose();
+  });
+
   test('an account switch invalidates a cached exam timetable', () async {
     FlutterSecureStorage.setMockInitialValues({});
     var account = 123;
@@ -166,7 +215,10 @@ void main() {
     expect(await portal.restore(), isTrue);
     expect(portal.examEvents, isEmpty);
     expect(portal.examsUpdated, isNull);
-    expect(await const FlutterSecureStorage().readAll(), isEmpty);
+    // Only who is signed in now is left.
+    final kept = await const FlutterSecureStorage().readAll();
+    expect(kept.keys, ['uct.account.v1']);
+    expect(kept.values.single, isNot(contains('123')));
     portal.dispose();
   });
 
@@ -193,6 +245,89 @@ void main() {
     expect(
       () => parseAlerts({'error': 'unavailable'}),
       throwsA(isA<PortalException>()),
+    );
+  });
+  group('The text of a notice', () {
+    test('keeps the paragraphs, lines and lists of its author', () {
+      expect(
+        readableText(
+          '<h2>Water interruption</h2><p>First\n   paragraph.</p><p>Second.</p>'
+          'Loose line<br>and another<br/><br/><br/>After a gap'
+          '<ul><li>One</li><li><p>Two</p><p>more of two</p>'
+          '<ol start="3"><li>inner</li></ol></li><li> </li></ul>'
+          '<ol><li>First</li><li>Then</li></ol><div>End</div>',
+        ),
+        'Water interruption\n\nFirst paragraph.\n\nSecond.\n\n'
+        'Loose line\nand another\n\nAfter a gap\n\n'
+        '• One\n• Two\n  more of two\n  3. inner\n\n'
+        '1. First\n2. Then\n\nEnd',
+      );
+      expect(
+        readableText(
+          '<table><tr><th>Day</th><th>Open</th></tr>'
+          '<tr><td>Monday</td><td>09:00</td></tr><tr><td></td><td></td></tr>'
+          '</table>',
+        ),
+        'Day\tOpen\nMonday\t09:00',
+      );
+    });
+
+    test('is not touched without markup', () {
+      const typed = 'Dear students\n\n  - one\n  - two  apart\nKind regards';
+      expect(readableText(typed), typed);
+      expect(
+        readableText('See <a href="https://uct.ac.za">the\nsite</a>\nnow'),
+        'See the\nsite\nnow',
+      );
+      expect(
+        readableText('One\n\n\n \nTwo\r\n\r\n\r\nThree'),
+        'One\n\nTwo\n\nThree',
+      );
+      expect(
+        readableText('Typed.\n\nTwice.<br>Then a tag.'),
+        'Typed.\n\nTwice.\nThen a tag.',
+      );
+      expect(readableText(null), '');
+      expect(readableText(12), '12');
+    });
+
+    test('leaves out what nobody was meant to read, and decodes once', () {
+      expect(
+        readableText(
+          '<style>p{color:red}</style><p>Seen</p><script>bad()</script>'
+          '<p hidden>no</p><p style="color:red; DISPLAY : none">no</p>'
+          '<!-- no --><p>&nbsp;</p><p>Fees &amp;amp; &lt;b&gt; R&nbsp;120</p>',
+        ),
+        'Seen\n\nFees &amp; <b> R 120',
+      );
+    });
+
+    test('joins words of one sentence, and only those', () {
+      expect(
+        readableText('<p>Bring <b>your</b> card<i>.</i>\n<b> Now</b></p>'),
+        'Bring your card. Now',
+      );
+      expect(readableText('<div><p>a</p></div><div>b</div>c'), 'a\n\nb\nc');
+    });
+
+    test(
+      'changes neither what a notice is known by nor whether it is read',
+      () {
+        final data = {
+          'code': 'a1',
+          'title': 'Exam <b>reminder</b>',
+          'message':
+              '<p>Bring your card.</p><p><a href="https://uct.ac.za">'
+              'Details</a></p>',
+          'read': 'Y',
+        };
+        final alert = CampusAlert.fromJson(data);
+        expect(alert.code, 'a1');
+        expect(alert.title, 'Exam reminder');
+        expect(alert.message, 'Bring your card.\n\nDetails');
+        expect(alert.read, isTrue);
+        expect(alert.links, [(label: 'Details', url: 'https://uct.ac.za')]);
+      },
     );
   });
   test('Results use the authenticated CampusM proxy, term selection and no student identifiers', () async {

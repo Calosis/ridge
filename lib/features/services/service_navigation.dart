@@ -1,25 +1,25 @@
 import 'package:material_ui/material_ui.dart';
-import 'package:flutter_widget_from_html/flutter_widget_from_html.dart';
-import 'package:html/parser.dart' as html;
-import 'package:phosphor_icons/phosphor_icons.dart';
 
+import '../../api/documents/public_documents.dart';
 import '../../api/portal/student_portal.dart';
 import '../../app/campus_store.dart';
 import '../../data/campus/uct_content.dart';
-import '../../theme/ridge_theme.dart';
 import '../../ui/common.dart';
 import '../../ui/ridge_components.dart';
 import '../../ui/ridge_navigation.dart';
 import '../amathuba/amathuba_page.dart';
 import '../campus/live_campus_page.dart';
+import '../clubs/clubs_page.dart';
 import '../exams/exams_page.dart';
 import '../mail/outlook_page.dart';
+import '../practical/practical_topics.dart' show openPracticalGuide;
 import '../student/student_service_page.dart';
-import 'content_status.dart';
 import 'faq_page.dart';
+import 'guide_page.dart';
 import 'library_page.dart';
 import 'news_page.dart';
 import 'polls_page.dart';
+import 'service_look.dart';
 import 'uct_web_page.dart';
 
 String normalizeServiceUrl(String value) {
@@ -31,11 +31,37 @@ String normalizeServiceUrl(String value) {
   return Uri.parse(portalOrigin).resolve(value).toString();
 }
 
+/// What the web page in Ridge cannot show: files, and what belongs to an app.
+bool _needsOpenLink(Uri address) =>
+    linkBelongsToApp(address) ||
+    PublicDocuments.has(address) ||
+    address.path.toLowerCase().endsWith('.pdf');
+
+/// Whether [openServiceLink] leads out of Ridge. See [linkLeaves].
+bool serviceLinkLeaves(String value) {
+  final uri = Uri.tryParse(value);
+  if (uri?.scheme == 'campusm') {
+    final to = switch (uri!.host.toLowerCase()) {
+      'openurl' => uri.queryParameters['url'],
+      'launchapp' =>
+        uri.queryParameters['android_app_url'] ??
+            uri.queryParameters['ios_app_url'],
+      _ => null,
+    };
+    return to != null && serviceLinkLeaves(to);
+  }
+  final address = Uri.tryParse(normalizeServiceUrl(value));
+  return address?.scheme == 'https' &&
+      _needsOpenLink(address!) &&
+      linkLeaves(address);
+}
+
 Future<void> openServiceLink(
   BuildContext context,
   CampusStore store,
   String value, {
   String title = 'UCT service',
+  Object? id,
 }) async {
   final uri = Uri.tryParse(value);
   if (uri == null || value == '#') return;
@@ -43,31 +69,38 @@ Future<void> openServiceLink(
     final action = uri.host.toLowerCase();
     final q = uri.queryParameters;
     if (action == 'openurl') {
-      await openServiceLink(context, store, q['url'] ?? '', title: title);
+      await openServiceLink(
+        context,
+        store,
+        q['url'] ?? '',
+        title: title,
+        id: id,
+      );
       return;
     }
     if (action == 'menu') {
       final f = store.content.feature(q['menucode'] ?? q['menuCode'] ?? '');
-      if (f != null) await openFeature(context, store, f);
+      if (f != null) await openFeature(context, store, f, id: id);
       return;
     }
     if (action == 'pocketguide') {
       final item = store.content.item(q['pg_code'] ?? '');
       if (item != null) {
-        await ridgePush(context, GuidePage(store: store, item: item));
+        await RidgeListDetail.open(
+          context,
+          GuidePage(store: store, item: item),
+          id: id,
+        );
         return;
       }
       final f = store.content.feature(q['menu_code'] ?? '');
-      if (f != null) await openFeature(context, store, f);
+      if (f != null) await openFeature(context, store, f, id: id);
       return;
     }
     if (action == 'uniloc') {
       await ridgePush(
         context,
-        Scaffold(
-          appBar: AppBar(title: Text(title)),
-          body: LiveCampusPage(store: store, initialPosition: q['posCode']),
-        ),
+        LiveCampusPage(store: store, initialPosition: q['posCode']),
       );
       return;
     }
@@ -91,6 +124,7 @@ Future<void> openServiceLink(
           store,
           '$portalOrigin/campusm/home#productscreen/${segments.map(Uri.encodeComponent).join('/')}',
           title: title,
+          id: id,
         );
       }
       return;
@@ -98,11 +132,11 @@ Future<void> openServiceLink(
     if (action == 'launchapp') {
       final target = q['android_app_url'] ?? q['ios_app_url'];
       if (target != null) {
-        await openServiceLink(context, store, target, title: title);
+        await openServiceLink(context, store, target, title: title, id: id);
       }
       return;
     }
-    await ridgePush(
+    await RidgeListDetail.open(
       context,
       UctWebPage(
         title: title,
@@ -125,27 +159,59 @@ Future<void> openServiceLink(
     await ridgePush(context, ExamsPage(sync: store.examSync, store: store));
     return;
   }
-  if (parsed.host == 'wa.me' || parsed.path.toLowerCase().endsWith('.pdf')) {
-    await openLink(context, url);
+  if (_needsOpenLink(parsed)) {
+    await openLink(context, url, title: title);
     return;
   }
 
-  await ridgePush(
+  await RidgeListDetail.open(
     context,
     UctWebPage(
       title: title,
       url: url,
       onCampusLink: (url) => openServiceLink(context, store, url, title: title),
     ),
+    id: id,
   );
 }
 
+/// UCT Mobile has one entry for clubs and one for societies. Ridge has one page
+/// for both.
+bool isClubsFeature(UctFeature feature) =>
+    feature.id == '71130' ||
+    RegExp(r'^\s*societies\s*$', caseSensitive: false).hasMatch(feature.title);
+
+/// Whether [openFeature] leads out of Ridge. Most of what UCT lists is a page
+/// of Ridge, or a website that opens inside it.
+bool featureLeaves(UctContent content, UctFeature feature) =>
+    !_ownPages.contains(feature.id) &&
+    !isClubsFeature(feature) &&
+    (content.guides[feature.id]?.isEmpty ?? true) &&
+    serviceLinkLeaves(
+      feature.action.isNotEmpty
+          ? feature.action
+          : feature.banners.firstOrNull ?? '',
+    );
+
+/// The entries of UCT's catalogue that [openFeature] has a page of Ridge for.
+const _ownPages = {
+  '34909', '76762', '79608', '71064', '34911', //
+  '79981', '71132', '3817', '4012',
+};
+
+/// Opens a service. Things to read open beside the list they were chosen from
+/// on a tablet, marked there with [id]; whole parts of Ridge take the screen.
 Future<void> openFeature(
   BuildContext context,
   CampusStore store,
-  UctFeature feature,
-) async {
+  UctFeature feature, {
+  Object? id,
+}) async {
   final content = store.content;
+  if (isClubsFeature(feature)) {
+    await ridgePush(context, ClubsPage(store: store));
+    return;
+  }
   // Current catalog IDs route existing native readers; all newly configured
   // entries are still navigable through their supplied action/content tree.
   switch (feature.id) {
@@ -168,16 +234,17 @@ Future<void> openFeature(
       );
       return;
     case '79608':
-      await ridgePush(
+      await RidgeListDetail.open(
         context,
         FinancialAidPage(
           store: store,
           productId: feature.raw['productInstanceID']?.toString() ?? '28023',
         ),
+        id: id,
       );
       return;
     case '71064':
-      await ridgePush(context, const AmathubaPage());
+      await ridgePush(context, AmathubaPage(store: store));
       return;
     case '34911':
       await ridgePush(context, OutlookPage(portal: store.studentPortal));
@@ -194,7 +261,11 @@ Future<void> openFeature(
     case '71132':
       await ridgePush(
         context,
-        StudentServicePage(portal: store.studentPortal, area: StudentArea.fees),
+        StudentServicePage(
+          portal: store.studentPortal,
+          area: StudentArea.fees,
+          onPay: () => openPracticalGuide(context, store, 'fees'),
+        ),
       );
       return;
     case '3817':
@@ -203,17 +274,12 @@ Future<void> openFeature(
         StudentServicePage(
           portal: store.studentPortal,
           area: StudentArea.timetable,
+          classes: store.classes,
         ),
       );
       return;
     case '4012':
-      await ridgePush(
-        context,
-        Scaffold(
-          appBar: AppBar(title: const Text('Campus maps')),
-          body: LiveCampusPage(store: store),
-        ),
-      );
+      await ridgePush(context, LiveCampusPage(store: store));
       return;
     case '81747':
       return;
@@ -222,20 +288,33 @@ Future<void> openFeature(
 
   final guides = content.guides[feature.id] ?? [];
   if (guides.isNotEmpty) {
-    await ridgePush(
+    await RidgeListDetail.open(
       context,
-      GuideMenuPage(store: store, title: feature.title, items: guides),
+      GuideMenuPage(store: store, title: serviceName(feature), items: guides),
+      id: id,
     );
     return;
   }
   if (feature.action.isNotEmpty) {
-    await openServiceLink(context, store, feature.action, title: feature.title);
+    await openServiceLink(
+      context,
+      store,
+      feature.action,
+      title: serviceName(feature),
+      id: id,
+    );
     return;
   }
   if (feature.kind.startsWith('AEK')) {
     final path = content.component(feature.kind);
     if (path != null) {
-      await openServiceLink(context, store, path, title: feature.title);
+      await openServiceLink(
+        context,
+        store,
+        path,
+        title: serviceName(feature),
+        id: id,
+      );
       return;
     }
   }
@@ -244,12 +323,17 @@ Future<void> openFeature(
       context,
       store,
       feature.banners.first,
-      title: feature.title,
+      title: serviceName(feature),
+      id: id,
     );
     return;
   }
   if (feature.feeds.isNotEmpty) {
-    await ridgePush(context, NewsPage(store: store, feature: feature));
+    await RidgeListDetail.open(
+      context,
+      NewsPage(store: store, feature: feature),
+      id: id,
+    );
     return;
   }
 
@@ -257,122 +341,7 @@ Future<void> openFeature(
     context,
     store,
     '$portalOrigin/campusm/home#menu/${feature.id}',
-    title: feature.title,
+    title: serviceName(feature),
+    id: id,
   );
-}
-
-class GuideMenuPage extends StatelessWidget {
-  const GuideMenuPage({
-    super.key,
-    required this.store,
-    required this.title,
-    required this.items,
-  });
-
-  final CampusStore store;
-  final String title;
-  final List<GuideItem> items;
-
-  @override
-  Widget build(BuildContext context) => RidgePage(
-    title: title,
-    children: [
-      RidgeGroup(
-        children: items
-            .map(
-              (item) => RidgeRow(
-                title: item.title,
-                icon: item.html.isNotEmpty || item.children.isNotEmpty
-                    ? PhosphorIconsDuotone.article
-                    : PhosphorIconsDuotone.arrowSquareOut,
-                color: context.rc.atlantic,
-                onTap: () => item.children.isNotEmpty
-                    ? ridgePush(
-                        context,
-                        GuideMenuPage(
-                          store: store,
-                          title: item.title,
-                          items: item.children,
-                        ),
-                      )
-                    : item.html.isNotEmpty
-                    ? ridgePush(context, GuidePage(store: store, item: item))
-                    : openServiceLink(
-                        context,
-                        store,
-                        item.url,
-                        title: item.title,
-                      ),
-              ),
-            )
-            .toList(),
-      ),
-      const SizedBox(height: 20),
-      ContentStatus(content: store.content),
-    ],
-  );
-}
-
-class GuidePage extends StatelessWidget {
-  const GuidePage({super.key, required this.store, required this.item});
-
-  final CampusStore store;
-  final GuideItem item;
-
-  @override
-  Widget build(BuildContext context) {
-    final doc = html.parse(item.html);
-    for (final e in doc.querySelectorAll(
-      'script,style,link,meta,object,embed',
-    )) {
-      e.remove();
-    }
-    for (final e in doc.querySelectorAll('*')) {
-      e.attributes.removeWhere(
-        (k, v) => k.toString().startsWith('on') || k == 'style' || k == 'class',
-      );
-    }
-    return RidgePage(
-      title: item.title,
-      children: [
-        RidgeCard(
-          child: HtmlWidget(
-            doc.body?.innerHtml ?? '',
-            baseUrl: Uri.parse(portalOrigin),
-            textStyle: TextStyle(
-              color: context.rc.ink,
-              fontSize: 15,
-              height: 1.55,
-            ),
-            onTapUrl: (url) async {
-              await openServiceLink(context, store, url, title: item.title);
-              return true;
-            },
-            customWidgetBuilder: (element) {
-              if (element.localName == 'iframe') {
-                final source = element.attributes['src'];
-                if (source == null) return const SizedBox();
-                return Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 12),
-                  child: RidgeButton(
-                    label: 'Open embedded content',
-                    icon: PhosphorIconsRegular.arrowUpRight,
-                    onPressed: () => openServiceLink(
-                      context,
-                      store,
-                      source,
-                      title: item.title,
-                    ),
-                  ),
-                );
-              }
-              return null;
-            },
-          ),
-        ),
-        const SizedBox(height: 16),
-        ContentStatus(content: store.content),
-      ],
-    );
-  }
 }
