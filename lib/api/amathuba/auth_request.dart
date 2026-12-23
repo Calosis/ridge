@@ -49,18 +49,18 @@ class AmathubaAuthRequest {
   String codeFrom(Uri uri) {
     if (!isCallback(uri) || uri.queryParameters['state'] != state) {
       throw const AmathubaException(
-        'Sign-in response could not be verified. Please try again.',
+        'Signing in to Amathuba didn’t work. Try again.',
       );
     }
     if (uri.queryParameters['error'] != null) {
-      throw const AmathubaException(
-        'Amathuba sign-in was declined. Please try again.',
-      );
+      throw const AmathubaException('You’re not signed in to Amathuba yet.');
     }
 
     final code = uri.queryParameters['code'];
     if (code == null || code.isEmpty) {
-      throw const AmathubaException('Amathuba did not return a sign-in code.');
+      throw const AmathubaException(
+        'Signing in to Amathuba didn’t work. Try again.',
+      );
     }
 
     return code;

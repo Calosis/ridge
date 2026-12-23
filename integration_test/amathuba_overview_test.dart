@@ -1,4 +1,5 @@
-// Read-only Waydroid verification using this app's own Amathuba connection.
+// Read-only check on a device, with this app's own Amathuba connection. It needs
+// a real student account, so it is never part of the normal test run.
 import 'dart:io';
 import 'dart:ui' as ui;
 
@@ -21,7 +22,7 @@ void main() {
     expect(
       client.connected,
       isTrue,
-      reason: 'Connect Amathuba in this app first.',
+      reason: 'Sign in to Amathuba in this app first.',
     );
     final captureKey = GlobalKey();
     Future<void> capture(String name) async {
@@ -30,7 +31,7 @@ void main() {
               as RenderRepaintBoundary;
       final image = await boundary.toImage(pixelRatio: 1);
       final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
-      await File('/data/user/0/za.uct.fa_uct_mobile/cache/amathuba-$name.png')
+      await File('/data/user/0/za.ridge/cache/amathuba-$name.png')
           .writeAsBytes(bytes!.buffer.asUint8List());
       image.dispose();
     }
@@ -55,23 +56,26 @@ void main() {
       );
       for (var i = 0; i < 90; i++) {
         await tester.pump(const Duration(milliseconds: 500));
-        if (find.text('Course focus').evaluate().isNotEmpty &&
-            find.byType(RidgeLoadingCards).evaluate().isEmpty &&
-            find.byType(CircularProgressIndicator).evaluate().isEmpty) {
+        // The subtitle says "Updated" once courses, work and updates are in.
+        if (find.textContaining('Updated ').evaluate().isNotEmpty &&
+            find.byType(RidgeSkeleton).evaluate().isEmpty) {
           break;
         }
       }
-      expect(find.text('Your learning.'), findsOneWidget);
-      expect(find.text('Recent activity'), findsOneWidget);
-      expect(find.text('Course focus'), findsOneWidget);
-      expect(find.text('Marks & feedback'), findsOneWidget);
+      // Holds for every student: with or without work, news or marks.
+      expect(find.text('All work'), findsOneWidget);
+      expect(find.text('Your courses'), findsOneWidget);
+      expect(find.textContaining(RegExp(r'^(\d+ new|What’s new)$')), findsOne);
+      expect(find.text('Marks'), findsOneWidget);
+      expect(find.text('Discussions'), findsOneWidget);
+      expect(find.text('Groups'), findsOneWidget);
       expect(tester.takeException(), isNull);
       await tester.pump(const Duration(seconds: 1));
       await capture(phone ? 'overview-phone' : 'overview-wide');
-      await tester.ensureVisible(find.text('Course focus'));
+      await tester.ensureVisible(find.text('Groups'));
       await tester.pump(const Duration(seconds: 1));
       expect(tester.takeException(), isNull);
-      await capture(phone ? 'overview-focus-phone' : 'overview-focus-wide');
+      await capture(phone ? 'overview-end-phone' : 'overview-end-wide');
     }
   });
 }

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
@@ -8,10 +9,18 @@ import 'package:http/http.dart' as http;
 import '../../data/amathuba/amathuba_activity.dart';
 import '../../data/amathuba/amathuba_exception.dart';
 import '../../data/amathuba/amathuba_read_cache.dart';
+import '../../data/amathuba/course_address.dart';
+import '../transport/public_file_reader.dart';
+import '../transport/reading.dart';
+import '../transport/request_log.dart';
+import 'amathuba_web_files.dart';
 import 'auth_request.dart';
+import 'course_files.dart';
+import 'told_read.dart';
 
 export '../../data/amathuba/amathuba_activity.dart';
 export '../../data/amathuba/amathuba_exception.dart';
+export '../../data/amathuba/org_unit.dart';
 export 'auth_request.dart';
 
 class AmathubaClient {
@@ -19,7 +28,10 @@ class AmathubaClient {
     http.Client? httpClient,
     FlutterSecureStorage? storage,
     this._profileImageCache,
-  }) : _http = httpClient ?? http.Client(),
+    this._publicFiles,
+    this._webFiles,
+    this._removeWebSignIn = removeAmathubaWebSignIn,
+  }) : _http = httpClient ?? keptBriefly(),
        _storage = storage ?? const FlutterSecureStorage();
 
   static final instance = AmathubaClient();
@@ -45,6 +57,21 @@ class AmathubaClient {
   final http.Client _http;
   final FlutterSecureStorage _storage;
   final BaseCacheManager? _profileImageCache;
+  final PublicFileReader? _publicFiles;
+  final AmathubaWebFiles Function()? _webFiles;
+  final Future<bool> Function() _removeWebSignIn;
+
+  /// Whether the browser's sign-in to Amathuba can only be the one this
+  /// account was connected with.
+  bool _webSignInIsOurs = true;
+
+  /// The pictures and files in the texts of the student's courses.
+  late final courseFiles = CourseFiles(
+    send: _courseFile,
+    public: _publicFiles,
+    web: _webFiles,
+    webAllowed: () => connected && _webSignInIsOurs,
+  );
 
   final _readCache = AmathubaReadCache();
   late final _profileImageScope = AmathubaAuthRequest.randomValue();
@@ -76,6 +103,7 @@ class AmathubaClient {
       _accessToken = json['access'] as String?;
       _refreshToken = json['refresh'] as String?;
       _tokenExpiresAt = DateTime.tryParse(json['expires'] as String? ?? '');
+      _webSignInIsOurs = json['web'] != false;
     } catch (_) {
       await disconnect();
     }
@@ -87,8 +115,16 @@ class AmathubaClient {
       'access': _accessToken,
       'refresh': _refreshToken,
       'expires': _tokenExpiresAt?.toIso8601String(),
+      'web': _webSignInIsOurs,
     }),
   );
+
+  /// Call it before Amathuba's sign-in page opens. Whoever signs in there does
+  /// not find somebody else's sign-in, and Ridge does not use one.
+  Future<void> forgetWebSignIn() async {
+    courseFiles.closeWeb();
+    _webSignInIsOurs = await _removeWebSignIn();
+  }
 
   Future<void> signIn(AmathubaAuthRequest request, Uri callback) async {
     final code = request.codeFrom(callback);
@@ -96,6 +132,7 @@ class AmathubaClient {
     _versionRequest = null;
     _tokenRefresh = null;
     _readCache.clear();
+    courseFiles.forget();
     await _token({
       'grant_type': 'authorization_code',
       'code': code,
@@ -113,8 +150,8 @@ class AmathubaClient {
         )
         .timeout(const Duration(seconds: 30));
     if (session != _sessionRevision) {
-      throw const AmathubaException(
-        'Your Amathuba account changed. Please reconnect.',
+      throw const AmathubaException.of(
+        Trouble.superseded,
         signInRequired: true,
       );
     }
@@ -122,9 +159,9 @@ class AmathubaClient {
       if (response.statusCode == 400 || response.statusCode == 401) {
         await disconnect();
       }
-      throw AmathubaException(
-        'Amathuba could not renew the connection (${response.statusCode}). Please sign in again.',
-        signInRequired: !connected,
+      throw AmathubaException.of(
+        connected ? Trouble.noAnswer : Trouble.signIn,
+        detail: 'Renewing the sign-in: ${response.statusCode}',
       );
     }
 
@@ -132,8 +169,9 @@ class AmathubaClient {
     final access = json['access_token'] as String?;
     final seconds = json['expires_in'] as num?;
     if (access == null || seconds == null) {
-      throw const AmathubaException(
-        'Amathuba returned an incomplete sign-in response.',
+      throw const AmathubaException.of(
+        Trouble.noAnswer,
+        detail: 'Incomplete sign-in',
       );
     }
 
@@ -148,10 +186,7 @@ class AmathubaClient {
   Future<void> _renew() async {
     if (_refreshToken == null) {
       await disconnect();
-      throw const AmathubaException(
-        'Please reconnect Amathuba.',
-        signInRequired: true,
-      );
+      throw const AmathubaException.of(Trouble.signIn);
     }
 
     final pending = _tokenRefresh ??= _token({
@@ -170,10 +205,15 @@ class AmathubaClient {
     _versionRequest = null;
     _tokenRefresh = null;
     _readCache.clear();
+    courseFiles.forget();
     _accessToken = null;
     _refreshToken = null;
     _tokenExpiresAt = null;
-    await _storage.delete(key: _storageKey);
+    try {
+      await _storage.delete(key: _storageKey);
+    } finally {
+      await forgetWebSignIn();
+    }
   }
 
   Future<List<AmathubaActivity>> activitySnapshot(DateTime now) async {
@@ -211,16 +251,24 @@ class AmathubaClient {
     required bool preferCached,
     required Future<T> Function() fetch,
     Duration maxAge = const Duration(minutes: 5),
+    bool refusalStays = false,
   }) async {
     final session = _sessionRevision;
-    _checkSession(session);
-    return _readCache.read(
-      key,
-      preferCached: preferCached,
-      fetch: fetch,
-      maxAge: maxAge,
-      checkSession: () => _checkSession(session),
-    );
+    try {
+      _checkSession(session);
+      return await _readCache.read(
+        key,
+        preferCached: preferCached,
+        fetch: fetch,
+        maxAge: maxAge,
+        refusalStays: refusalStays,
+        checkSession: () => _checkSession(session),
+      );
+    } catch (error) {
+      // Also what fails before anything is sent, which no request can show.
+      logAnswer('reading ${key.$1}', causeForLog(error));
+      rethrow;
+    }
   }
 
   Future<List<AmathubaActivity>> activities({
@@ -244,7 +292,7 @@ class AmathubaClient {
   }) async {
     if (!connected) {
       throw const AmathubaException(
-        'Connect Amathuba to see upcoming work.',
+        'Sign in to Amathuba to see your work.',
         signInRequired: true,
       );
     }
@@ -292,8 +340,9 @@ class AmathubaClient {
 
   List<AmathubaActivity> _parseActivities(Object? rows) {
     if (rows is! List) {
-      throw const AmathubaException(
-        'Amathuba returned an incomplete activities response.',
+      throw const AmathubaException.of(
+        Trouble.noAnswer,
+        detail: 'No list of activities',
       );
     }
 
@@ -305,6 +354,18 @@ class AmathubaClient {
         .toList();
   }
 
+  /// Asks again when the connection breaks off, within one deadline.
+  static Future<T> _reading<T>(Future<T> Function() read) {
+    var late = false;
+    return readAgain(read, stopped: () => late).timeout(
+      const Duration(seconds: 30),
+      onTimeout: () {
+        late = true;
+        throw TimeoutException('Amathuba', const Duration(seconds: 30));
+      },
+    );
+  }
+
   /// Shared authenticated read transport for the native Pulse query surfaces.
   Future<Map<String, dynamic>> graphql(
     String query,
@@ -313,7 +374,7 @@ class AmathubaClient {
   }) async {
     if (!connected) {
       throw const AmathubaException(
-        'Connect Amathuba first.',
+        'Sign in to Amathuba to see this.',
         signInRequired: true,
       );
     }
@@ -325,20 +386,21 @@ class AmathubaClient {
 
     _checkSession(session);
     final access = _accessToken;
-    Future<http.Response> fetch() => _http
-        .post(
-          Uri.https('usergraph.api.brightspace.com', '/graphql'),
-          headers: {
-            'Authorization': 'Bearer $_accessToken',
-            'Content-Type': 'application/json',
-          },
-          body: jsonEncode({
-            'operationName': operationName,
-            'query': query,
-            'variables': variables,
-          }),
-        )
-        .timeout(const Duration(seconds: 30));
+    // Every query here only reads, whatever the method is called.
+    Future<http.Response> fetch() => _reading(
+      () => _http.post(
+        Uri.https('usergraph.api.brightspace.com', '/graphql'),
+        headers: {
+          'Authorization': 'Bearer $_accessToken',
+          'Content-Type': 'application/json',
+        },
+        body: jsonEncode({
+          'operationName': operationName,
+          'query': query,
+          'variables': variables,
+        }),
+      ),
+    );
     var response = await fetch();
     _checkSession(session);
     if (response.statusCode == 401) {
@@ -349,21 +411,20 @@ class AmathubaClient {
     }
     if (response.statusCode == 401) {
       await disconnect();
-      throw const AmathubaException(
-        'Your Amathuba connection expired. Please sign in again.',
-        signInRequired: true,
-      );
+      throw const AmathubaException.of(Trouble.signIn);
     }
     if (response.statusCode != 200) {
-      throw AmathubaException(
-        'Amathuba could not load this information (${response.statusCode}). Try again.',
+      throw AmathubaException.of(
+        response.statusCode == 429 ? Trouble.busy : Trouble.noAnswer,
+        detail: '$operationName: ${response.statusCode}',
       );
     }
 
     final json = jsonDecode(response.body) as Map<String, dynamic>;
     if ((json['errors'] as List?)?.isNotEmpty == true || json['data'] is! Map) {
-      throw const AmathubaException(
-        'Amathuba could not return this information. Try again.',
+      throw AmathubaException.of(
+        Trouble.noAnswer,
+        detail: '$operationName: errors',
       );
     }
 
@@ -382,11 +443,14 @@ class AmathubaClient {
         path.contains('..') ||
         path.contains('#') ||
         path.contains('://')) {
-      throw const AmathubaException('Invalid Amathuba API destination.');
+      throw const AmathubaException.of(
+        Trouble.noAnswer,
+        detail: 'Not an address of Amathuba',
+      );
     }
     if (!connected) {
       throw const AmathubaException(
-        'Connect Amathuba first.',
+        'Sign in to Amathuba to see this.',
         signInRequired: true,
       );
     }
@@ -399,21 +463,25 @@ class AmathubaClient {
     final access = _accessToken;
     Future<http.Response> send() async {
       _checkSession(session);
-      final request =
-          http.Request(method, Uri.parse('https://amathuba.uct.ac.za$path'))
-            ..followRedirects = false
-            ..headers['Authorization'] = 'Bearer $_accessToken';
-      if (body != null) {
-        request.headers['Content-Type'] = 'application/json';
-        request.body = jsonEncode(body);
+      Future<http.StreamedResponse> ask() {
+        final request =
+            http.Request(method, Uri.parse('https://amathuba.uct.ac.za$path'))
+              ..followRedirects = false
+              ..headers['Authorization'] = 'Bearer $_accessToken';
+        if (body != null) {
+          request.headers['Content-Type'] = 'application/json';
+          request.body = jsonEncode(body);
+        }
+        return _http.send(request);
       }
-      final response = await _http
-          .send(request)
-          .timeout(const Duration(seconds: 30));
+
+      final response = method == 'GET'
+          ? await _reading(ask)
+          : await ask().timeout(const Duration(seconds: 30));
       if ((response.contentLength ?? 0) > maxBytes) {
         await response.stream.listen((_) {}).cancel();
         throw const AmathubaException(
-          'This file is too large to download in the app. Open Amathuba to download it.',
+          'This file is too big for Ridge. Open it in Amathuba instead.',
         );
       }
 
@@ -423,7 +491,7 @@ class AmathubaClient {
       )) {
         if (bytes.length + chunk.length > maxBytes) {
           throw const AmathubaException(
-            'This file is too large to download in the app. Open Amathuba to download it.',
+            'This file is too big for Ridge. Open it in Amathuba instead.',
           );
         }
         bytes.add(chunk);
@@ -444,34 +512,76 @@ class AmathubaClient {
     _checkSession(session);
     if (response.statusCode == 401) {
       await disconnect();
-      throw const AmathubaException(
-        'Your Amathuba connection expired. Please reconnect.',
-        signInRequired: true,
-        statusCode: 401,
-      );
+      throw const AmathubaException.of(Trouble.signIn, statusCode: 401);
     }
     if (response.statusCode < 200 || response.statusCode >= 300) {
-      throw AmathubaException(switch (response.statusCode) {
-        403 =>
-          response.body.toLowerCase().contains('insufficient scope')
-              ? 'This Pulse connection does not have the permission needed for this action. Open Amathuba to continue.'
-              : 'Amathuba hasn’t permitted this action for this connection or course. You can continue on the Amathuba website.',
-        404 => 'This item or feature is unavailable in this course. Try refreshing or opening Amathuba.',
-        409 => 'The group has changed or is full. Refresh the groups before trying again.',
-        429 => 'Amathuba is busy. Wait a moment, then retry.',
-        >= 300 && < 400 => 'Amathuba requires a web session for this action. Open Amathuba to continue.',
-        _ =>
-          'Amathuba could not complete the request (${response.statusCode}). Please retry.',
-      }, statusCode: response.statusCode);
+      final status = response.statusCode;
+      throw AmathubaException.of(
+        switch (status) {
+          403 || >= 300 && < 400 => Trouble.notAllowed,
+          404 => Trouble.gone,
+          429 => Trouble.busy,
+          409 => Trouble.other,
+          _ => Trouble.noAnswer,
+        },
+        message: switch (status) {
+          404 => 'Amathuba doesn’t have this in your course. Open Amathuba to check.',
+          409 => 'This group has just changed, or it is full. Refresh the groups, then try again.',
+          _ => null,
+        },
+        statusCode: status,
+        detail: '$method $status',
+      );
     }
 
     return response;
   }
 
+  /// One address out of a course, exactly as it is. Whoever asks follows where
+  /// it leads, and looks at each address first. A refusal here says something
+  /// about that address and does not end the sign-in.
+  Future<http.StreamedResponse> _courseFile(Uri address) async {
+    if (!CourseAddress.allows(address)) {
+      throw const AmathubaException.of(
+        Trouble.notAllowed,
+        detail: 'Not an address of Amathuba',
+      );
+    }
+    if (!connected) {
+      throw const AmathubaException(
+        'Sign in to Amathuba to see this.',
+        signInRequired: true,
+      );
+    }
+
+    final session = _sessionRevision;
+    if (_needsTokenRefresh) await _renew();
+    Future<http.StreamedResponse> send() {
+      _checkSession(session);
+      return _reading(
+        () => _http.send(
+          http.Request('GET', address)
+            ..followRedirects = false
+            ..headers['Authorization'] = 'Bearer $_accessToken',
+        ),
+      );
+    }
+
+    final access = _accessToken;
+    var response = await send();
+    if (response.statusCode == 401 && address.path.startsWith('/d2l/api/')) {
+      await response.stream.listen((_) {}).cancel();
+      if (access == _accessToken) await _renew();
+      response = await send();
+    }
+    _checkSession(session);
+    return response;
+  }
+
   void _checkSession(int session) {
     if (session != _sessionRevision || !connected) {
-      throw const AmathubaException(
-        'Your Amathuba account changed. Reopen this screen.',
+      throw AmathubaException.of(
+        connected ? Trouble.superseded : Trouble.signIn,
         signInRequired: true,
       );
     }
@@ -484,8 +594,8 @@ class AmathubaClient {
     int? expectedSession,
   }) async {
     if (expectedSession != null && expectedSession != _sessionRevision) {
-      throw const AmathubaException(
-        'Your Amathuba account changed. Reopen this screen.',
+      throw const AmathubaException.of(
+        Trouble.superseded,
         signInRequired: true,
       );
     }
@@ -496,28 +606,31 @@ class AmathubaClient {
     try {
       return jsonDecode(response.body);
     } on FormatException {
-      throw const AmathubaException(
-        'Amathuba returned an unreadable response. Open Amathuba or retry.',
-      );
+      throw const AmathubaException.of(Trouble.noAnswer, detail: 'Not JSON');
     }
   }
 
   Future<Map<String, String>> _loadVersions() async {
     const path = '/d2l/api/versions/';
     final session = _sessionRevision;
-    final request = http.Request('GET', Uri.https('amathuba.uct.ac.za', path))
-      ..followRedirects = false;
-    final response = await _http
-        .send(request)
-        .then(http.Response.fromStream)
-        .timeout(const Duration(seconds: 30));
+    final response = await _reading(
+      () => _http
+          .send(
+            http.Request('GET', Uri.https('amathuba.uct.ac.za', path))
+              ..followRedirects = false,
+          )
+          .then(http.Response.fromStream),
+    );
     final rows = switch (response.statusCode) {
       200 => jsonDecode(response.body),
       401 || 403 => await lms('GET', path, expectedSession: session),
       _ => null,
     };
     if (rows is! List) {
-      throw const AmathubaException('Amathuba API versions could not load.');
+      throw AmathubaException.of(
+        Trouble.noAnswer,
+        detail: 'Versions: ${response.statusCode}',
+      );
     }
 
     final result = <String, String>{};
@@ -567,6 +680,10 @@ class AmathubaClient {
     String suffix, {
     int? minimumMinor,
   }) async {
+    assert(
+      RegExp(r'^(\d+|users|profile)/').hasMatch(suffix),
+      'Amathuba knows a course by its number (OrgUnit), not by the graph’s id',
+    );
     final session = _sessionRevision;
     _checkSession(session);
     final versions = await _supportedVersions();
@@ -576,7 +693,7 @@ class AmathubaClient {
         (minimumMinor != null &&
             int.parse(version.split('.').last) < minimumMinor)) {
       throw const AmathubaException(
-        'This Amathuba server does not support this feature in the app yet. Open Amathuba to continue.',
+        'Ridge can’t show this part of Amathuba yet. Open Amathuba to see it.',
       );
     }
 
@@ -590,7 +707,7 @@ class AmathubaClient {
     final type = response.headers['content-type'] ?? 'application/octet-stream';
     if (type.toLowerCase().contains('text/html')) {
       throw const AmathubaException(
-        'Amathuba returned a web page instead of a file. Open Amathuba to download it.',
+        'Ridge can’t open this file. Open it in Amathuba instead.',
       );
     }
 

@@ -1,14 +1,18 @@
 // ignore_for_file: avoid_print
 // Read-only audit using this app's own Amathuba session. No posts or membership
 // changes are made. Run with --no-uninstall to preserve the device's sign-in.
+// It needs a real student account, so it is never part of the normal test run.
 import 'dart:io';
 import 'dart:ui' as ui;
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:ridge/features/amathuba/amathuba_learning_page.dart';
+import 'package:ridge/features/amathuba/courses/amathuba_course_page.dart';
+import 'package:ridge/features/amathuba/assignments/activity_parts.dart';
 import 'package:ridge/theme/ridge_theme.dart';
+import 'package:ridge/ui/ridge_components.dart';
+import 'package:ridge/ui/ridge_navigation.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:ridge/api/amathuba/amathuba_client.dart';
 import 'package:ridge/api/amathuba/learning_api.dart';
@@ -22,7 +26,7 @@ void main() {
     expect(
       client.connected,
       isTrue,
-      reason: 'Connect Amathuba in this app first.',
+      reason: 'Sign in to Amathuba in this app first.',
     );
     final courses = await client.courses();
     // Counts and capabilities only: no course titles, account records or tokens.
@@ -119,18 +123,35 @@ void main() {
               as RenderRepaintBoundary;
       final image = await boundary.toImage(pixelRatio: 1);
       final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
-      await File('/data/user/0/za.uct.fa_uct_mobile/cache/amathuba-$name.png')
+      await File('/data/user/0/za.ridge/cache/amathuba-$name.png')
           .writeAsBytes(bytes!.buffer.asUint8List());
       image.dispose();
     }
 
-    await waitFor(find.textContaining('Due:'));
+    Finder section(String name) =>
+        find.descendant(of: find.byType(RidgeDock), matching: find.text(name));
+    // The answer at the top shows once the list is in, or that there is none.
+    await waitFor(
+      find.byWidgetPredicate(
+        (widget) => widget is SearchableAnswer || widget is RidgeEmpty,
+      ),
+    );
     await capture('assignments');
-    await tester.tap(find.text('Discussions').first);
-    await waitFor(find.text(forums.first.name));
+    await tester.tap(section('Discussions'));
+    // The most active forum comes first, so any of them will do.
+    final names = {for (final forum in forums) forum.name, 'No discussions'};
+    await waitFor(
+      find.byWidgetPredicate(
+        (widget) => widget is Text && names.contains(widget.data),
+      ),
+    );
     await capture('discussions');
-    await tester.tap(find.text('Groups').first);
-    await waitFor(find.text('Your groups'));
+    await tester.tap(section('Groups'));
+    await waitFor(
+      find.textContaining(
+        RegExp(r'^(Not in a group yet|In \d+ groups?|No groups yet)$'),
+      ),
+    );
     await capture('groups');
     print(
       'Live assignment, discussion and group tabs rendered without errors.',

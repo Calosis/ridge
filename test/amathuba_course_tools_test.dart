@@ -33,12 +33,23 @@ void main() {
     AmathubaCourse course(String url) => AmathubaCourse.fromJson({
       'organization': {'id': 'opaque-id', 'homeUrl': url},
     });
-    expect(course('https://amathuba.uct.ac.za/d2l/home/123').orgUnitId, '123');
     expect(
-      course('https://amathuba.uct.ac.za/d2l/home?ou=456').orgUnitId,
+      course('https://amathuba.uct.ac.za/d2l/home/123').orgUnitId?.number,
+      '123',
+    );
+    expect(
+      course('https://amathuba.uct.ac.za/d2l/home?ou=456').orgUnitId?.number,
       '456',
     );
     expect(course('https://other.example/d2l/home/123').orgUnitId, isNull);
+    expect(course('https://amathuba.uct.ac.za/d2l/home/x').orgUnitId, isNull);
+    // Not even when it looks like a number.
+    expect(
+      AmathubaCourse.fromJson({
+        'organization': {'id': '123'},
+      }).orgUnitId,
+      isNull,
+    );
   });
   test(
     'REST versions negotiate supported versions and share discovery',
@@ -49,14 +60,15 @@ void main() {
         expect(r.url.path, '/d2l/api/le/1.95/123/dropbox/folders/');
         return learningResponse([]);
       });
-      expect(await api.assignments('123'), isEmpty);
+      expect(await api.assignments(orgUnit(123)), isEmpty);
       expect(
         await api.lmsPath('lp', '123/groups/'),
         '/d2l/api/lp/1.64/123/groups/',
       );
+      // What the graph calls a course has no place in an address.
       await expectLater(
-        api.assignments('../123'),
-        throwsA(isA<AmathubaException>()),
+        api.lmsPath('le', '${graphId(123)}/news/'),
+        throwsA(isA<AssertionError>()),
       );
     },
   );
@@ -71,20 +83,24 @@ void main() {
         return learningResponse([]);
       });
 
-      final list = api.assignmentRecords('123', '5');
-      final detail = api.assignmentRecords('123', '5', preferCached: true);
+      final list = api.assignmentRecords(orgUnit(123), '5');
+      final detail = api.assignmentRecords(
+        orgUnit(123),
+        '5',
+        preferCached: true,
+      );
       firstRequest.complete(learningResponse([]));
       await Future.wait([list, detail]);
       expect(requests, 1);
 
-      await api.assignmentRecords('123', '5', preferCached: true);
+      await api.assignmentRecords(orgUnit(123), '5', preferCached: true);
       expect(requests, 1);
-      await api.assignmentRecords('123', '5');
+      await api.assignmentRecords(orgUnit(123), '5');
       expect(requests, 2);
 
       await api.disconnect();
       await expectLater(
-        api.assignmentRecords('123', '5', preferCached: true),
+        api.assignmentRecords(orgUnit(123), '5', preferCached: true),
         throwsA(isA<AmathubaException>()),
       );
       expect(requests, 2);
@@ -121,14 +137,14 @@ void main() {
         },
       ]);
     });
-    final record = (await api.assignmentRecords('123', '5')).single;
+    final record = (await api.assignmentRecords(orgUnit(123), '5')).single;
     expect(record.submitted, isTrue);
     expect(record.score, 0);
     expect(record.entityType, 'group');
     expect(record.submissions.single.date, DateTime.utc(2026, 11, 13, 10, 30));
     expect(
       await api.assignmentFilePath(
-        '123',
+        orgUnit(123),
         '5',
         record.feedbackFiles.single,
         feedbackRecord: record,
@@ -137,7 +153,7 @@ void main() {
     );
     expect(
       await api.assignmentFilePath(
-        '123',
+        orgUnit(123),
         '5',
         record.submissions.single.files.single,
         submissionId: '8',
@@ -166,7 +182,7 @@ void main() {
         (_) async => learningResponse({}, status: 403),
       );
       await expectLater(
-        api.assignmentRecords('123', '5'),
+        api.assignmentRecords(orgUnit(123), '5'),
         throwsA(
           isA<AmathubaException>().having((e) => e.statusCode, 'status', 403),
         ),
@@ -251,7 +267,7 @@ void main() {
       return learningResponse([postFixture(9, parent: 7)]);
     });
     final page = await api.discussionPosts(
-      '123',
+      orgUnit(123),
       '2',
       '3',
       page: 2,
@@ -316,7 +332,7 @@ void main() {
     });
     await expectLater(
       api.createDiscussionPost(
-        '123',
+        orgUnit(123),
         '2',
         '3',
         subject: ' Re: question ',
@@ -327,7 +343,13 @@ void main() {
     );
     expect(calls, 1);
     await expectLater(
-      api.createDiscussionPost('123', '2', '3', subject: ' ', message: 'Body'),
+      api.createDiscussionPost(
+        orgUnit(123),
+        '2',
+        '3',
+        subject: ' ',
+        message: 'Body',
+      ),
       throwsA(isA<AmathubaException>()),
     );
     expect(calls, 1);
@@ -350,7 +372,10 @@ void main() {
         }
         return learningResponse([categoryFixture()]);
       });
-      expect((await api.courseGroups('123')).mine.map((g) => g.id), ['8', '9']);
+      expect((await api.courseGroups(orgUnit(123))).mine.map((g) => g.id), [
+        '8',
+        '9',
+      ]);
       final unsafe = await learningClient(
         (_) async => learningResponse({
           'Objects': [],
@@ -358,7 +383,7 @@ void main() {
         }),
       );
       await expectLater(
-        unsafe.courseGroups('123'),
+        unsafe.courseGroups(orgUnit(123)),
         throwsA(isA<AmathubaException>()),
       );
     },
@@ -371,7 +396,7 @@ void main() {
             learningResponse({'Objects': [], 'Next': '?bookmark=same'}),
       );
       await expectLater(
-        api.courseGroups('123'),
+        api.courseGroups(orgUnit(123)),
         throwsA(isA<AmathubaException>()),
       );
     },
@@ -388,7 +413,7 @@ void main() {
         }
         return learningResponse({}, status: 403);
       });
-      final groups = await api.courseGroups('123');
+      final groups = await api.courseGroups(orgUnit(123));
       expect(groups.mine, hasLength(1));
       expect(groups.availableError, isNotNull);
       expect(groups.categoryError, isNotNull);
@@ -420,9 +445,12 @@ void main() {
         }
         return learningResponse([categoryFixture()]);
       });
-      await api.joinCourseGroup('123', AmathubaGroup.fromJson(groupFixture(9)));
+      await api.joinCourseGroup(
+        orgUnit(123),
+        AmathubaGroup.fromJson(groupFixture(9)),
+      );
       await api.leaveCourseGroup(
-        '123',
+        orgUnit(123),
         AmathubaGroup.fromJson(groupFixture(8)),
       );
       expect(mutations.map((r) => r.method), ['POST', 'DELETE']);
@@ -432,7 +460,10 @@ void main() {
         endsWith('/groupcategories/4/groups/8/enrollments/42'),
       );
       await expectLater(
-        api.joinCourseGroup('123', AmathubaGroup.fromJson(groupFixture(12))),
+        api.joinCourseGroup(
+          orgUnit(123),
+          AmathubaGroup.fromJson(groupFixture(12)),
+        ),
         throwsA(isA<AmathubaException>()),
       );
       expect(mutations, hasLength(2));

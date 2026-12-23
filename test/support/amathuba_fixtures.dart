@@ -1,6 +1,8 @@
 import 'dart:convert';
 
 import 'package:ridge/api/amathuba/amathuba_client.dart';
+import 'package:ridge/api/amathuba/amathuba_web_files.dart';
+import 'package:ridge/api/transport/public_file_reader.dart';
 import 'package:flutter_cache_manager/flutter_cache_manager.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -17,6 +19,38 @@ final apiVersions = [
     'SupportedVersions': ['1.49', '1.64', '1.66'],
   },
 ];
+
+/// What the graph calls the course with this [number]: an id that means nothing
+/// to Amathuba's own addresses, which take the number.
+String graphId(Object number) => 'graph-$number-id';
+
+String courseHome(Object number) =>
+    'https://amathuba.uct.ac.za/d2l/home/$number';
+
+OrgUnit orgUnit(Object number) => OrgUnit.ofHome(courseHome(number))!;
+
+/// An answer or a question that mixes up the two would work in a test and
+/// nowhere else. Said at the end of the test, because a page would swallow it.
+void _checkGraph(
+  http.Request request,
+  http.Response response,
+  Set<String> mixedUp,
+) {
+  final number = RegExp(r'^\d+$');
+  void look(Object? at) {
+    if (at is List) return at.forEach(look);
+    if (at is! Map) return;
+    if (at['organization'] case {'id': final Object id}) {
+      if (number.hasMatch('$id')) mixedUp.add('graph answered with $id');
+    }
+    at.values.forEach(look);
+  }
+
+  final asked = jsonDecode(request.body) as Map;
+  final course = (asked['variables'] as Map?)?['orgId'];
+  if (number.hasMatch('$course')) mixedUp.add('graph was asked for $course');
+  if (response.statusCode == 200) look(jsonDecode(response.body));
+}
 
 Map<String, dynamic> groupFixture(
   int id, {
@@ -64,6 +98,9 @@ Future<AmathubaClient> learningClient(
   Future<http.Response> Function(http.Request) handle, {
   Future<http.Response> Function(http.Request)? versions,
   BaseCacheManager? profileImageCache,
+  PublicFileReader? publicFiles,
+  AmathubaWebFiles Function()? webFiles,
+  Future<bool> Function()? removeWebSignIn,
 }) async {
   FlutterSecureStorage.setMockInitialValues({
     'amathuba.mobile.oauth.v1': jsonEncode({
@@ -72,8 +109,15 @@ Future<AmathubaClient> learningClient(
       'expires': '2099-01-01T00:00:00Z',
     }),
   });
+  final mixedUp = <String>{};
+  addTearDown(
+    () => expect(mixedUp, isEmpty, reason: 'See graphId and orgUnit'),
+  );
   final client = AmathubaClient(
     profileImageCache: profileImageCache,
+    publicFiles: publicFiles,
+    webFiles: webFiles,
+    removeWebSignIn: removeWebSignIn ?? () async => true,
     httpClient: MockClient((r) async {
       expect(
         r.url.host,
@@ -86,7 +130,9 @@ Future<AmathubaClient> learningClient(
       if (r.url.path == '/d2l/api/versions/') {
         return versions == null ? learningResponse(apiVersions) : versions(r);
       }
-      return handle(r);
+      final response = await handle(r);
+      if (r.url.path == '/graphql') _checkGraph(r, response, mixedUp);
+      return response;
     }),
   );
   await client.restore();

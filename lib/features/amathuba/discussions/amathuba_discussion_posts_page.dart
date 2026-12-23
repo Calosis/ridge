@@ -1,19 +1,31 @@
 import 'dart:async';
-import 'dart:typed_data';
 
+import 'package:flutter/scheduler.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:phosphor_icons/phosphor_icons.dart';
 
 import '../../../api/amathuba/amathuba_client.dart';
 import '../../../api/amathuba/course_tools_api.dart';
+import '../../../data/amathuba/assignment_deadline.dart';
+import '../../../data/portal/student_models.dart';
 import '../../../theme/ridge_theme.dart';
-import '../../../ui/campus_landscape.dart';
 import '../../../ui/ridge_components.dart';
-import '../../../ui/ridge_navigation.dart';
+import '../assignments/activity_parts.dart';
 import '../course_labels.dart';
-import '../learning_content.dart';
+import '../learning_blank.dart';
 import '../learning_course_components.dart';
 import '../learning_web_button.dart';
+import '../reading/folded_prose.dart';
+import '../reading/lecturer_html.dart';
+import 'discussion_byline.dart';
+import 'discussion_conversation.dart';
+import 'discussion_feed.dart';
+import 'discussion_feed_page.dart';
+import 'discussion_reply.dart';
+import 'discussion_thread.dart';
 
+/// A topic: its threads, with the open one beside them where there is room.
+/// With [thread], only the conversation inside that one.
 class AmathubaDiscussionPostsPage extends StatefulWidget {
   const AmathubaDiscussionPostsPage({
     super.key,
@@ -22,552 +34,364 @@ class AmathubaDiscussionPostsPage extends StatefulWidget {
     required this.topic,
     this.thread,
     this.client,
+    this.courseSeed,
   });
 
-  final String orgUnitId;
+  final OrgUnit orgUnitId;
   final AmathubaDiscussion forum;
   final AmathubaDiscussion topic;
   final AmathubaDiscussionPost? thread;
   final AmathubaClient? client;
+
+  /// Chooses the header's pigment and ridge. Plain paper without it.
+  final String? courseSeed;
 
   @override
   State<AmathubaDiscussionPostsPage> createState() => _DiscussionPostsState();
 }
 
 class _DiscussionPostsState extends State<AmathubaDiscussionPostsPage> {
-  AmathubaClient get api => widget.client ?? AmathubaClient.instance;
+  late final DiscussionFeed feed;
 
-  final items = <String, AmathubaDiscussionPost>{};
-  int page = 1;
-  bool busy = false;
-  bool hasMore = true;
-  String? error;
-  String query = '';
+  /// Threads opened from here, with whatever was typed in them.
+  final conversations = <String, DiscussionFeed>{};
+
+  Iterable<DiscussionFeed> get all => [feed, ...conversations.values];
+
+  DiscussionFeed _feed(AmathubaDiscussionPost? thread) => DiscussionFeed(
+    orgUnitId: widget.orgUnitId,
+    forum: widget.forum,
+    topic: widget.topic,
+    client: widget.client ?? AmathubaClient.instance,
+    thread: thread,
+  );
 
   @override
   void initState() {
     super.initState();
-    load(reset: true);
+    feed = _feed(widget.thread);
+    unawaited(feed.load(reset: true));
+    feed.addListener(_changed);
   }
 
-  Future<void> load({bool reset = false}) async {
-    if (busy) return;
-
-    setState(() {
-      busy = true;
-      error = null;
-    });
-    try {
-      final result = await api.discussionPosts(
-        widget.orgUnitId,
-        widget.forum.id,
-        widget.topic.id,
-        page: reset ? 1 : page,
-        threadId: widget.thread?.threadId,
-      );
-      if (!mounted) return;
-      setState(() {
-        if (reset) {
-          items.clear();
-          page = 1;
-        }
-        final added = result.items
-            .where((p) => !items.containsKey(p.id))
-            .length;
-        for (final item in result.items) {
-          items[item.id] = item;
-        }
-        if (result.hasMore && added == 0) {
-          error = 'Amathuba repeated a page. Refresh to retry.';
-          hasMore = false;
-        } else {
-          hasMore = result.hasMore;
-        }
-        page++;
-      });
-    } catch (e) {
-      if (mounted) setState(() => error = learningError(e));
-    } finally {
-      if (mounted) setState(() => busy = false);
-    }
-  }
-
-  Future<void> compose({AmathubaDiscussionPost? parent}) async {
-    final result = await ridgePush<bool>(
-      context,
-      _DiscussionComposer(
-        orgUnitId: widget.orgUnitId,
-        forum: widget.forum,
-        topic: widget.topic,
-        parent: parent,
-        client: api,
-      ),
+  void _changed() {
+    if (!mounted) return;
+    assert(
+      SchedulerBinding.instance.schedulerPhase !=
+          SchedulerPhase.persistentCallbacks,
     );
-    if (result == true && mounted) await load(reset: true);
+    setState(() {});
   }
-
-  void _openThread(AmathubaDiscussionPost post) => ridgePush(
-    context,
-    AmathubaDiscussionPostsPage(
-      orgUnitId: widget.orgUnitId,
-      forum: widget.forum,
-      topic: widget.topic,
-      thread: post,
-      client: api,
-    ),
-  );
-
-  @override
-  Widget build(BuildContext context) {
-    final topic = widget.topic;
-    final inThread = widget.thread != null;
-    final now = DateTime.now();
-    final canPost =
-        widget.forum.canPost(now) && topic.canPost(now) && !topic.group;
-    final visible = items.values.where(
-      (post) =>
-          inThread ||
-          query.trim().isEmpty ||
-          learningMatches(query, [
-            post.subject,
-            post.author,
-            discussionPreview(post.message),
-          ]),
-    );
-    return Scaffold(
-      appBar: AppBar(title: Text(inThread ? 'Thread' : 'Discussion topic')),
-      body: SafeArea(
-        top: false,
-        child: RefreshIndicator(
-          onRefresh: () => load(reset: true),
-          child: ListView(
-            physics: const AlwaysScrollableScrollPhysics(),
-            padding: coursePagePadding,
-            keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-            children: [
-              CourseDetailHeader(
-                title: widget.thread?.subject ?? topic.name,
-                contextLabel: inThread ? topic.name : widget.forum.name,
-                icon: Icons.forum_outlined,
-                accent: context.rc.amber,
-                body:
-                    !inThread &&
-                        (topic.description.isNotEmpty ||
-                            topic.start != null ||
-                            topic.end != null)
-                    ? Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          if (topic.description.isNotEmpty)
-                            nativeLearningHtml(context, topic.description),
-                          if (topic.start != null)
-                            CourseMeta(
-                              'Starts: ${learningDateLabel(context, topic.start, '')}',
-                            ),
-                          if (topic.end != null)
-                            CourseMeta(
-                              'Closes: ${learningDateLabel(context, topic.end, '')}',
-                            ),
-                        ],
-                      )
-                    : null,
-              ),
-              if (topic.mustPost && !inThread)
-                const CourseNotice(
-                  'Post to this topic to see other threads if your lecturer has enabled that requirement.',
-                ),
-              if (topic.approval || widget.forum.approval)
-                const CourseNotice(
-                  'Posts may need lecturer approval before they appear.',
-                ),
-              if (canPost && !inThread)
-                RidgeButton(
-                  label: 'Start a discussion',
-                  icon: Icons.edit_outlined,
-                  onPressed: () => compose(),
-                ),
-              if (!canPost)
-                CourseNotice(
-                  topic.group
-                      ? 'Use Amathuba to participate in this group discussion.'
-                      : 'Posting is closed or locked for this discussion.',
-                  icon: Icons.lock_outline,
-                ),
-              CourseSection(
-                inThread ? 'Posts' : 'Threads',
-                count: hasMore || error != null ? null : visible.length,
-              ),
-              if (!inThread && (items.isNotEmpty || query.isNotEmpty)) ...[
-                CourseSearch(
-                  'Search loaded threads',
-                  query: query,
-                  onChanged: (value) => setState(() => query = value),
-                ),
-                const SizedBox(height: 10),
-              ],
-              if (error != null) ...[
-                CourseNotice(error!),
-                TextButton(
-                  onPressed: busy
-                      ? null
-                      : () => load(reset: items.isEmpty || !hasMore),
-                  child: const Text('Retry'),
-                ),
-              ],
-              if (!busy && error == null && visible.isEmpty)
-                CourseEmpty(
-                  items.isEmpty
-                      ? (inThread ? 'No posts available' : 'No threads yet')
-                      : 'No matching threads',
-                  items.isEmpty
-                      ? (topic.mustPost && !inThread
-                            ? 'Threads may be hidden until you post.'
-                            : 'There are no posts visible to you here yet.')
-                      : hasMore
-                      ? 'Load more threads or change your search.'
-                      : 'Try a different subject, name or keyword.',
-                  icon: Icons.forum_outlined,
-                ),
-              if (!inThread)
-                for (final post in visible)
-                  Padding(
-                    key: ValueKey(post.id),
-                    padding: const EdgeInsets.only(bottom: 8),
-                    child: CourseSurface(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          CourseListRow(
-                            title: post.deleted ? 'Deleted post' : post.subject,
-                            leading: _DiscussionAvatar(post: post, client: api),
-                            details: [
-                              CourseMeta(
-                                '${post.author} · ${learningDateLabel(context, post.date, 'Date unavailable')}',
-                              ),
-                              if (post.approval)
-                                const CourseMeta('Awaiting approval'),
-                              if (discussionPreview(post.message)
-                                  case final preview
-                                  when !post.deleted && preview.isNotEmpty)
-                                CourseMeta(preview, maxLines: 2),
-                            ],
-                            onTap: () => _openThread(post),
-                          ),
-                          if (canPost && !post.deleted)
-                            Padding(
-                              padding: const EdgeInsets.only(right: 8),
-                              child: Align(
-                                alignment: Alignment.centerRight,
-                                child: _replyButton(post),
-                              ),
-                            ),
-                        ],
-                      ),
-                    ),
-                  ),
-              if (inThread)
-                for (final post in visible)
-                  Padding(
-                    key: ValueKey(post.id),
-                    padding: const EdgeInsets.only(bottom: 12),
-                    child: Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        _DiscussionAvatar(post: post, client: api),
-                        const SizedBox(width: 9),
-                        Expanded(
-                          child: CourseSurface(
-                            padding: const EdgeInsets.all(13),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  post.deleted ? 'Deleted post' : post.author,
-                                  style: const TextStyle(
-                                    fontWeight: FontWeight.w700,
-                                  ),
-                                ),
-                                CourseMeta(
-                                  learningDateLabel(
-                                    context,
-                                    post.date,
-                                    'Date unavailable',
-                                  ),
-                                ),
-                                if (post.approval)
-                                  const CourseMeta('Awaiting approval'),
-                                if (items[post.parentId] case final parent?)
-                                  Padding(
-                                    padding: const EdgeInsets.only(top: 8),
-                                    child: CourseMeta(
-                                      'Replying to ${parent.author}',
-                                      icon: Icons.subdirectory_arrow_right,
-                                    ),
-                                  ),
-                                if (!post.deleted) ...[
-                                  const SizedBox(height: 10),
-                                  if (post.subject != widget.thread?.subject)
-                                    Text(
-                                      post.subject,
-                                      style: const TextStyle(
-                                        fontWeight: FontWeight.w600,
-                                      ),
-                                    ),
-                                  nativeLearningHtml(context, post.message),
-                                  if (canPost)
-                                    Align(
-                                      alignment: Alignment.centerRight,
-                                      child: _replyButton(post),
-                                    ),
-                                ],
-                              ],
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-              if (busy) const Center(child: RidgeLoader()),
-              if (hasMore && !busy && error == null)
-                TextButton(
-                  onPressed: load,
-                  child: Text(
-                    inThread ? 'Load more posts' : 'Load older threads',
-                  ),
-                ),
-              LearningWebButton(
-                orgUnitId: widget.orgUnitId,
-                tool: 'Discussions',
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _replyButton(AmathubaDiscussionPost post) => TextButton.icon(
-    onPressed: () => compose(parent: post),
-    icon: const Icon(Icons.reply, size: 17),
-    label: const Text('Reply'),
-  );
-}
-
-class _DiscussionAvatar extends StatefulWidget {
-  const _DiscussionAvatar({required this.post, required this.client});
-
-  final AmathubaDiscussionPost post;
-  final AmathubaClient client;
-
-  @override
-  State<_DiscussionAvatar> createState() => _DiscussionAvatarState();
-}
-
-class _DiscussionAvatarState extends State<_DiscussionAvatar> {
-  Future<Uint8List?>? photo;
-  int? session;
-
-  @override
-  void initState() {
-    super.initState();
-    _load();
-  }
-
-  @override
-  void didUpdateWidget(covariant _DiscussionAvatar oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.post.authorId != widget.post.authorId ||
-        oldWidget.client != widget.client ||
-        session != widget.client.sessionRevision) {
-      _load();
-    }
-  }
-
-  void _load() {
-    session = widget.client.sessionRevision;
-    final id = widget.post.authorId;
-    photo = id == null ? null : widget.client.profilePhoto(id);
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final post = widget.post;
-    final initials = post.author
-        .trim()
-        .split(RegExp(r'\s+'))
-        .where((word) => word.isNotEmpty)
-        .take(2)
-        .map((word) => word.characters.first.toUpperCase())
-        .join();
-    final colors = context.rc;
-    final fallback = Center(
-      child: post.deleted || post.author == 'Anonymous' || initials.isEmpty
-          ? Icon(Icons.person_outline, size: 20, color: colors.ink2)
-          : FittedBox(
-              fit: BoxFit.scaleDown,
-              child: Text(
-                initials,
-                style: TextStyle(
-                  fontSize: 13,
-                  fontWeight: FontWeight.w700,
-                  color: colors.ink,
-                ),
-              ),
-            ),
-    );
-    return ExcludeSemantics(
-      child: ClipOval(
-        child: ColoredBox(
-          color: colors.sunk,
-          child: SizedBox.square(
-            dimension: 38,
-            child: FutureBuilder<Uint8List?>(
-              future: photo,
-              builder: (context, snapshot) {
-                final bytes =
-                    snapshot.connectionState == ConnectionState.done &&
-                        session == widget.client.sessionRevision
-                    ? snapshot.data
-                    : null;
-                if (bytes == null) return fallback;
-                return Image.memory(
-                  bytes,
-                  fit: BoxFit.cover,
-                  cacheWidth: 128,
-                  errorBuilder: (_, _, _) => fallback,
-                );
-              },
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _DiscussionComposer extends StatefulWidget {
-  const _DiscussionComposer({
-    required this.orgUnitId,
-    required this.forum,
-    required this.topic,
-    required this.client,
-    this.parent,
-  });
-
-  final String orgUnitId;
-  final AmathubaDiscussion forum;
-  final AmathubaDiscussion topic;
-  final AmathubaDiscussionPost? parent;
-  final AmathubaClient client;
-
-  @override
-  State<_DiscussionComposer> createState() => _ComposerState();
-}
-
-class _ComposerState extends State<_DiscussionComposer> {
-  late final subject = TextEditingController(
-    text: widget.parent == null ? '' : 'Re: ${widget.parent!.subject}',
-  );
-  final message = TextEditingController();
-  bool busy = false;
-  bool sent = false;
-  String? error;
 
   @override
   void dispose() {
-    subject.dispose();
-    message.dispose();
+    for (final feed in all) {
+      feed.dispose();
+    }
     super.dispose();
   }
 
-  Future<void> post() async {
-    if (busy || sent) return;
-    if (!widget.topic.canPost(DateTime.now()) ||
-        !widget.forum.canPost(DateTime.now()) ||
-        widget.topic.group) {
-      setState(() => error = 'This discussion is closed for posting.');
-      return;
-    }
-
-    setState(() {
-      busy = true;
-      error = null;
-    });
-    try {
-      final result = await widget.client.createDiscussionPost(
-        widget.orgUnitId,
-        widget.forum.id,
-        widget.topic.id,
-        subject: subject.text,
-        message: message.text,
-        parentId: widget.parent?.id,
-      );
-      if (!mounted) return;
-      sent = true;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            result.approval ? 'Post sent for approval.' : 'Your post was sent.',
-          ),
+  void _open(BuildContext context, AmathubaDiscussionPost post) {
+    final conversation = conversations.putIfAbsent(
+      post.id,
+      () => _feed(post)..addListener(_changed),
+    );
+    unawaited(conversation.load(reset: true));
+    unawaited(
+      RidgeListDetail.open(
+        context,
+        DiscussionConversation(
+          feed: conversation,
+          courseSeed: widget.courseSeed,
         ),
-      );
-      Navigator.pop(context, true);
-    } catch (e) {
-      if (mounted) {
-        setState(
-          () => error =
-              '${learningError(e)}\nIf the connection dropped after sending, check the thread before retrying.',
-        );
-      }
-    } finally {
-      if (mounted) setState(() => busy = false);
+        id: post.id,
+      ),
+    );
+  }
+
+  /// Only leaving the topic loses a draft. Between its threads they are kept.
+  Future<void> _leave() async {
+    final drafts = all.where((feed) => feed.drafted).length;
+    if (drafts == 0 || all.any((feed) => feed.sending)) return;
+    final leave = await showRidgeConfirm(
+      context,
+      title: drafts > 1 ? 'Discard $drafts drafts?' : 'Discard your draft?',
+      message: 'You haven’t posted what you wrote in ${widget.topic.name} yet.',
+      confirm: 'Discard',
+      cancel: 'Keep writing',
+      danger: true,
+    );
+    if (!leave || !mounted) return;
+    for (final feed in all) {
+      feed.discard();
     }
+    final navigator = Navigator.of(context);
+    WidgetsBinding.instance.addPostFrameCallback((_) => navigator.maybePop());
   }
 
   @override
   Widget build(BuildContext context) => PopScope(
-    canPop: !busy,
-    child: Scaffold(
-      appBar: AppBar(
-        title: Text(widget.parent == null ? 'Start a discussion' : 'Reply'),
-      ),
-      body: ListView(
-        padding: coursePagePadding,
-        children: [
-          CourseDetailHeader(
-            title: widget.topic.name,
-            contextLabel: widget.parent == null
-                ? widget.forum.name
-                : 'Replying to ${widget.parent!.author}',
-            icon: Icons.edit_outlined,
-            accent: context.rc.amber,
-          ),
-          TextField(
-            controller: subject,
-            enabled: !busy,
-            decoration: const InputDecoration(labelText: 'Subject'),
-          ),
-          const SizedBox(height: 16),
-          TextField(
-            controller: message,
-            enabled: !busy,
-            minLines: 6,
-            maxLines: 16,
-            decoration: const InputDecoration(
-              labelText: 'Message',
-              alignLabelWithHint: true,
+    canPop: !all.any((feed) => feed.drafted || feed.sending),
+    onPopInvokedWithResult: (popped, _) {
+      if (!popped) unawaited(_leave());
+    },
+    child: widget.thread != null
+        ? DiscussionConversation(feed: feed, courseSeed: widget.courseSeed)
+        : RidgeListDetail(
+            placeholder: const Scaffold(
+              body: Center(
+                child: RidgeEmpty(
+                  title: 'No thread open',
+                  message: 'Choose a thread to read it here.',
+                ),
+              ),
+            ),
+            list: Builder(
+              builder: (context) => DiscussionFeedPage(
+                feed: feed,
+                courseSeed: widget.courseSeed,
+                slivers: (context, now, canPost, place) =>
+                    _threads(context, now, canPost, place),
+              ),
             ),
           ),
-          const SizedBox(height: 20),
-          if (error != null) Text(error!),
-          RidgeButton(
-            label: busy ? 'Sending…' : 'Post',
-            icon: Icons.send_outlined,
-            onPressed: busy ? null : post,
-          ),
-          LearningWebButton(orgUnitId: widget.orgUnitId, tool: 'Discussions'),
-        ],
-      ),
-    ),
   );
+
+  List<Widget> _threads(
+    BuildContext context,
+    DateTime now,
+    bool canPost,
+    PlacePost place,
+  ) {
+    final topic = widget.topic;
+    final posts = feed.posts;
+    final query = feed.query;
+    final visible = [
+      for (final post in posts)
+        if (query.trim().isEmpty ||
+            learningMatches(query, [
+              post.subject,
+              post.author,
+              discussionPreview(post.message),
+            ]))
+          post,
+    ];
+    final searchable =
+        query.isNotEmpty ||
+        (posts.isNotEmpty && (posts.length > 5 || feed.hasMore));
+    final gutters = ridgeGutters(context);
+    final selected = RidgeListDetail.selected(context);
+    Widget padded(double top, Widget child) => SliverPadding(
+      padding: gutters.copyWith(top: top),
+      sliver: SliverToBoxAdapter(child: child),
+    );
+    return [
+      padded(
+        RidgeSpace.l,
+        _TopicIntro(client: feed.client, topic: topic, now: now),
+      ),
+      if (searchable)
+        padded(
+          0,
+          Padding(
+            padding: const EdgeInsets.only(bottom: RidgeSpace.s),
+            child: RidgeSearchField(
+              hint: 'Search these threads',
+              onChanged: (value) => feed.update(() => feed.query = value),
+            ),
+          ),
+        ),
+      if (posts.isEmpty && feed.busy)
+        padded(RidgeSpace.m, const PostsLoading())
+      else if (visible.isEmpty && !feed.busy && feed.error == null)
+        padded(
+          0,
+          posts.isEmpty
+              ? LearningBlank(
+                  title: 'No threads yet',
+                  message: topic.mustPost
+                      ? 'Threads may stay hidden until you post one yourself.'
+                      : canPost
+                      ? 'Start the first one below.'
+                      : 'Nothing has been posted here yet.',
+                  doors: [
+                    LearningWebButton.row(
+                      orgUnitId: feed.orgUnitId,
+                      tool: 'Discussions',
+                      bare: true,
+                    ),
+                  ],
+                )
+              : LearningBlank(
+                  icon: PhosphorIconsRegular.magnifyingGlass,
+                  title: 'No matching threads',
+                  message: feed.hasMore
+                      ? 'Load older threads or change your search.'
+                      : 'Try a different subject, name or keyword.',
+                ),
+        )
+      else if (visible.isNotEmpty)
+        SliverPadding(
+          padding: gutters,
+          sliver: RidgeSliverGroup(
+            inset: RidgeSpace.l,
+            itemCount: visible.length,
+            itemBuilder: (context, index) {
+              final post = visible[index];
+              final row = _ThreadRow(
+                post: post,
+                feed: feed,
+                now: now,
+                selected: selected == post.id,
+                drafted: conversations[post.id]?.drafted ?? false,
+                onTap: () => _open(context, post),
+              );
+              // The group brings its rows in. Only one that was just sent
+              // needs an entrance of its own.
+              return post.id == feed.lastSent
+                  ? place(post, index, row)
+                  : KeyedSubtree(key: ValueKey(post.id), child: row);
+            },
+          ),
+        ),
+    ];
+  }
+}
+
+/// What the topic is for, and what there is to know before posting in it.
+class _TopicIntro extends StatelessWidget {
+  const _TopicIntro({
+    required this.client,
+    required this.topic,
+    required this.now,
+  });
+
+  final AmathubaClient client;
+  final AmathubaDiscussion topic;
+  final DateTime now;
+
+  @override
+  Widget build(BuildContext context) {
+    final start = topic.start == null ? null : uctTime(topic.start!);
+    final end = topic.end == null ? null : uctTime(topic.end!);
+    final dates = [
+      if (start != null && start.isAfter(now))
+        'Opens ${inSentence(plainDeadline(topic.start!, now))}',
+      if (end != null)
+        '${end.isAfter(now) ? 'Closes' : 'Closed'} ${inSentence(plainDeadline(topic.end!, now))}',
+    ];
+    final facts = [
+      if (topic.approval) 'Posts may need approval before they appear',
+      if (topic.mustPost && topic.canPost(DateTime.now()))
+        'You may need to post before you can see other threads',
+    ];
+    final described = !lecturerHtmlIsEmpty(topic.description);
+    if (!described && dates.isEmpty && facts.isEmpty) {
+      return const SizedBox.shrink();
+    }
+    return Padding(
+      padding: const EdgeInsets.only(bottom: RidgeSpace.l),
+      child: RidgeCard(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          spacing: 6,
+          children: [
+            for (final date in dates)
+              ActivityFact(
+                date,
+                icon: PhosphorIconsFill.clock,
+                style: context.type.label,
+              ),
+            for (final fact in facts)
+              ActivityFact(fact, icon: PhosphorIconsFill.info),
+            if (described) FoldedProse(topic.description, client: client),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// A thread in its topic: who started it and when, then what it is about.
+class _ThreadRow extends StatelessWidget {
+  const _ThreadRow({
+    required this.post,
+    required this.feed,
+    required this.now,
+    required this.selected,
+    required this.drafted,
+    required this.onTap,
+  });
+
+  final AmathubaDiscussionPost post;
+  final DiscussionFeed feed;
+  final DateTime now;
+  final bool selected;
+
+  /// The student has started a reply in it and not posted it.
+  final bool drafted;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final preview = post.deleted ? '' : discussionPreview(post.message);
+    return SelectableRow(
+      selected: selected,
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(RidgeSpace.l, 14, RidgeSpace.l, 15),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            DiscussionByline(
+              post: post,
+              client: feed.client,
+              detail: postAge(post.date, now),
+            ),
+            Padding(
+              padding: const EdgeInsets.only(left: 54, top: 6),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  if (!post.deleted)
+                    Text(
+                      post.subject,
+                      maxLines: 3,
+                      overflow: TextOverflow.ellipsis,
+                      style: context.type.lead,
+                    ),
+                  if (preview.isNotEmpty)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 2),
+                      child: Text(
+                        preview,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: context.type.meta,
+                      ),
+                    ),
+                  if (post.approval || drafted)
+                    Padding(
+                      padding: const EdgeInsets.only(top: RidgeSpace.s),
+                      child: Wrap(
+                        spacing: RidgeSpace.s,
+                        runSpacing: RidgeSpace.xs,
+                        children: [
+                          if (post.approval) const AwaitingApproval(),
+                          if (drafted)
+                            const RidgeTag(
+                              'Your reply isn’t posted yet',
+                              icon: PhosphorIconsBold.pencilSimple,
+                            ),
+                        ],
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 }

@@ -19,7 +19,7 @@ class LearningFile {
   LearningFile.fromJson(Map<String, dynamic> json)
     : id = brightspaceId(json['FileId']),
       name = json['FileName'] as String? ?? 'Attachment',
-      size = (json['Size'] as num?)?.toInt();
+      size = ((json['Size'] ?? json['FileSize']) as num?)?.toInt();
 
   final String id;
   final String name;
@@ -81,7 +81,7 @@ class AmathubaAssignmentRecord {
       feedbackFiles = brightspaceRows(
         (json['Feedback'] as Map?)?['Files'] ?? [],
       ).map(LearningFile.fromJson).toList(),
-      submissions = brightspaceRows(json['Submissions'])
+      submissions = brightspaceRows(json['Submissions'] ?? [])
           .map(AmathubaSubmission.fromJson)
           .toList(),
       completed = _date(json['CompletionDate']);
@@ -103,7 +103,7 @@ class AmathubaAssignmentRecord {
 class AmathubaDiscussion {
   AmathubaDiscussion.fromJson(
     Map<String, dynamic> json, {
-    required this.isTopic,
+    required bool isTopic,
   }) : id = brightspaceId(json[isTopic ? 'TopicId' : 'ForumId']),
        name = json['Name'] as String? ?? 'Discussion',
        description = learningRichText(json['Description']),
@@ -119,7 +119,6 @@ class AmathubaDiscussion {
   final String id;
   final String name;
   final String description;
-  final bool isTopic;
   final bool locked;
   final bool approval;
   final bool mustPost;
@@ -152,7 +151,8 @@ class AmathubaDiscussionPost {
           : learningRichText(json['Message']),
       author = json['IsAnonymous'] == true
           ? 'Anonymous'
-          : json['PostingUserDisplayName'] as String? ?? 'Course participant',
+          : json['PostingUserDisplayName'] as String? ??
+                'Someone in this course',
       authorId = json['IsAnonymous'] == true || json['IsDeleted'] == true
           ? null
           : _optionalAuthorId(json['PostingUserId']),

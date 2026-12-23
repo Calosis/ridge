@@ -3,19 +3,32 @@ import 'dart:convert';
 
 import 'package:ridge/api/amathuba/amathuba_client.dart';
 import 'package:ridge/api/amathuba/learning_api.dart';
+import 'package:ridge/app/campus_store.dart';
+import 'package:ridge/core/course_names.dart';
+import 'package:ridge/core/home_widgets/coursework_feed.dart';
 import 'package:ridge/data/amathuba/amathuba_overview.dart';
-import 'package:ridge/features/amathuba/amathuba_learning_page.dart';
+import 'package:ridge/features/amathuba/amathuba_account.dart';
+import 'package:ridge/features/amathuba/amathuba_updates_page.dart';
+import 'package:ridge/features/amathuba/courses/amathuba_courses_page.dart';
+import 'package:ridge/features/amathuba/courses/course_marks.dart';
+import 'package:ridge/features/amathuba/amathuba_marks_page.dart';
 import 'package:ridge/features/amathuba/amathuba_overview.dart';
 import 'package:ridge/features/amathuba/amathuba_page.dart';
+import 'package:ridge/features/amathuba/course_pins.dart';
+import 'package:ridge/features/amathuba/courses/course_cover.dart';
+import 'package:ridge/features/amathuba/open_activity.dart';
 import 'package:ridge/features/amathuba/amathuba_work_page.dart';
+import 'package:ridge/features/study/study_entries.dart';
 import 'package:ridge/theme/ridge_theme.dart';
 import 'package:ridge/ui/ridge_components.dart';
+import 'package:ridge/ui/ridge_navigation.dart';
 import 'package:ridge/ui/ridge_refresh.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'gallery/study_fixture.dart';
 import 'support/amathuba_fixtures.dart';
 
 final overviewNow = DateTime.utc(2026, 11, 15, 8);
@@ -176,25 +189,6 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUp(() => SharedPreferences.setMockInitialValues({}));
 
-  test('course focus restores the selected course and filters', () async {
-    final api = await learningClient((r) async => overviewResponse(r));
-    final overview = AmathubaOverviewController(api, now: () => overviewNow);
-    addTearDown(overview.dispose);
-    await overview.refresh();
-    await waitForDetails(overview);
-    await overview.setCourseFocusFilters(year: 2025, pinnedOnly: true);
-    await overview.selectCourse('old');
-
-    final reopened = AmathubaOverviewController(api, now: () => overviewNow);
-    addTearDown(reopened.dispose);
-    await reopened.refresh();
-    await waitForDetails(reopened);
-
-    expect(reopened.focusedCourseId, 'old');
-    expect(reopened.courseFocusFilters, (year: 2025, pinnedOnly: true));
-    expect(reopened.forums.value!.single.name, 'Other course forum');
-  });
-
   testWidgets('opening a preloaded tab reuses the main feeds', (tester) async {
     final requests = <String>[];
     final api = await learningClient(
@@ -235,14 +229,14 @@ void main() {
       );
     }
     await tester.pumpAndSettle();
-    expect(find.text('Your learning.'), findsOneWidget);
+    expect(find.text('Your courses'), findsOneWidget);
     expect(find.byKey(const ValueKey('ridge-refresh-indicator')), findsNothing);
     expect(requests.where(core.contains), unorderedEquals(core));
     expect(requests, containsAll(['UserGrade', 'versions']));
   });
 
   testWidgets(
-    'the overview shows real progress for the toolbar and pull refresh',
+    'the overview shows real progress for the menu and pull refresh',
     (tester) async {
       Future<void> settleRefresh() async {
         for (var i = 0; i < 12; i++) {
@@ -283,7 +277,12 @@ void main() {
       const indicator = ValueKey('ridge-refresh-indicator');
       gate = Completer<void>();
       otherFeeds = Completer<void>();
-      await tester.tap(find.byTooltip('Refresh learning overview'));
+      await tester.tap(find.byTooltip('Amathuba options'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Refresh now'));
+      // The sheet closes first.
+      await tester.pump();
+      await tester.pump(RidgeMotion.emphasized);
       await tester.pump();
       expect(enrollments, 2);
       expect(find.byKey(indicator), findsOneWidget);
@@ -311,7 +310,10 @@ void main() {
 
       gate = Completer<void>();
       otherFeeds = Completer<void>();
-      await tester.drag(find.byType(ListView).first, const Offset(0, 300));
+      await tester.drag(
+        find.byType(CustomScrollView).first,
+        const Offset(0, 300),
+      );
       await tester.pump();
       expect(enrollments, 3);
       expect(find.byKey(indicator), findsOneWidget);
@@ -532,10 +534,12 @@ void main() {
     await waitForDetails(overview);
     fail = true;
     await overview.refresh();
-    expect(overview.updates.error, isNotNull);
+    expect(overview.updates.trouble, isNotNull);
+    // What came before is good enough to say nothing about it.
+    expect(overview.updates.error, isNull);
     expect(overview.updates.value, hasLength(2));
-    expect(overview.courses.error, isNull);
-    expect(overview.work.error, isNull);
+    expect(overview.courses.trouble, isNull);
+    expect(overview.work.trouble, isNull);
     expect(overview.groups.value!.mine, hasLength(1));
     expect(overview.refreshing, isFalse);
   });
@@ -557,29 +561,6 @@ void main() {
       expect(overview.courses.value, hasLength(2));
     },
   );
-  test('switching focus cannot display a previous course response that arrives late', () async {
-    final started = Completer<void>(), pending = Completer<http.Response>();
-    final api = await learningClient((r) async {
-      if (r.url.path.endsWith('/123/discussions/forums/')) {
-        started.complete();
-        return pending.future;
-      }
-      return overviewResponse(r);
-    });
-    final overview = AmathubaOverviewController(api, now: () => overviewNow);
-    addTearDown(overview.dispose);
-    final refresh = overview.refresh();
-    await started.future;
-    await overview.selectCourse('old');
-    pending.complete(
-      learningResponse([
-        {'ForumId': 1, 'Name': 'Stale forum'},
-      ]),
-    );
-    await refresh;
-    expect(overview.focusedCourseId, 'old');
-    expect(overview.forums.value!.single.name, 'Other course forum');
-  });
   test(
     'disconnect clears all overview data and rejects in-flight feed results',
     () async {
@@ -615,6 +596,266 @@ void main() {
       expect(overview.focusedCourseId, isNull);
     },
   );
+  testWidgets('a requested activity opens once, when its work has loaded', (
+    tester,
+  ) async {
+    addTearDown(() => requestedActivity.value = null);
+    final started = Completer<void>(), work = Completer<void>();
+    final api = (await tester.runAsync(
+      () => learningClient((request) async {
+        if (request.url.path == '/graphql' &&
+            jsonDecode(request.body)['operationName'] == 'ActivitiesSnapshot') {
+          if (!started.isCompleted) started.complete();
+          await work.future;
+        }
+        return overviewResponse(request);
+      }),
+    ))!;
+    Future<void> show({bool preload = false}) => tester.pumpWidget(
+      MaterialApp(
+        theme: ridgeTheme(Brightness.light),
+        home: AmathubaPage(client: api, embedded: true, preload: preload),
+      ),
+    );
+    Future<void> load() async {
+      for (var i = 0; i < 10; i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 5)),
+        );
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+    }
+
+    // A link that no work matches: the tab is still in the background, and
+    // then still loading. Neither may open or drop it.
+    requestedActivity.value = 'https://example.com/not-an-activity';
+    await show(preload: true);
+    await load();
+    await show();
+    await load();
+    expect(started.isCompleted, isTrue);
+    expect(requestedActivity.value, isNotNull);
+    expect(find.byType(AmathubaWorkPage), findsNothing);
+
+    // Loaded, and not in it: the list of all work, never the text of the link.
+    work.complete();
+    await load();
+    await tester.pumpAndSettle();
+    expect(requestedActivity.value, isNull);
+    expect(find.byType(AmathubaWorkPage), findsOneWidget);
+    expect(find.textContaining('example.com'), findsNothing);
+    await tester.tap(find.byTooltip('Back').hitTestable());
+    await tester.pumpAndSettle();
+    expect(find.byType(AmathubaWorkPage), findsNothing);
+
+    // Without a connection it is dropped instead of opening after sign-in.
+    await tester.runAsync(api.disconnect);
+    requestedActivity.value = 'later';
+    await tester.pumpAndSettle();
+    expect(requestedActivity.value, isNull);
+    expect(find.byType(AmathubaWorkPage), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+  testWidgets('every way to a course\'s marks offers what is still needed', (
+    tester,
+  ) async {
+    final study = (await tester.runAsync(studyFixture))!;
+    final api = (await tester.runAsync(
+      () => learningClient((request) async => overviewResponse(request)),
+    ))!;
+    Future<void> load() async {
+      for (var i = 0; i < 10; i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 5)),
+        );
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> choose(Finder target) async {
+      await tester.ensureVisible(target);
+      await tester.pumpAndSettle();
+      await tester.tap(target);
+      await load();
+    }
+
+    Finder dock(String section) => find.descendant(
+      of: find.byType(RidgeDock),
+      matching: find.text(section),
+    );
+    Future<void> show(CampusStore? store) async {
+      await tester.pumpWidget(const SizedBox());
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: ridgeTheme(Brightness.light),
+          home: Scaffold(
+            body: AmathubaPage(client: api, embedded: true, store: store),
+          ),
+        ),
+      );
+      await load();
+    }
+
+    for (final store in [study.store, null]) {
+      final matcher = store == null ? findsNothing : findsOneWidget;
+      await show(store);
+      await choose(find.byType(CourseCover).first);
+      await choose(dock('Marks'));
+      expect(find.byType(CourseMarks), findsOneWidget);
+      expect(find.byType(WhatDoINeedCard), matcher);
+
+      await show(store);
+      await choose(find.text('All courses'));
+      await choose(find.byType(CourseCover).hitTestable().first);
+      await choose(dock('Marks'));
+      expect(find.byType(CourseMarks), findsOneWidget);
+      expect(find.byType(WhatDoINeedCard), matcher);
+
+      await show(store);
+      await tester.scrollUntilVisible(
+        find.text('Marks'),
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await choose(find.text('Marks'));
+      expect(find.byType(AmathubaMarksPage), findsOneWidget);
+      await choose(
+        find
+            .descendant(
+              of: find.byType(AmathubaMarksPage),
+              matching: find.text('Computer Science'),
+            )
+            .last,
+      );
+      expect(find.byType(CourseMarks), findsOneWidget);
+      expect(find.byType(WhatDoINeedCard), matcher);
+    }
+    expect(tester.takeException(), isNull);
+  });
+  testWidgets('loaded work is shared until Amathuba is disconnected', (
+    tester,
+  ) async {
+    final feed = CourseworkFeed.instance;
+    addTearDown(feed.clear);
+    var fail = false;
+    final api = (await tester.runAsync(
+      () => learningClient((request) async {
+        if (fail && request.url.path == '/graphql') {
+          return http.Response('unavailable', 503);
+        }
+        return overviewResponse(request);
+      }),
+    ))!;
+    Future<void> load() async {
+      for (var i = 0; i < 10; i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 5)),
+        );
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> choose(String option) async {
+      await tester.tap(find.byTooltip('Amathuba options'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(option));
+      await load();
+    }
+
+    feed.clear();
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: ridgeTheme(Brightness.light),
+        home: Scaffold(body: AmathubaPage(client: api, embedded: true)),
+      ),
+    );
+    await load();
+    final items = feed.items, synced = feed.synced;
+    expect(items, isNotEmpty);
+    expect(synced, isNotNull);
+
+    // A failed refresh keeps the older list with its older time.
+    fail = true;
+    await choose('Refresh now');
+    expect(
+      find.text('Not updated. Amathuba isn’t answering right now.'),
+      findsOneWidget,
+    );
+    expect(feed.items, items);
+    expect(feed.synced, synced);
+
+    expect(CourseNames.instance.nameOf('CSC2001F'), isNotNull);
+
+    await choose('Sign out of Amathuba');
+    expect(feed.items, isNull);
+    expect(feed.synced, isNull);
+    expect(CourseNames.instance.nameOf('CSC2001F'), isNull);
+    // The student did this, so nothing "ended".
+    expect(find.text('Sign in to Amathuba'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+  testWidgets('a connection that ended reads differently from none', (
+    tester,
+  ) async {
+    addTearDown(CourseworkFeed.instance.clear);
+    addTearDown(CourseNames.instance.clear);
+    addTearDown(AmathubaAccount.instance.ended);
+    final api = (await tester.runAsync(
+      () => learningClient(
+        (request) async => request.url.path.endsWith('/users/whoami')
+            ? learningResponse({'Identifier': '7'})
+            : overviewResponse(request),
+      ),
+    ))!;
+    Future<void> load() async {
+      for (var i = 0; i < 10; i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 5)),
+        );
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> show(Key key) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: ridgeTheme(Brightness.light),
+          home: AmathubaPage(key: key, client: api, embedded: true),
+        ),
+      );
+      await load();
+    }
+
+    await show(const ValueKey('first'));
+    expect(CourseworkFeed.instance.items, isNotEmpty);
+    // Known now, so this student's own pins and read marks apply.
+    expect(AmathubaAccount.instance.id, '7');
+    final course = AmathubaCourse.fromJson(overviewCourse('current', 2026));
+    await tester.runAsync(() => CoursePins.instance.toggle(course));
+    expect(CoursePins.instance.contains(course), isTrue);
+    // Amathuba ends the session while the student reads another page.
+    await tester.tap(find.text('All work'));
+    await load();
+    await tester.runAsync(api.disconnect);
+    await tester.tap(find.byTooltip('Back').hitTestable());
+    await load();
+    expect(find.text('Your Amathuba sign-in ended'), findsOneWidget);
+    expect(find.text('Sign in again'), findsOneWidget);
+    expect(find.text('Sign in to Amathuba'), findsNothing);
+    expect(CourseworkFeed.instance.items, isNull);
+    // The next one to sign in may be somebody else.
+    expect(AmathubaAccount.instance.id, isNull);
+    expect(CoursePins.instance.contains(course), isFalse);
+
+    // The next start finds no connection. That is not one that just ended.
+    await show(const ValueKey('second'));
+    expect(find.text('Sign in to Amathuba'), findsOneWidget);
+    expect(find.text('Your Amathuba sign-in ended'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
   testWidgets('opening Upcoming work shares the pending overview fetch', (
     tester,
   ) async {
@@ -644,10 +885,7 @@ void main() {
     await tester.pump();
     expect(requests, 0);
     expect(find.text('Snapshot deadline'), findsOneWidget);
-    expect(
-      find.textContaining('Showing the learning snapshot'),
-      findsOneWidget,
-    );
+    expect(find.text('Loading the full list'), findsOneWidget);
     pending.complete([
       AmathubaActivity.fromJson({
         'id': 'shared',
@@ -656,13 +894,13 @@ void main() {
     ]);
     await tester.pumpAndSettle();
     expect(find.text('Shared deadline'), findsOneWidget);
-    expect(find.textContaining('Showing the learning snapshot'), findsNothing);
+    expect(find.text('Loading the full list'), findsNothing);
     expect(requests, 0);
     await tester.tap(find.byTooltip('Refresh work'));
     await tester.pumpAndSettle();
     expect(requests, 6);
   });
-  testWidgets('swipes between distinct published marks from both alert types', (
+  testWidgets('lists distinct published marks from both alert types', (
     tester,
   ) async {
     tester.view.physicalSize = const Size(320, 568);
@@ -733,7 +971,6 @@ void main() {
       overview.releasedMarks.every((mark) => mark.grade.value != null),
       isTrue,
     );
-    final opened = <Widget>[];
     await tester.pumpWidget(
       MaterialApp(
         theme: ridgeTheme(Brightness.light),
@@ -742,51 +979,42 @@ void main() {
               .copyWith(textScaler: TextScaler.linear(1.5)),
           child: child!,
         ),
-        home: Scaffold(
-          body: SingleChildScrollView(
-            child: AmathubaOverview(
-              controller: overview,
-              open: opened.add,
-              openWork: (_) {},
-            ),
-          ),
-        ),
+        home: AmathubaMarksPage(overview: overview),
       ),
     );
-    final deck = find.byType(PageView);
-    await tester.ensureVisible(deck);
     await tester.pumpAndSettle();
-    final pages = tester.widget<PageView>(deck).controller!;
-    expect(pages.page, 0);
-    final title = find.descendant(of: deck, matching: find.text('Mark newest'));
-    final card = find.ancestor(of: title, matching: find.byType(RidgeCard));
-    expect(tester.getSize(card).width, tester.getSize(deck).width);
-    expect(tester.getSize(deck).width, 320);
+    // The newest one leads, with its course and exact value.
+    final latest = find.byType(RidgeCover);
     expect(
-      find.descendant(of: card, matching: find.text('AI: Machine Learning')),
+      find.descendant(of: latest, matching: find.text('Mark newest')),
       findsOneWidget,
     );
     expect(
-      find.descendant(of: card, matching: find.text('CSC2042S · 2026')),
+      find.bySemanticsLabel(
+        RegExp('Latest mark, Mark newest, 89%, AI: Machine Learning'),
+      ),
       findsOneWidget,
     );
-    await tester.fling(deck, const Offset(-225, 0), 1100);
+    expect(tester.getSize(latest).width, 320 - 2 * RidgeSpace.gutter);
+    expect(find.text('Mark middle'), findsOneWidget);
+    expect(find.text('Mark fourth'), findsNothing);
+    final oldest = find.text('Mark oldest');
+    await tester.ensureVisible(oldest);
     await tester.pumpAndSettle();
-    expect(pages.page, 1);
-    final older = find.byTooltip('Older mark');
-    await tester.ensureVisible(older);
-    await tester.tap(older);
-    await tester.pumpAndSettle();
-    expect(pages.page, 2);
-    await tester.ensureVisible(deck);
-    await tester.pumpAndSettle();
-    await tester.tap(
-      find.descendant(of: deck, matching: find.text('Mark oldest')),
+    expect(
+      tester.getTopLeft(find.text('Mark middle')).dy,
+      lessThan(tester.getTopLeft(oldest).dy),
     );
-    expect((opened.single as AmathubaGradeLoadPage).id, 'oldest');
-    await tester.fling(deck, const Offset(225, 0), 1100);
+    await tester.tap(oldest);
+    await tester.pump();
+    await tester.pump(RidgeMotion.emphasized);
+    expect(
+      tester
+          .widget<AmathubaGradeLoadPage>(find.byType(AmathubaGradeLoadPage))
+          .id,
+      'oldest',
+    );
     await tester.pumpAndSettle();
-    expect(pages.page, 1);
     expect(tester.takeException(), isNull);
   });
 
@@ -829,7 +1057,7 @@ void main() {
                   padding: const EdgeInsets.all(20),
                   child: AmathubaOverview(
                     controller: overview,
-                    open: opened.add,
+                    open: (page, {from}) => opened.add(page),
                     openWork: filters.add,
                   ),
                 ),
@@ -838,22 +1066,40 @@ void main() {
           ),
         );
         await tester.pumpAndSettle();
-        expect(find.text('Your learning.'), findsOneWidget);
+        expect(find.text('Your courses'), findsOneWidget);
         expect(find.text('Exam venue changed'), findsOneWidget);
-        expect(find.text('18 / 20'), findsOneWidget);
-        expect(find.text('Practical questions'), findsOneWidget);
-        expect(find.text('Tutorial 8'), findsOneWidget);
+        // The mark, in the feed and beside "Marks".
+        expect(find.textContaining('18 / 20'), findsNWidgets(2));
+        expect(find.text('3 new in CSC2001F'), findsOneWidget);
+        expect(find.textContaining('Tutorial 8'), findsOneWidget);
         expect(find.text('Practical report'), findsOneWidget);
         expect(tester.takeException(), isNull);
-        await tester.ensureVisible(find.text('Due soon'));
-        await tester.tap(find.text('Due soon'));
-        await tester.pumpAndSettle();
-        expect(filters, [AmathubaWorkFilter.dueSoon]);
-        await tester.ensureVisible(find.text('All marks'));
-        await tester.tap(find.text('All marks'));
-        final coursesPage = opened.last as AmathubaCoursesPage;
-        expect(coursesPage.initialTab, 3);
-        expect(coursesPage.initialCourses, overview.courses.value);
+
+        Future<void> tap(String label) async {
+          await tester.ensureVisible(find.text(label));
+          await tester.pumpAndSettle();
+          await tester.tap(find.text(label));
+          await tester.pumpAndSettle();
+        }
+
+        await tap('All work');
+        expect(filters, [AmathubaWorkFilter.toDo]);
+        for (final (label, tab) in [
+          ('Discussions', 1),
+          ('Groups', 2),
+          ('All courses', 0),
+        ]) {
+          await tap(label);
+          final page = opened.last as AmathubaCoursesPage;
+          expect(page.initialTab, tab);
+          expect(page.initialCourses, overview.courses.value);
+        }
+        await tap('Marks');
+        expect((opened.last as AmathubaMarksPage).overview, overview);
+        await tap('All updates');
+        expect(opened.last, isA<AmathubaUpdatesPage>());
+        await tap('Exam venue changed');
+        expect((opened.last as AmathubaAnnouncementPage).id, 'announcement');
         expect(tester.takeException(), isNull);
       },
     );

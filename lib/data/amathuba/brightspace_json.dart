@@ -3,9 +3,7 @@ import 'amathuba_exception.dart';
 String brightspaceId(Object? value) {
   final id = value?.toString() ?? '';
   if (!RegExp(r'^\d+$').hasMatch(id)) {
-    throw const AmathubaException(
-      'Amathuba returned an invalid item identifier.',
-    );
+    throw const AmathubaException.of(Trouble.noAnswer, detail: 'Not an id');
   }
 
   return id;
@@ -13,9 +11,7 @@ String brightspaceId(Object? value) {
 
 Map<String, dynamic> brightspaceObject(dynamic value) {
   if (value is! Map) {
-    throw const AmathubaException(
-      'Amathuba returned incomplete information. Please retry.',
-    );
+    throw const AmathubaException.of(Trouble.noAnswer, detail: 'Not an object');
   }
 
   return Map<String, dynamic>.from(value);
@@ -23,9 +19,7 @@ Map<String, dynamic> brightspaceObject(dynamic value) {
 
 List<Map<String, dynamic>> brightspaceRows(dynamic value) {
   if (value is! List) {
-    throw const AmathubaException(
-      'Amathuba returned an incomplete list. Please retry.',
-    );
+    throw const AmathubaException.of(Trouble.noAnswer, detail: 'Not a list');
   }
 
   return value.map(brightspaceObject).toList();

@@ -1,52 +1,56 @@
 import '../../data/amathuba/brightspace_json.dart';
 import '../../data/amathuba/course_tools_models.dart';
 import 'amathuba_client.dart';
+import 'told_read.dart';
 
 export '../../data/amathuba/course_tools_models.dart';
 
 extension AmathubaCourseTools on AmathubaClient {
   Future<List<AmathubaAssignment>> assignments(
-    String orgUnitId, {
+    OrgUnit orgUnitId, {
     bool preferCached = false,
   }) => learningRead(
-    ('assignments', orgUnitId),
+    ('assignments', orgUnitId.number),
     preferCached: preferCached,
     fetch: () async => brightspaceRows(
-      await lms(
-        'GET',
-        await lmsPath('le', '${brightspaceId(orgUnitId)}/dropbox/folders/'),
-      ),
+      await lms('GET', await lmsPath('le', '$orgUnitId/dropbox/folders/')),
     ).map(AmathubaAssignment.fromJson).toList(),
   );
 
   Future<List<AmathubaAssignmentRecord>> assignmentRecords(
-    String orgUnitId,
+    OrgUnit orgUnitId,
     String folderId, {
     bool preferCached = false,
   }) => learningRead(
     ('assignmentRecords', '$orgUnitId:$folderId'),
+    refusalStays: true,
     preferCached: preferCached,
     maxAge: const Duration(minutes: 1),
-    fetch: () async => brightspaceRows(
-      await lms(
+    fetch: () => toldRead(
+      'assignment status',
+      read: () async => lms(
         'GET',
         await lmsPath(
           'le',
-          '${brightspaceId(orgUnitId)}/dropbox/folders/${brightspaceId(folderId)}/submissions/mysubmissions/',
+          '$orgUnitId/dropbox/folders/${brightspaceId(folderId)}/submissions/mysubmissions/',
         ),
       ),
-    ).map(AmathubaAssignmentRecord.fromJson).toList(),
+      understand: (answer) =>
+          brightspaceRows(answer)
+              .map(AmathubaAssignmentRecord.fromJson)
+              .toList(),
+    ),
   );
 
   Future<String> assignmentFilePath(
-    String orgUnitId,
+    OrgUnit orgUnitId,
     String folderId,
     LearningFile file, {
     String? submissionId,
     AmathubaAssignmentRecord? feedbackRecord,
   }) => lmsPath(
     'le',
-    '${brightspaceId(orgUnitId)}/dropbox/folders/${brightspaceId(folderId)}/${submissionId != null
+    '$orgUnitId/dropbox/folders/${brightspaceId(folderId)}/${submissionId != null
         ? 'submissions/${brightspaceId(submissionId)}/files/${brightspaceId(file.id)}'
         : feedbackRecord != null
         ? 'feedback/${feedbackRecord.entityType}/${brightspaceId(feedbackRecord.entityId)}/attachments/${brightspaceId(file.id)}'
@@ -54,22 +58,19 @@ extension AmathubaCourseTools on AmathubaClient {
   );
 
   Future<List<AmathubaDiscussion>> discussionForums(
-    String orgUnitId, {
+    OrgUnit orgUnitId, {
     bool preferCached = false,
   }) => learningRead(
-    ('forums', orgUnitId),
+    ('forums', orgUnitId.number),
     maxAge: const Duration(minutes: 1),
     preferCached: preferCached,
     fetch: () async => brightspaceRows(
-      await lms(
-        'GET',
-        await lmsPath('le', '${brightspaceId(orgUnitId)}/discussions/forums/'),
-      ),
+      await lms('GET', await lmsPath('le', '$orgUnitId/discussions/forums/')),
     ).map((r) => AmathubaDiscussion.fromJson(r, isTopic: false)).toList(),
   );
 
   Future<List<AmathubaDiscussion>> discussionTopics(
-    String orgUnitId,
+    OrgUnit orgUnitId,
     String forumId, {
     bool preferCached = false,
   }) => learningRead(
@@ -81,14 +82,14 @@ extension AmathubaCourseTools on AmathubaClient {
         'GET',
         await lmsPath(
           'le',
-          '${brightspaceId(orgUnitId)}/discussions/forums/${brightspaceId(forumId)}/topics/',
+          '$orgUnitId/discussions/forums/${brightspaceId(forumId)}/topics/',
         ),
       ),
     ).map((r) => AmathubaDiscussion.fromJson(r, isTopic: true)).toList(),
   );
 
   Future<DiscussionPostPage> discussionPosts(
-    String orgUnitId,
+    OrgUnit orgUnitId,
     String forumId,
     String topicId, {
     int page = 1,
@@ -108,7 +109,7 @@ extension AmathubaCourseTools on AmathubaClient {
     final rows = brightspaceRows(
       await lms(
         'GET',
-        '${await lmsPath('le', '${brightspaceId(orgUnitId)}/discussions/forums/${brightspaceId(forumId)}/topics/${brightspaceId(topicId)}/posts/')}?$query',
+        '${await lmsPath('le', '$orgUnitId/discussions/forums/${brightspaceId(forumId)}/topics/${brightspaceId(topicId)}/posts/')}?$query',
       ),
     );
     return (
@@ -118,7 +119,7 @@ extension AmathubaCourseTools on AmathubaClient {
   }
 
   Future<AmathubaDiscussionPost> createDiscussionPost(
-    String orgUnitId,
+    OrgUnit orgUnitId,
     String forumId,
     String topicId, {
     required String subject,
@@ -127,16 +128,14 @@ extension AmathubaCourseTools on AmathubaClient {
   }) async {
     final session = sessionRevision;
     if (subject.trim().isEmpty || message.trim().isEmpty) {
-      throw const AmathubaException(
-        'Add a subject and message before posting.',
-      );
+      throw const AmathubaException('Write a subject and a message first.');
     }
 
     final response = await lms(
       'POST',
       await lmsPath(
         'le',
-        '${brightspaceId(orgUnitId)}/discussions/forums/${brightspaceId(forumId)}/topics/${brightspaceId(topicId)}/posts/',
+        '$orgUnitId/discussions/forums/${brightspaceId(forumId)}/topics/${brightspaceId(topicId)}/posts/',
       ),
       expectedSession: session,
       body: {
@@ -175,14 +174,16 @@ extension AmathubaCourseTools on AmathubaClient {
           (uri.hasAuthority &&
               (uri.scheme != 'https' || uri.host != 'amathuba.uct.ac.za')) ||
           (uri.path.isNotEmpty && uri.path != path)) {
-        throw const AmathubaException(
-          'Amathuba returned an invalid group page. Please retry.',
+        throw const AmathubaException.of(
+          Trouble.noAnswer,
+          detail: 'The group list leads somewhere else',
         );
       }
       bookmark = uri.queryParameters['bookmark'];
       if (bookmark == null || bookmark.isEmpty || !seen.add(bookmark)) {
-        throw const AmathubaException(
-          'Amathuba repeated a group page. Please retry.',
+        throw const AmathubaException.of(
+          Trouble.noAnswer,
+          detail: 'The group list does not end',
         );
       }
     } while (true);
@@ -190,10 +191,10 @@ extension AmathubaCourseTools on AmathubaClient {
   }
 
   Future<AmathubaGroupList> courseGroups(
-    String orgUnitId, {
+    OrgUnit orgUnitId, {
     bool includeCategories = true,
   }) async {
-    final id = brightspaceId(orgUnitId);
+    final id = orgUnitId;
     var mine = <AmathubaGroup>[];
     Future<void> loadMine() async {
       mine = await _groupPages(
@@ -256,7 +257,7 @@ extension AmathubaCourseTools on AmathubaClient {
     return brightspaceId(data['Identifier']);
   }
 
-  Future<void> joinCourseGroup(String orgUnitId, AmathubaGroup group) async {
+  Future<void> joinCourseGroup(OrgUnit orgUnitId, AmathubaGroup group) async {
     // Re-read eligibility immediately before a membership change. The server
     // remains authoritative for limits, category rules and enrolment windows.
     final session = sessionRevision;
@@ -265,7 +266,7 @@ extension AmathubaCourseTools on AmathubaClient {
       (g) => g.id == group.id && g.categoryId == group.categoryId && !g.full,
     )) {
       throw const AmathubaException(
-        'This group is no longer available to join. Refresh the group list.',
+        'You can’t join this group any more. Refresh the groups to see what is open.',
       );
     }
 
@@ -274,14 +275,14 @@ extension AmathubaCourseTools on AmathubaClient {
       'POST',
       await lmsPath(
         'lp',
-        '${brightspaceId(orgUnitId)}/groupcategories/${brightspaceId(group.categoryId)}/groups/${brightspaceId(group.id)}/enrollments/',
+        '$orgUnitId/groupcategories/${brightspaceId(group.categoryId)}/groups/${brightspaceId(group.id)}/enrollments/',
       ),
       expectedSession: session,
       body: {'UserId': int.parse(userId)},
     );
   }
 
-  Future<void> leaveCourseGroup(String orgUnitId, AmathubaGroup group) async {
+  Future<void> leaveCourseGroup(OrgUnit orgUnitId, AmathubaGroup group) async {
     final session = sessionRevision;
     final list = await courseGroups(orgUnitId);
     if (!list.mine.any(
@@ -290,7 +291,7 @@ extension AmathubaCourseTools on AmathubaClient {
         list.categories[group.categoryId]?.canSelfEnroll(DateTime.now()) !=
             true) {
       throw const AmathubaException(
-        'You cannot leave this group through self-enrolment now. Open Amathuba or contact your lecturer.',
+        'You can’t leave this group yourself right now. Ask your lecturer to move you.',
       );
     }
 
@@ -299,7 +300,7 @@ extension AmathubaCourseTools on AmathubaClient {
       'DELETE',
       await lmsPath(
         'lp',
-        '${brightspaceId(orgUnitId)}/groupcategories/${brightspaceId(group.categoryId)}/groups/${brightspaceId(group.id)}/enrollments/$userId',
+        '$orgUnitId/groupcategories/${brightspaceId(group.categoryId)}/groups/${brightspaceId(group.id)}/enrollments/$userId',
       ),
       expectedSession: session,
     );

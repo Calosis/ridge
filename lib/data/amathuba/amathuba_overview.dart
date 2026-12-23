@@ -1,18 +1,29 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../api/amathuba/amathuba_client.dart';
 import '../../api/amathuba/course_tools_api.dart';
 import '../../api/amathuba/learning_api.dart';
+import '../freshness.dart';
+import '../portal/student_models.dart' show uctTime;
 
 /// Each section keeps its own freshness and error state. A failed update feed
 /// must not take away the student's courses or previously loaded deadlines.
 class AmathubaOverviewSection<T> {
+  AmathubaOverviewSection([this.goodFor = GoodFor.days]);
+
+  /// How long [value] may stand on a page without its age.
+  final Duration goodFor;
   T? value;
   Future<T>? pending;
+
+  /// What a page has to say about [value], in plain words. Null while it is
+  /// good enough to rely on, whatever became of the last attempt.
   String? error;
+
+  /// Why the last attempt brought nothing, for a student who asked for it.
+  Object? trouble;
   DateTime? synced;
   bool loading = false;
 
@@ -20,6 +31,7 @@ class AmathubaOverviewSection<T> {
     value = null;
     pending = null;
     error = null;
+    trouble = null;
     synced = null;
     loading = false;
   }
@@ -59,21 +71,13 @@ class AmathubaOverviewController extends ChangeNotifier {
   final AmathubaClient client;
   final DateTime Function() now;
   final courses = AmathubaOverviewSection<List<AmathubaCourse>>();
-  final work = AmathubaOverviewSection<List<AmathubaActivity>>();
+  final work = AmathubaOverviewSection<List<AmathubaActivity>>(GoodFor.today);
   final updates = AmathubaOverviewSection<List<AmathubaUpdate>>();
   final forums = AmathubaOverviewSection<List<AmathubaDiscussion>>();
   final groups = AmathubaOverviewSection<AmathubaGroupList>();
   List<AmathubaReleasedMark> releasedMarks = const [];
   bool releasedMarksLoading = false;
   String? focusedCourseId;
-  ({int? year, bool pinnedOnly}) courseFocusFilters = (
-    year: null,
-    pinnedOnly: false,
-  );
-
-  static const _focusCourseKey = 'amathuba.focusCourse.v1';
-
-  AmathubaCourseFilterStore? _focusFilterStore;
   bool refreshing = false;
   bool _disposed = false;
   List<VoidCallback>? _deferredDetails;
@@ -83,7 +87,6 @@ class AmathubaOverviewController extends ChangeNotifier {
 
   int _completedRefreshSteps = 0;
   int _generation = 0;
-  int _focusGeneration = 0;
   DateTime? _workAsOf;
   int? _workSession;
   Future<List<AmathubaActivity>>? _fullWork;
@@ -163,6 +166,7 @@ class AmathubaOverviewController extends ChangeNotifier {
   ) async {
     section.loading = true;
     section.error = null;
+    section.trouble = null;
     final pending = section.pending = Future.sync(fetch);
     _emit();
     try {
@@ -173,9 +177,13 @@ class AmathubaOverviewController extends ChangeNotifier {
       }
     } catch (e) {
       if (valid()) {
-        section.error = e is AmathubaException
-            ? e.message
-            : 'Couldn’t refresh this section. Please try again.';
+        section.trouble = e;
+        final at = section.value == null ? null : section.synced;
+        section.error = at == null
+            ? troubleWords(e, who: 'Amathuba')
+            : isOld(at, now(), section.goodFor)
+            ? oldWords(uctTime(at), uctTime(now()))
+            : null;
       }
     } finally {
       if (valid()) {
@@ -245,7 +253,7 @@ class AmathubaOverviewController extends ChangeNotifier {
       final recent = !age.isNegative && age < refreshInterval;
       if (recent && _fullWork != null) return _fullWork!;
       if (snapshot == null &&
-          work.error == null &&
+          work.trouble == null &&
           work.value != null &&
           recent) {
         snapshot = Future.value(work.value!);
@@ -267,15 +275,12 @@ class AmathubaOverviewController extends ChangeNotifier {
   }
 
   Future<void> _refreshCourses(bool Function() valid, int generation) async {
-    final focus = _focusGeneration;
     final fetch = _trackRefreshStep(
       _load(courses, client.courses, valid),
       valid,
     );
     _scheduleDetails(() {
-      if (valid()) {
-        unawaited(_loadCoursePreviews(fetch, valid, generation, focus));
-      }
+      if (valid()) unawaited(_loadCoursePreviews(fetch, valid, generation));
     });
     await fetch;
   }
@@ -284,40 +289,33 @@ class AmathubaOverviewController extends ChangeNotifier {
     Future<void> coursesReady,
     bool Function() valid,
     int generation,
-    int focus,
   ) async {
-    if (_focusFilterStore == null) {
-      try {
-        final preferences = await SharedPreferences.getInstance();
-        if (!valid()) return;
-        final store = _focusFilterStore = AmathubaCourseFilterStore(
-          preferences,
-          preferenceKey: 'amathuba.focusCourseFilters.v1',
-        );
-        courseFocusFilters = store.read();
-      } catch (_) {
-        // Keep the in-memory filters if device preferences are unavailable.
-      }
-    }
     await coursesReady;
-    if (valid()) await _refreshCoursePreviews(focus);
+    if (valid()) await _refreshCoursePreviews(valid);
     _clearIfDisconnected(generation);
   }
 
-  Future<void> _refreshCoursePreviews(int focus) async {
+  Future<void> _refreshCoursePreviews(bool Function() valid) async {
     if (focusedCourse?.orgUnitId == null) {
-      final choices = orderedCourses.where((c) => c.orgUnitId != null);
-      final savedId = _focusFilterStore?.preferences.get(_focusCourseKey);
-      focusedCourseId =
-          choices.where((c) => c.id == savedId).firstOrNull?.id ??
-          choices.firstOrNull?.id;
+      focusedCourseId = orderedCourses
+          .where((c) => c.orgUnitId != null)
+          .firstOrNull
+          ?.id;
       forums.clear();
       groups.clear();
       _emit();
-    } else if (focus != _focusGeneration) {
-      return;
     }
-    await refreshFocus();
+    final id = focusedCourse?.orgUnitId;
+    if (id == null) return;
+
+    await Future.wait([
+      _load(forums, () => client.discussionForums(id), valid),
+      _load(
+        groups,
+        () => client.courseGroups(id, includeCategories: false),
+        valid,
+      ),
+    ]);
   }
 
   Future<void> _refreshUpdates(bool Function() valid, int generation) async {
@@ -360,7 +358,7 @@ class AmathubaOverviewController extends ChangeNotifier {
     String? cursor,
     bool Function() valid,
   ) async {
-    if (updates.error != null) return;
+    if (updates.trouble != null) return;
 
     final releases = <String, AmathubaReleasedMark>{};
     final pendingGrades = <Future<void>>[];
@@ -410,70 +408,8 @@ class AmathubaOverviewController extends ChangeNotifier {
     await Future.wait(pendingGrades);
   }
 
-  Future<void> setCourseFocusFilters({
-    int? year,
-    required bool pinnedOnly,
-  }) async {
-    courseFocusFilters = (year: year, pinnedOnly: pinnedOnly);
-    _emit();
-    try {
-      await _focusFilterStore?.save(year: year, pinnedOnly: pinnedOnly);
-    } catch (_) {
-      // The current filters remain available in memory.
-    }
-  }
-
-  Future<void> _saveFocusedCourse(String id) async {
-    try {
-      await _focusFilterStore?.preferences.setString(_focusCourseKey, id);
-    } catch (_) {
-      // The current selection remains available in memory.
-    }
-  }
-
-  Future<void> selectCourse(String id) async {
-    if (_disposed ||
-        !client.connected ||
-        !(courses.value?.any((c) => c.id == id && c.orgUnitId != null) ??
-            false)) {
-      return;
-    }
-
-    unawaited(_saveFocusedCourse(id));
-    if (id == focusedCourseId) return;
-
-    focusedCourseId = id;
-    forums.clear();
-    groups.clear();
-    _emit();
-    await refreshFocus();
-  }
-
-  Future<void> refreshFocus() async {
-    final course = focusedCourse;
-    final id = course?.orgUnitId;
-    if (id == null || !client.connected || _disposed) return;
-
-    final focus = ++_focusGeneration,
-        generation = _generation,
-        session = client.sessionRevision;
-    bool valid() =>
-        _valid(generation, session) &&
-        focus == _focusGeneration &&
-        focusedCourseId == course!.id;
-    await Future.wait([
-      _load(forums, () => client.discussionForums(id), valid),
-      _load(
-        groups,
-        () => client.courseGroups(id, includeCategories: false),
-        valid,
-      ),
-    ]);
-  }
-
   void clear() {
     _generation++;
-    _focusGeneration++;
     _deferredDetails?.clear();
     courses.clear();
     work.clear();
@@ -495,7 +431,6 @@ class AmathubaOverviewController extends ChangeNotifier {
   void dispose() {
     _disposed = true;
     _generation++;
-    _focusGeneration++;
     super.dispose();
   }
 }

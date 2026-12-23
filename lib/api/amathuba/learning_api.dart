@@ -1,4 +1,6 @@
+import '../../data/amathuba/address_shape.dart';
 import '../../data/amathuba/amathuba_learning.dart';
+import '../transport/request_log.dart';
 import 'amathuba_client.dart';
 
 export '../../data/amathuba/amathuba_learning.dart';
@@ -11,6 +13,27 @@ extension AmathubaLearning on AmathubaClient {
         preferCached: preferCached,
         fetch: _fetchCourses,
       );
+
+  /// The graph calls a course by an id of its own. Whoever asks Amathuba itself
+  /// about it needs its number, and only the list of courses has both.
+  Future<OrgUnit?> orgUnitOf(String courseId) async {
+    if (courseId.isEmpty) {
+      logAnswer('course number', 'no course given');
+      return null;
+    }
+    final all = await courses(preferCached: true);
+    final course = all.where((course) => course.id == courseId).firstOrNull;
+    final number = course?.orgUnitId;
+    logAnswer(
+      'course number',
+      course == null
+          ? 'not among ${all.length} courses'
+          : number == null
+          ? 'none in ${addressShape(course.homeUrl ?? '')}'
+          : 'found',
+    );
+    return number;
+  }
 
   Future<List<AmathubaCourse>> _fetchCourses() async {
     final result = <String, AmathubaCourse>{};
@@ -30,8 +53,9 @@ extension AmathubaLearning on AmathubaClient {
       final page = data['enrollmentPage'] as Map?;
       final rows = page?['enrollments'];
       if (rows is! List) {
-        throw const AmathubaException(
-          'Your course list could not load. Try again.',
+        throw const AmathubaException.of(
+          Trouble.noAnswer,
+          detail: 'No list of courses',
         );
       }
       for (final row in rows) {
@@ -43,8 +67,9 @@ extension AmathubaLearning on AmathubaClient {
       next = page?['next'] as String?;
       if (next != null && next.isEmpty) next = null;
       if (next != null && !cursors.add(next)) {
-        throw const AmathubaException(
-          'Amathuba repeated a course page. Please retry.',
+        throw const AmathubaException.of(
+          Trouble.noAnswer,
+          detail: 'The course list does not end',
         );
       }
     } while (next != null);
@@ -74,7 +99,10 @@ extension AmathubaLearning on AmathubaClient {
     );
     final rows = data['userGrades'];
     if (rows is! List) {
-      throw const AmathubaException('Grades could not load. Try again.');
+      throw const AmathubaException.of(
+        Trouble.noAnswer,
+        detail: 'No list of grades',
+      );
     }
 
     return rows
@@ -102,7 +130,11 @@ extension AmathubaLearning on AmathubaClient {
       operationName: 'UserGrade',
     );
     if (data['userGrade'] is! Map) {
-      throw const AmathubaException('This grade is no longer available.');
+      throw const AmathubaException.of(
+        Trouble.gone,
+        message:
+            'Amathuba no longer has this mark. Go back and refresh the list.',
+      );
     }
 
     return AmathubaGrade.fromJson(
@@ -140,8 +172,9 @@ extension AmathubaLearning on AmathubaClient {
     final page = data['updateAlertsPage'] as Map?;
     final rows = page?['alerts'];
     if (rows is! List) {
-      throw const AmathubaException(
-        'Your course updates could not load. Try again.',
+      throw const AmathubaException.of(
+        Trouble.noAnswer,
+        detail: 'No list of updates',
       );
     }
 
@@ -175,8 +208,9 @@ extension AmathubaLearning on AmathubaClient {
       operationName: 'Announcement',
     );
     if (data['announcement'] is! Map) {
-      throw const AmathubaException(
-        'This announcement is no longer available.',
+      throw const AmathubaException.of(
+        Trouble.gone,
+        message: 'Amathuba no longer has this announcement. Go back and refresh the list.',
       );
     }
 

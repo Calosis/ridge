@@ -2,13 +2,9 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../theme/ridge_theme.dart';
 import '../../ui/ridge_components.dart';
+import '../../ui/ridge_skeleton.dart';
 
 const coursePagePadding = EdgeInsets.fromLTRB(20, 24, 20, 36);
-
-Color courseCoverColor(BuildContext context) =>
-    Theme.of(context).brightness == Brightness.dark
-    ? context.rc.sunk
-    : RidgeColors.peakNavy;
 
 bool learningMatches(String query, Iterable<String> fields) {
   final terms = query.trim().toLowerCase().split(RegExp(r'\s+'));
@@ -16,420 +12,120 @@ bool learningMatches(String query, Iterable<String> fields) {
   return terms.every(text.contains);
 }
 
-class CourseSearch extends StatefulWidget {
-  const CourseSearch(
-    this.hint, {
-    super.key,
-    required this.query,
-    required this.onChanged,
-    this.autofocus = false,
-  });
+/// The line that opens every section of a course: the answer first, then at
+/// most one sentence of fact.
+///
+/// Fall back to the section's plain name while a count is unknown. Never guess.
+class CourseAnswer extends StatelessWidget {
+  const CourseAnswer(this.answer, {super.key, this.detail, this.trailing});
 
-  final String hint;
-  final String query;
-  final ValueChanged<String> onChanged;
-  final bool autofocus;
+  final String answer;
+  final String? detail;
 
-  @override
-  State<CourseSearch> createState() => _CourseSearchState();
-}
-
-class _CourseSearchState extends State<CourseSearch> {
-  late final controller = TextEditingController(text: widget.query);
+  /// One 44 px [RidgeRoundButton] at most. Filters go below.
+  final Widget? trailing;
 
   @override
-  void didUpdateWidget(covariant CourseSearch oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.query != widget.query && controller.text != widget.query) {
-      controller.text = widget.query;
-    }
-  }
-
-  @override
-  void dispose() {
-    controller.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) => TextField(
-    controller: controller,
-    autofocus: widget.autofocus,
-    textInputAction: TextInputAction.search,
-    onChanged: widget.onChanged,
-    decoration: InputDecoration(
-      hintText: widget.hint,
-      prefixIcon: const Icon(Icons.search, size: 20),
-      suffixIcon: widget.query.isEmpty
-          ? null
-          : IconButton(
-              tooltip: 'Clear search',
-              onPressed: () {
-                controller.clear();
-                widget.onChanged('');
-              },
-              icon: const Icon(Icons.close, size: 18),
-            ),
-      contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
-    ),
-  );
-}
-
-class CourseToolHeading extends StatefulWidget {
-  const CourseToolHeading(
-    this.title, {
-    super.key,
-    this.searchHint,
-    this.query = '',
-    this.onSearch,
-  });
-
-  final String title;
-  final String query;
-  final String? searchHint;
-  final ValueChanged<String>? onSearch;
-
-  @override
-  State<CourseToolHeading> createState() => _CourseToolHeadingState();
-}
-
-class _CourseToolHeadingState extends State<CourseToolHeading> {
-  bool searchOpen = false;
-
-  @override
-  Widget build(BuildContext context) {
-    final showSearch = widget.onSearch != null;
-    final expanded = showSearch && (searchOpen || widget.query.isNotEmpty);
-    final colors = context.rc;
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 20),
-      child: Column(
-        children: [
-          Row(
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.only(bottom: RidgeSpace.l),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 44),
+          child: Row(
             children: [
               Expanded(
                 child: Semantics(
+                  container: true,
                   header: true,
-                  child: Text(
-                    widget.title,
-                    style: RidgeType.display(34, color: colors.ink),
-                  ),
+                  child: Text(answer, style: context.type.figure(26)),
                 ),
               ),
-              if (showSearch)
-                IconButton.filledTonal(
-                  tooltip: expanded ? 'Close search' : widget.searchHint,
-                  style: IconButton.styleFrom(
-                    backgroundColor: colors.sunk,
-                    foregroundColor: colors.ink,
-                  ),
-                  icon: Icon(expanded ? Icons.close : Icons.search, size: 21),
-                  onPressed: () {
-                    setState(() => searchOpen = !expanded);
-                    if (expanded) {
-                      FocusScope.of(context).unfocus();
-                      if (widget.query.isNotEmpty) widget.onSearch!('');
-                    }
-                  },
-                ),
-            ],
-          ),
-          if (expanded) ...[
-            const SizedBox(height: 10),
-            CourseSearch(
-              widget.searchHint!,
-              query: widget.query,
-              onChanged: widget.onSearch!,
-              autofocus: searchOpen,
-            ),
-          ],
-        ],
-      ),
-    );
-  }
-}
-
-class CourseDetailHeader extends StatelessWidget {
-  const CourseDetailHeader({
-    super.key,
-    required this.title,
-    required this.contextLabel,
-    required this.icon,
-    required this.accent,
-    this.body,
-  });
-
-  final String title;
-  final String contextLabel;
-  final IconData icon;
-  final Color accent;
-  final Widget? body;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = context.rc;
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 16),
-      child: DecoratedBox(
-        decoration: ShapeDecoration(
-          color: Color.alphaBlend(
-            accent.withValues(alpha: .10),
-            colors.surface,
-          ),
-          shape: ridgeShape(
-            20,
-            side: BorderSide(color: accent.withValues(alpha: .24)),
-          ),
-        ),
-        child: Padding(
-          padding: const EdgeInsets.all(18),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              CourseMeta(contextLabel, icon: icon, color: colors.ink2),
-              const SizedBox(height: 9),
-              Semantics(
-                header: true,
-                child: Text(
-                  title,
-                  style: RidgeType.display(32, color: colors.ink),
-                ),
-              ),
-              if (body != null) ...[const SizedBox(height: 13), body!],
+              if (trailing != null) ...[
+                const SizedBox(width: RidgeSpace.m),
+                trailing!,
+              ],
             ],
           ),
         ),
-      ),
-    );
-  }
-}
-
-class CourseHeading extends StatelessWidget {
-  const CourseHeading(this.title, {super.key, this.detail, this.size = 29});
-
-  final String title;
-  final String? detail;
-  final double size;
-
-  @override
-  Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.only(bottom: 16),
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Semantics(
-          header: true,
-          child: Text(
-            title,
-            style: RidgeType.display(size, color: context.rc.ink),
-          ),
-        ),
-        if (detail != null) ...[
-          const SizedBox(height: 6),
-          Text(detail!, style: TextStyle(color: context.rc.ink2)),
-        ],
+        if (detail != null) Text(detail!, style: context.type.meta),
       ],
     ),
   );
 }
 
-class CourseSection extends StatelessWidget {
-  const CourseSection(this.title, {super.key, this.count});
-
-  final String title;
-  final int? count;
-
-  @override
-  Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.fromLTRB(2, 24, 2, 10),
-    child: Row(
-      children: [
-        Expanded(
-          child: Semantics(
-            header: true,
-            child: Text(
-              title,
-              style: TextStyle(
-                color: context.rc.ink,
-                fontWeight: FontWeight.w700,
-              ),
-            ),
-          ),
-        ),
-        if (count != null)
-          Text('$count', style: RidgeType.mono(color: context.rc.ink2)),
-      ],
-    ),
-  );
-}
-
-class CourseSurface extends StatelessWidget {
-  const CourseSurface({super.key, required this.child, this.padding});
+/// Keeps messages and single lists readable on a page that is wider than text
+/// should be.
+class ReadableWidth extends StatelessWidget {
+  const ReadableWidth({super.key, required this.child});
 
   final Widget child;
-  final EdgeInsetsGeometry? padding;
 
   @override
-  Widget build(BuildContext context) => Material(
-    color: context.rc.surface,
-    shape: ridgeShape(16, side: BorderSide(color: context.rc.line)),
-    clipBehavior: Clip.antiAlias,
-    child: padding == null ? child : Padding(padding: padding!, child: child),
-  );
-}
-
-class CourseRuleList extends StatelessWidget {
-  const CourseRuleList({super.key, required this.rows});
-
-  final List<Widget> rows;
-
-  @override
-  Widget build(BuildContext context) => Material(
-    type: MaterialType.transparency,
-    child: Column(
-      children: [
-        const Divider(),
-        for (final row in rows) ...[row, const Divider()],
-      ],
+  Widget build(BuildContext context) => Align(
+    alignment: AlignmentDirectional.centerStart,
+    child: ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: RidgeSpace.maxContent),
+      child: child,
     ),
   );
 }
 
-class CourseListRow extends StatelessWidget {
-  const CourseListRow({
-    super.key,
-    required this.title,
-    this.eyebrow,
-    this.details = const [],
-    this.leading,
-    this.trailing,
-    this.onTap,
-  });
+/// Text about a third larger than normal, or more. Rows then get more lines and
+/// things that sit side by side go under each other.
+bool largeText(BuildContext context) =>
+    MediaQuery.textScalerOf(context).scale(10) > 12.9;
 
-  final String title;
-  final Widget? eyebrow;
-  final Widget? leading;
-  final Widget? trailing;
-  final List<Widget> details;
-  final VoidCallback? onTap;
+/// Whether two columns of rows fit next to each other on this page.
+bool fitsTwoColumns(BuildContext context) =>
+    MediaQuery.sizeOf(context).width -
+        ridgeGutters(context, max: RidgeSpace.maxWide).horizontal >=
+    2 * MediaQuery.textScalerOf(context).scale(300) + RidgeSpace.xl;
+
+/// Rows with a leading glyph that have not arrived yet.
+class RowsSkeleton extends StatelessWidget {
+  const RowsSkeleton({super.key, this.count = 3});
+
+  final int count;
 
   @override
-  Widget build(BuildContext context) => InkWell(
-    onTap: onTap,
-    child: ConstrainedBox(
-      constraints: const BoxConstraints(minHeight: 48),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 16),
-        child: Row(
-          children: [
-            if (leading != null) ...[leading!, const SizedBox(width: 12)],
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
+  Widget build(BuildContext context) => RidgeSkeleton(
+    child: RidgeCard(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+      child: Column(
+        children: [
+          for (var i = 0; i < count; i++)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 11),
+              child: Row(
                 children: [
-                  if (eyebrow != null) ...[eyebrow!, const SizedBox(height: 3)],
-                  Text(
-                    title,
-                    style: const TextStyle(
-                      fontSize: 15,
-                      height: 1.28,
-                      fontWeight: FontWeight.w600,
+                  const SkeletonBlock(
+                    width: 44,
+                    height: 44,
+                    radius: RidgeRadius.tile,
+                  ),
+                  const SizedBox(width: 14),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        FractionallySizedBox(
+                          widthFactor: const [.8, .56, .68][i % 3],
+                          child: const SkeletonBlock(height: 15),
+                        ),
+                        const SizedBox(height: 9),
+                        FractionallySizedBox(
+                          widthFactor: const [.4, .5, .36][i % 3],
+                          child: const SkeletonBlock(),
+                        ),
+                      ],
                     ),
                   ),
-                  if (details.isNotEmpty) ...[
-                    const SizedBox(height: 5),
-                    ...details,
-                  ],
                 ],
               ),
             ),
-            if (trailing != null) ...[const SizedBox(width: 10), trailing!],
-            if (onTap != null) ...[
-              const SizedBox(width: 6),
-              Icon(Icons.chevron_right, size: 18, color: context.rc.ink2),
-            ],
-          ],
-        ),
-      ),
-    ),
-  );
-}
-
-class CourseMeta extends StatelessWidget {
-  const CourseMeta(
-    this.text, {
-    super.key,
-    this.icon,
-    this.maxLines,
-    this.color,
-  });
-
-  final String text;
-  final IconData? icon;
-  final int? maxLines;
-  final Color? color;
-
-  @override
-  Widget build(BuildContext context) {
-    final ink = color ?? context.rc.ink2;
-    final label = Text(
-      text,
-      maxLines: maxLines,
-      overflow: maxLines == null ? null : TextOverflow.ellipsis,
-      style: TextStyle(color: ink, fontSize: 13, height: 1.35),
-    );
-    if (icon == null) return label;
-
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Padding(
-          padding: const EdgeInsets.only(top: 2, right: 5),
-          child: Icon(icon, size: 15, color: ink),
-        ),
-        Flexible(child: label),
-      ],
-    );
-  }
-}
-
-class CourseNotice extends StatelessWidget {
-  const CourseNotice(this.message, {super.key, this.icon = Icons.info_outline});
-
-  final String message;
-  final IconData icon;
-
-  @override
-  Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.symmetric(vertical: 8),
-    child: DecoratedBox(
-      decoration: ShapeDecoration(
-        color: context.rc.sunk,
-        shape: ridgeShape(12),
-      ),
-      child: Padding(
-        padding: const EdgeInsets.all(12),
-        child: CourseMeta(message, icon: icon, color: context.rc.ink),
-      ),
-    ),
-  );
-}
-
-class CourseEmpty extends StatelessWidget {
-  const CourseEmpty(this.title, this.message, {super.key, required this.icon});
-
-  final String title;
-  final String message;
-  final IconData icon;
-
-  @override
-  Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.symmetric(vertical: 12),
-    child: CourseSurface(
-      child: CourseListRow(
-        leading: RidgeGlyph(icon, color: context.rc.ink2),
-        title: title,
-        details: [CourseMeta(message)],
+        ],
       ),
     ),
   );

@@ -24,23 +24,14 @@ class AmathubaCourse {
       gradesEnabled = (json['organization'] as Map)['hasGradesEnabled'] == true,
       active = (json['organization'] as Map)['isActive'] == true;
 
+  /// The graph's own, which only the graph understands. See [orgUnitId].
   final String id;
   final String name;
   final String code;
   final String semester;
   final String? homeUrl;
 
-  /// UserGraph IDs are opaque. Resolve the LMS course ID from its first-party
-  /// home URL instead of treating the GraphQL ID as a REST org-unit ID.
-  String? get orgUnitId {
-    final uri = Uri.tryParse(homeUrl ?? '');
-    if (uri?.scheme == 'https' && uri?.host == 'amathuba.uct.ac.za') {
-      final match = RegExp(r'^/d2l/home/(\d+)/?$').firstMatch(uri!.path);
-      final value = match?.group(1) ?? uri.queryParameters['ou'];
-      if (value != null && RegExp(r'^\d+$').hasMatch(value)) return value;
-    }
-    return RegExp(r'^\d+$').hasMatch(id) ? id : null;
-  }
+  OrgUnit? get orgUnitId => OrgUnit.ofHome(homeUrl);
 
   final bool gradesEnabled;
   final bool active;
@@ -64,7 +55,7 @@ class AmathubaGrade {
   AmathubaGrade.fromJson(Map<String, dynamic> json)
     : id = json['id'] as String,
       name = json['name'] as String? ?? 'Assessment',
-      value = json['value'] as String? ?? 'Not published',
+      value = json['value'] as String? ?? 'Not released',
       feedback = (json['feedback'] as Map?)?['text'] as String?;
 
   final String id;
@@ -110,6 +101,8 @@ class AmathubaUpdate {
   final String id;
   final String message;
   final String course;
+
+  /// [AmathubaCourse.id], so not for an address of Amathuba.
   final String courseId;
   final DateTime? date;
   final String? announcementId;
@@ -157,37 +150,17 @@ List<AmathubaActivity> filterAmathubaWork(
     )
     .toList();
 
-List<AmathubaCourse> filterAmathubaCourses(
-  List<AmathubaCourse> courses, {
-  String search = '',
-  int? year,
-  bool pinnedOnly = false,
-}) => courses
-    .where(
-      (course) =>
-          (!pinnedOnly || course.pinned) &&
-          (year == null ||
-              (year == 0 ? course.year == null : course.year == year)) &&
-          '${course.name} ${course.code}'.toLowerCase().contains(
-            search.trim().toLowerCase(),
-          ),
-    )
-    .toList();
-
 /// Device preferences only; these do not change pins on the Amathuba server.
 class AmathubaCourseFilterStore {
-  AmathubaCourseFilterStore(this.preferences, {this.preferenceKey = key});
+  AmathubaCourseFilterStore(this.preferences);
 
   final SharedPreferences preferences;
 
   static const key = 'amathuba.courseFilters.v1';
 
-  final String preferenceKey;
-
   ({int? year, bool pinnedOnly}) read() {
     try {
-      final value =
-          jsonDecode(preferences.getString(preferenceKey) ?? '{}') as Map;
+      final value = jsonDecode(preferences.getString(key) ?? '{}') as Map;
       final storedYear = value['year'];
       final year =
           storedYear is int &&
@@ -202,7 +175,7 @@ class AmathubaCourseFilterStore {
 
   Future<void> save({int? year, required bool pinnedOnly}) async {
     final success = await preferences.setString(
-      preferenceKey,
+      key,
       jsonEncode({'year': year, 'pinnedOnly': pinnedOnly}),
     );
     if (!success) throw StateError('Course filters could not be saved');

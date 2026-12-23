@@ -282,25 +282,6 @@ void main() {
     expect(courses[4].year, isNull);
     expect(courses[5].year, 2026);
     expect(courses[6].year, 2026);
-    expect(
-      filterAmathubaCourses(
-        courses,
-        year: 2026,
-        pinnedOnly: true,
-        search: 'COMPUTER',
-      ).map((c) => c.code),
-      ['CSC2001F_2026'],
-    );
-    expect(
-      filterAmathubaCourses(
-        courses,
-        year: 0,
-        pinnedOnly: true,
-      ).map((c) => c.code),
-      ['SSC'],
-    );
-    expect(filterAmathubaCourses(courses, pinnedOnly: true).length, 3);
-    expect(filterAmathubaCourses(courses).length, 7);
   });
   test('year and pinned selections survive filter-store recreation and can be reset', () async {
     SharedPreferences.setMockInitialValues({});

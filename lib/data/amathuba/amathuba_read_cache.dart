@@ -1,3 +1,5 @@
+import 'amathuba_exception.dart';
+
 typedef LearningReadKey = (String, String?);
 
 typedef _CachedRead = ({Object value, Duration fetchedAt});
@@ -9,14 +11,19 @@ class AmathubaReadCache {
   final _clock = Stopwatch()..start();
   final _entries = <LearningReadKey, _CachedRead>{};
   final _inFlight = <LearningReadKey, Future<Object>>{};
+  final _refused = <LearningReadKey, AmathubaException>{};
 
+  /// With [refusalStays], what Amathuba does not allow once is not asked for
+  /// again until the student signs in anew.
   Future<T> read<T extends Object>(
     LearningReadKey key, {
     required bool preferCached,
+    bool refusalStays = false,
     required Future<T> Function() fetch,
     required Duration maxAge,
     required void Function() checkSession,
   }) async {
+    if (_refused[key] case final refusal?) throw refusal;
     final inFlight = _inFlight[key];
     if (inFlight != null) {
       final value = await inFlight;
@@ -39,6 +46,12 @@ class AmathubaReadCache {
       _entries[key] = (value: value, fetchedAt: _clock.elapsed);
       if (_entries.length > _maxEntries) _entries.remove(_entries.keys.first);
       return value;
+    } on AmathubaException catch (error) {
+      if (refusalStays && error.trouble == Trouble.notAllowed) {
+        checkSession();
+        _refused[key] = error;
+      }
+      rethrow;
     } finally {
       if (identical(_inFlight[key], pending)) _inFlight.remove(key);
     }
@@ -47,5 +60,6 @@ class AmathubaReadCache {
   void clear() {
     _entries.clear();
     _inFlight.clear();
+    _refused.clear();
   }
 }

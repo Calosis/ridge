@@ -3,8 +3,13 @@ import 'dart:convert';
 import 'package:ridge/api/amathuba/amathuba_client.dart';
 import 'package:ridge/api/amathuba/course_tools_api.dart';
 import 'package:ridge/api/amathuba/learning_api.dart';
-import 'package:ridge/features/amathuba/amathuba_course_tools_page.dart';
-import 'package:ridge/features/amathuba/amathuba_learning_page.dart';
+import 'package:ridge/core/campus_clock.dart';
+import 'package:ridge/features/amathuba/amathuba_groups_pane.dart';
+import 'package:ridge/features/amathuba/assignments/amathuba_assignment_page.dart';
+import 'package:ridge/features/amathuba/assignments/amathuba_assignments_pane.dart';
+import 'package:ridge/features/amathuba/discussions/amathuba_discussion_posts_page.dart';
+import 'package:ridge/features/amathuba/amathuba_updates_page.dart';
+import 'package:ridge/features/amathuba/courses/amathuba_course_page.dart';
 import 'package:ridge/theme/ridge_theme.dart';
 import 'package:ridge/ui/ridge_navigation.dart';
 import 'package:material_ui/material_ui.dart';
@@ -35,7 +40,16 @@ void main() {
     Widget child, {
     bool largeText = false,
     double topInset = 0,
+    DateTime? now,
   }) async {
+    CampusClock? clock;
+    if (now != null) {
+      // Paused, so that it stays at the time the test is about.
+      clock = CampusClock()
+        ..didChangeAppLifecycleState(AppLifecycleState.paused)
+        ..value = now;
+      addTearDown(clock.dispose);
+    }
     tester.view.physicalSize = largeText
         ? const Size(320, 568)
         : const Size(390, 844);
@@ -52,7 +66,12 @@ void main() {
           ),
           child: child!,
         ),
-        home: Scaffold(body: child),
+        home: clock == null
+            ? Scaffold(body: child)
+            : ClockScope(
+                clock: clock,
+                child: Scaffold(body: child),
+              ),
       ),
     );
     await settle(tester);
@@ -106,19 +125,24 @@ void main() {
       await show(
         tester,
         AmathubaAssignmentPage(
-          orgUnitId: '123',
+          orgUnitId: orgUnit(123),
           assignment: assignment,
           client: api,
         ),
+        // Campus time, the day before it is due.
+        now: DateTime.utc(2026, 11, 14, 12),
       );
-      expect(find.text('Submitted'), findsOneWidget);
-      expect(find.text('Due date'), findsOneWidget);
-      expect(find.text('Sun, 15 Nov 2026'), findsOneWidget);
-      expect(find.text('2:00 PM SAST'), findsOneWidget);
-      expect(find.text('Starts'), findsOneWidget);
+      expect(find.text('Handed in'), findsOneWidget);
+      expect(find.text('Today, 11:00'), findsOneWidget);
+      expect(find.text('Tomorrow, 14:00'), findsOneWidget);
+      expect(find.text('Sunday 15 November, 14:00'), findsOneWidget);
+      expect(find.text('Opened'), findsOneWidget);
+      expect(find.text('1 Nov, 10:00'), findsOneWidget);
       expect(find.text('Closes'), findsOneWidget);
+      expect(find.text('20 Nov, 17:00'), findsOneWidget);
       expect(find.text('report.pdf'), findsOneWidget);
-      expect(find.text('Mark: 0'), findsOneWidget);
+      // A mark of nothing is still a mark.
+      expect(find.bySemanticsLabel(RegExp('^Mark: 0')), findsOneWidget);
       expect(
         find.textContaining('Please revise', findRichText: true),
         findsOneWidget,
@@ -129,7 +153,7 @@ void main() {
   testWidgets('course updates group by SAST and open the full announcement', (
     tester,
   ) async {
-    const courseId = '123';
+    final courseId = graphId(123);
     const course = 'CSC2002S 2026 | Computer Science 2002';
     const venueMap =
         'iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEklEQVR4nGOwrDhrWXGWAUIBACeGBfnPeo9hAAAAAElFTkSuQmCC';
@@ -169,7 +193,10 @@ void main() {
                     {
                       'id': 'unrelated',
                       'message': 'An update for a different course',
-                      'organization': {'id': '456', 'name': 'Another course'},
+                      'organization': {
+                        'id': graphId(456),
+                        'name': 'Another course',
+                      },
                     },
                   ],
                 },
@@ -194,7 +221,8 @@ void main() {
     );
 
     expect(find.text('Computer Science 2002'), findsOneWidget);
-    expect(find.text('Sat, Nov 7, 2026'), findsOneWidget);
+    // Both are on 7 November in Cape Town, although one is not in UTC.
+    expect(find.textContaining('Saturday 7 November'), findsOneWidget);
     expect(find.text('Exam prep session'), findsOneWidget);
     expect(find.text('Practice questions uploaded'), findsOneWidget);
     expect(find.text('An update for a different course'), findsNothing);
@@ -203,7 +231,8 @@ void main() {
     await tester.tap(find.text('Exam prep session'));
     await settle(tester);
     expect(find.text('Computer Science 2002'), findsOneWidget);
-    expect(find.text('Sat, Nov 7, 2026 · 12:30 AM SAST'), findsOneWidget);
+    // Campus time. Large text shortens the day so that the time is not cut off.
+    expect(find.text('Sat 7 Nov, 00:30'), findsOneWidget);
     final paragraph = tester.widget<RichText>(
       find.byWidgetPredicate(
         (widget) =>
@@ -228,7 +257,10 @@ void main() {
       ),
       findsOneWidget,
     );
-    expect(find.text('Image unavailable · Missing diagram'), findsOneWidget);
+    expect(
+      find.textContaining('The picture “Missing diagram” didn’t load.'),
+      findsOneWidget,
+    );
 
     await tester.pageBack();
     await settle(tester);
@@ -239,6 +271,14 @@ void main() {
     await tester.scrollUntilVisible(
       find.text('Tutorial material published'),
       100,
+      scrollable: find.descendant(
+        of: find.byType(CustomScrollView),
+        matching: find.byWidgetPredicate(
+          (widget) =>
+              widget is Scrollable &&
+              widget.axisDirection == AxisDirection.down,
+        ),
+      ),
     );
     expect(find.text('Tutorial material published'), findsOneWidget);
     expect(tester.takeException(), isNull);
@@ -251,13 +291,13 @@ void main() {
     final api = await widgetClient(
       tester,
       (_) async => ++reads == 1
-          ? learningResponse({}, status: 403)
+          ? learningResponse({}, status: 500)
           : learningResponse([]),
     );
     await show(
       tester,
       AmathubaAssignmentPage(
-        orgUnitId: '123',
+        orgUnitId: orgUnit(123),
         assignment: AmathubaAssignment.fromJson({
           'Id': 5,
           'Name': 'Project report',
@@ -266,20 +306,86 @@ void main() {
         }),
         client: api,
       ),
+      now: DateTime.utc(2026, 11, 10, 9),
     );
-    expect(find.text('Due date and closing time'), findsOneWidget);
+    expect(find.text('Due, and closes'), findsOneWidget);
     expect(find.text('Closes'), findsNothing);
-    expect(find.text('2:00 PM SAST'), findsOneWidget);
-    expect(find.text('No submission recorded'), findsNothing);
-    expect(find.text('Retry submission status'), findsOneWidget);
+    expect(find.text('Sunday, 14:00'), findsOneWidget);
+    expect(find.text('No submission on Amathuba'), findsNothing);
+    expect(find.text('Ridge couldn’t check your submission'), findsOneWidget);
+    expect(find.text('Try again'), findsOneWidget);
+    // Nothing is known, so nothing is claimed about handing in.
+    expect(find.text('Open Amathuba to hand in'), findsNothing);
     expect(find.text('Open Assignments in Amathuba'), findsOneWidget);
-    await tester.ensureVisible(find.text('Retry submission status'));
-    await tester.tap(find.text('Retry submission status'));
+    await tester.ensureVisible(find.text('Try again'));
+    await tester.tap(find.text('Try again'));
     await settle(tester);
     expect(reads, 2);
-    expect(find.text('No submission recorded'), findsOneWidget);
-    expect(find.text('Retry submission status'), findsNothing);
+    expect(find.text('No submission on Amathuba'), findsOneWidget);
+    expect(find.text('Try again'), findsNothing);
+    expect(find.text('Open Amathuba to hand in'), findsOneWidget);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('what Amathuba keeps from Ridge is asked for once', (
+    tester,
+  ) async {
+    var reads = 0;
+    final api = await widgetClient(tester, (r) async {
+      if (r.url.path.endsWith('/dropbox/folders/')) {
+        return learningResponse([
+          for (final (i, due) in const [
+            '2026-10-16',
+            '2026-11-20',
+            '2026-12-01',
+          ].indexed)
+            {'Id': i, 'Name': 'Work $i', 'DueDate': '${due}T10:00:00Z'},
+        ]);
+      }
+      reads++;
+      return learningResponse({}, status: 403);
+    });
+    final now = DateTime.utc(2026, 11, 10, 9);
+    Future<void> list() => show(
+      tester,
+      AmathubaAssignmentsPane(orgUnitId: orgUnit(123), client: api),
+      now: now,
+    );
+    await list();
+    expect(reads, 3);
+    // The two that can still be handed in, and nothing about the past one.
+    expect(find.text('Only Amathuba shows your submission'), findsNWidgets(2));
+    expect(find.text('Try again'), findsNothing);
+    expect(find.textContaining('couldn’t check'), findsNothing);
+    expect(find.text('Open Assignments in Amathuba'), findsOneWidget);
+
+    await tester.pumpWidget(const SizedBox());
+    await list();
+    expect(reads, 3);
+
+    await tester.pumpWidget(const SizedBox());
+    await show(
+      tester,
+      AmathubaAssignmentPage(
+        orgUnitId: orgUnit(123),
+        assignment: AmathubaAssignment.fromJson({
+          'Id': 1,
+          'Name': 'Work 1',
+          'DueDate': '2026-11-20T10:00:00Z',
+        }),
+        client: api,
+      ),
+      now: now,
+    );
+    expect(reads, 3);
+    expect(find.text('Only Amathuba shows your submission'), findsOneWidget);
+    expect(
+      find.textContaining('Ridge isn’t allowed to see it'),
+      findsOneWidget,
+    );
+    expect(find.text('Open Assignments in Amathuba'), findsOneWidget);
+    expect(find.text('Try again'), findsNothing);
+    expect(find.text('No submission on Amathuba'), findsNothing);
   });
 
   testWidgets(
@@ -311,7 +417,8 @@ void main() {
           client: api,
           course: AmathubaCourse.fromJson({
             'organization': {
-              'id': '123',
+              'id': graphId(123),
+              'homeUrl': courseHome(123),
               'name': 'Computer Science',
               'code': 'CSC2002S',
               'hasGradesEnabled': true,
@@ -321,9 +428,9 @@ void main() {
           initialTab: 3,
         ),
       );
-      expect(find.text('Unweighted average'), findsOneWidget);
+      expect(find.text('Average'), findsOneWidget);
       expect(find.text('78.3%'), findsOneWidget);
-      expect(find.text('2 of 4 published marks included'), findsOneWidget);
+      expect(find.text('2 of 4 marks, all counted equally'), findsOneWidget);
       await tester.tap(find.text('With feedback'));
       await settle(tester);
       expect(find.text('Quiz'), findsOneWidget);
@@ -379,7 +486,8 @@ void main() {
           client: api,
           course: AmathubaCourse.fromJson({
             'organization': {
-              'id': '123',
+              'id': graphId(123),
+              'homeUrl': courseHome(123),
               'name': 'Computer Science',
               'code': 'CSC2002S',
               'hasGradesEnabled': true,
@@ -390,42 +498,38 @@ void main() {
         ),
         topInset: 24,
       );
+      // The large title at rest, the small one in the bar once it is folded.
       final title = find.text('Computer Science');
-      final toolbarTitle = find.descendant(
-        of: find.byType(AppBar),
-        matching: title,
-      );
-      expect(title, findsOneWidget);
-      expect(tester.widget<Text>(toolbarTitle).style?.fontFamily, 'Fraunces');
-      final pager = find.byType(TabBarView);
+      final large = title.first;
+      expect(tester.getRect(large).top, greaterThanOrEqualTo(24));
       final list = find.byType(ListView);
-      final expanded = tester.getRect(pager);
-      await tester.drag(list, const Offset(0, -160));
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 90));
-      expect(tester.getRect(pager).top, lessThan(expanded.top));
-      await tester.pumpAndSettle();
-      final collapsed = tester.getRect(pager);
-      expect(collapsed.top, 24);
-      expect(collapsed.bottom, expanded.bottom);
-      expect(toolbarTitle.hitTestable(), findsNothing);
-      expect(find.byTooltip('Course updates').hitTestable(), findsNothing);
+      final content = find.text('Assessment 0');
+      final updates = find.byTooltip('Course updates').hitTestable();
+      final open = tester.getRect(content);
+      final button = tester.getRect(updates);
+      expect(open.top, greaterThan(tester.getRect(large).bottom));
 
-      await tester.drag(list, const Offset(0, 60));
+      // The content takes the space back as it is scrolled.
+      await tester.drag(list, const Offset(0, -60));
       await tester.pumpAndSettle();
-      expect(tester.getRect(pager), expanded);
-      expect(find.byTooltip('Course updates').hitTestable(), findsOneWidget);
+      expect(tester.getRect(content).top, lessThan(open.top));
+      await tester.drag(list, const Offset(0, -300));
+      await tester.pumpAndSettle();
+      // The bar stays below the status bar with its title and its buttons.
+      expect(tester.getRect(updates), button);
+      expect(button.top, greaterThanOrEqualTo(24));
+      expect(find.byTooltip('Back').hitTestable(), findsOneWidget);
+      final folded = tester.getRect(title.last);
+      expect(folded.center.dy, closeTo(button.center.dy, 1));
 
-      await tester.drag(list, const Offset(0, -160));
+      await tester.drag(list, const Offset(0, 500));
       await tester.pumpAndSettle();
-      expect(tester.getRect(pager).top, 24);
+      expect(tester.getRect(content), open);
 
-      final scrollable = tester.state<ScrollableState>(
-        find.descendant(of: list, matching: find.byType(Scrollable)),
-      );
-      scrollable.position.jumpTo(0);
+      // A drag that starts on the header scrolls the section too.
+      await tester.dragFrom(tester.getCenter(large), const Offset(0, -60));
       await tester.pumpAndSettle();
-      expect(tester.getRect(pager), expanded);
+      expect(tester.getRect(content).top, lessThan(open.top));
       expect(tester.takeException(), isNull);
     },
   );
@@ -447,23 +551,24 @@ void main() {
       await show(
         tester,
         AmathubaDiscussionPostsPage(
-          orgUnitId: '123',
+          orgUnitId: orgUnit(123),
           forum: forum,
           topic: topic(),
           client: api,
         ),
       );
-      await tester.tap(find.text('Reply'));
+      await tester.tap(find.text('Question'));
       await settle(tester);
-      await tester.enterText(
-        find.widgetWithText(TextField, 'Message'),
-        'My reply',
-      );
-      await tester.tap(find.text('Post'));
+      await tester.enterText(find.byType(TextField), 'My reply');
+      await tester.pump();
+      await tester.tap(find.bySemanticsLabel('Post reply'));
       await settle(tester);
       expect(find.text('My reply'), findsOneWidget);
-      expect(find.textContaining('hasn’t permitted'), findsOneWidget);
-      await tester.tap(find.text('Post'));
+      expect(
+        find.text('Not sent. Amathuba doesn’t allow this from Ridge.'),
+        findsOneWidget,
+      );
+      await tester.tap(find.bySemanticsLabel('Post reply'));
       await settle(tester);
       expect(sends, 2);
       expect(posted?['ParentPostId'], 7);
@@ -481,18 +586,26 @@ void main() {
     await show(
       tester,
       AmathubaDiscussionPostsPage(
-        orgUnitId: '123',
+        orgUnitId: orgUnit(123),
         forum: forum,
         topic: topic(locked: true),
         client: api,
       ),
     );
-    expect(find.text('Reply'), findsNothing);
-    expect(find.text('Start a discussion'), findsNothing);
-    expect(
-      find.text('Posting is closed or locked for this discussion.'),
-      findsOneWidget,
-    );
+    void expectReadOnly() {
+      expect(find.text('Reply'), findsNothing);
+      expect(find.text('Start a discussion'), findsNothing);
+      expect(find.byType(TextField), findsNothing);
+      expect(
+        find.text('Posting is locked here.').hitTestable(),
+        findsOneWidget,
+      );
+    }
+
+    expectReadOnly();
+    await tester.tap(find.text('Question'));
+    await settle(tester);
+    expectReadOnly();
   });
   testWidgets(
     'groups update after joining and cancelled leave does not send a request',
@@ -521,7 +634,15 @@ void main() {
         }
         return learningResponse([categoryFixture()]);
       });
-      await show(tester, AmathubaGroupsPane(orgUnitId: '123', client: api));
+      await show(
+        tester,
+        AmathubaGroupsPane(orgUnitId: orgUnit(123), client: api),
+      );
+      await tester.tap(find.text('Join'));
+      await settle(tester);
+      // Joining says what it means before anything is sent.
+      expect(find.text('Join Tutorial 9?'), findsOneWidget);
+      expect(writes, 0);
       await tester.tap(find.text('Join group'));
       await settle(tester);
       expect(writes, 1);
@@ -548,9 +669,15 @@ void main() {
       }
       return learningResponse([categoryFixture(style: 0)]);
     });
-    await show(tester, AmathubaGroupsPane(orgUnitId: '123', client: api));
+    await show(
+      tester,
+      AmathubaGroupsPane(orgUnitId: orgUnit(123), client: api),
+    );
     expect(find.text('Leave group'), findsNothing);
-    expect(find.textContaining('Leaving is unavailable'), findsOneWidget);
+    expect(
+      find.textContaining('You can’t leave this group yourself.'),
+      findsOneWidget,
+    );
   });
   testWidgets('assignment list supports a small phone with large text', (
     tester,
@@ -569,10 +696,10 @@ void main() {
     });
     await show(
       tester,
-      AmathubaAssignmentsPane(orgUnitId: '123', client: api),
+      AmathubaAssignmentsPane(orgUnitId: orgUnit(123), client: api),
       largeText: true,
     );
-    expect(find.textContaining('No submission recorded'), findsOneWidget);
+    expect(find.textContaining('No submission on Amathuba'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
@@ -586,10 +713,12 @@ void main() {
           {'Id': 1, 'Name': 'Confirmed submission'},
           {'Id': 2, 'Name': 'Unverified status'},
           {'Id': 3, 'Name': 'No receipt found'},
+          {'Id': 4, 'Name': 'Practice hand-in'},
+          {'Id': 5, 'Name': 'Second practice'},
         ]);
       }
       if (path.endsWith('/2/submissions/mysubmissions/')) {
-        return learningResponse({}, status: 403);
+        return learningResponse({}, status: 500);
       }
       return learningResponse([
         if (path.endsWith('/1/submissions/mysubmissions/'))
@@ -600,18 +729,94 @@ void main() {
           },
       ]);
     });
-    await show(tester, AmathubaAssignmentsPane(orgUnitId: '123', client: api));
-    expect(find.text('Submission status unavailable'), findsOneWidget);
+    await show(
+      tester,
+      AmathubaAssignmentsPane(orgUnitId: orgUnit(123), client: api),
+    );
+    expect(find.text('Ridge couldn’t check your submission'), findsOneWidget);
+    expect(
+      find.textContaining('Ridge couldn’t check one assignment.'),
+      findsOneWidget,
+    );
 
-    await tester.tap(find.text('All statuses'));
-    await settle(tester);
-    await tester.tap(find.text('No receipt'));
+    await tester.tap(find.text('Not handed in'));
     await settle(tester);
     expect(find.text('No receipt found'), findsOneWidget);
     expect(find.text('Confirmed submission'), findsNothing);
     expect(find.text('Unverified status'), findsNothing);
     expect(
-      find.textContaining('One assignment has an unavailable status'),
+      find.textContaining(
+        'Ridge couldn’t check one assignment, so it isn’t listed here.',
+      ),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('past work that Amathuba says nothing about stays quiet', (
+    tester,
+  ) async {
+    var withOpen = false;
+    Future<http.Response> answer(http.Request request) async {
+      if (request.url.path.endsWith('/dropbox/folders/')) {
+        return learningResponse([
+          for (var i = 1; i < 6; i++)
+            {
+              'Id': i,
+              'Name': 'Assignment $i',
+              // 23:30 in Cape Town, so still the 16th there.
+              'DueDate': '2026-10-16T21:30:00Z',
+            },
+          if (withOpen)
+            {
+              'Id': 6,
+              'Name': 'Assignment 6',
+              'DueDate': '2026-11-20T21:30:00Z',
+            },
+        ]);
+      }
+      return learningResponse({}, status: 500);
+    }
+
+    final api = await widgetClient(tester, answer);
+    await show(
+      tester,
+      AmathubaAssignmentsPane(orgUnitId: orgUnit(123), client: api),
+      now: DateTime.utc(2026, 11, 10, 9),
+    );
+    expect(find.text('Assignment 1'), findsOneWidget);
+    expect(find.textContaining('couldn’t check'), findsNothing);
+    expect(find.text('Try again'), findsNothing);
+    expect(find.bySemanticsLabel(RegExp('Friday 16 October')), findsWidgets);
+    expect(find.bySemanticsLabel(RegExp('October 16, 2026')), findsNothing);
+    final day = tester.getSemantics(
+      find.bySemanticsLabel(RegExp('Friday 16 October')).first,
+    );
+    expect(day.flagsCollection.isHeader, isFalse);
+
+    // A filter would hide them without a word.
+    await tester.tap(find.text('Not handed in'));
+    await settle(tester);
+    expect(
+      find.textContaining('Amathuba doesn’t say what was handed in for 5'),
+      findsOneWidget,
+    );
+
+    // With one that can still be handed in, the count is of all of them.
+    withOpen = true;
+    await tester.pumpWidget(const SizedBox());
+    final another = await widgetClient(tester, answer);
+    await show(
+      tester,
+      AmathubaAssignmentsPane(orgUnitId: orgUnit(123), client: another),
+      now: DateTime.utc(2026, 11, 10, 9),
+    );
+    expect(find.text('Ridge couldn’t check one assignment.'), findsOneWidget);
+    await tester.tap(find.text('Not handed in'));
+    await settle(tester);
+    expect(
+      find.text(
+        'Ridge couldn’t check 6 assignments, so they aren’t listed here.',
+      ),
       findsOneWidget,
     );
   });

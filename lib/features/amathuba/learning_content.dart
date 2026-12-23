@@ -1,50 +1,33 @@
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
-import 'package:flutter_widget_from_html/flutter_widget_from_html.dart';
 
 import '../../api/amathuba/amathuba_client.dart';
-import '../../ui/campus_landscape.dart';
-import '../../ui/common.dart';
+import '../../theme/ridge_theme.dart';
 import '../../ui/ridge_components.dart';
+import '../../ui/ridge_refresh.dart';
+import '../../ui/ridge_skeleton.dart';
+import 'learning_blank.dart';
 import 'learning_course_components.dart';
-
-/// Gives native list tiles their own ink surface inside a Ridge card.
-class LearningCard extends StatelessWidget {
-  const LearningCard({super.key, required this.child});
-
-  final Widget child;
-
-  @override
-  Widget build(BuildContext context) => RidgeCard(
-    child: Material(type: MaterialType.transparency, child: child),
-  );
-}
 
 final learningOrigin = Uri.https('amathuba.uct.ac.za');
 
-Widget nativeLearningHtml(
+/// What a page without anything to show says about [e].
+String learningError(Object e) => troubleWords(e, who: 'Amathuba');
+
+/// The student asked for something newer in vain. What is on the page stays.
+void showLearningTrouble(
   BuildContext context,
-  String body, {
-  TextStyle? textStyle,
-  OnErrorBuilder? onErrorBuilder,
-}) => HtmlWidget(
-  body,
-  textStyle: textStyle,
-  baseUrl: learningOrigin,
-  onErrorBuilder: onErrorBuilder,
-  onTapUrl: (url) async {
-    final uri = Uri.tryParse(url);
-    if (uri?.scheme != 'https' && uri?.scheme != 'mailto') return false;
-    await openLink(context, url);
-    return true;
-  },
-);
+  Object e, {
+  required VoidCallback onRetry,
+}) => showRidgeTrouble(context, e, who: 'Amathuba', onRetry: onRetry);
 
-String learningError(Object e) => e is AmathubaException
-    ? e.message
-    : 'Couldn’t reach Amathuba. Check your connection and retry.';
-
+/// Loads one Amathuba resource and shows it: as a section of the course page
+/// when [embedded], otherwise as a page of its own.
+///
+/// What has loaded stays on screen while it is refreshed and when a refresh
+/// fails: a toast says so to whoever asked for it. A failure never reads as
+/// "nothing here".
 class LearningLoad<T> extends StatefulWidget {
   const LearningLoad({
     super.key,
@@ -55,9 +38,19 @@ class LearningLoad<T> extends StatefulWidget {
     this.initialData,
     this.pending,
     this.embedded = false,
+    this.above,
     this.errorAction,
     this.initialLoading,
-    this.padding = const EdgeInsets.all(20),
+    this.padding = coursePagePadding,
+    this.titleOf,
+    this.subtitle,
+    this.paint,
+    this.seed,
+    this.header,
+    this.longTitle = false,
+    this.pinnedOf,
+    this.pinnedHeight = 60,
+    this.maxWidth = RidgeSpace.maxContent,
   });
 
   final String title;
@@ -67,9 +60,33 @@ class LearningLoad<T> extends StatefulWidget {
   final T? initialData;
   final Future<T>? pending;
   final bool embedded;
+
+  /// Stands before the content, and does not wait for it.
+  final Widget? above;
+
+  /// The way to the same thing on Amathuba, as a bare row.
   final Widget? errorAction;
   final Widget? initialLoading;
+
+  /// Only used when [embedded]. A page brings its own margins.
   final EdgeInsetsGeometry padding;
+
+  // The rest describes the page around the content.
+
+  /// A better title once the content is known.
+  final String Function(T)? titleOf;
+  final String? subtitle;
+  final RidgePaint? paint;
+
+  /// The course's seed, so a painted header shows its stretch of the ridge.
+  final String? seed;
+  final PreferredSizeWidget? header;
+  final bool longTitle;
+
+  /// Controls that stay under the title. Null data while it is loading.
+  final Widget Function(T?)? pinnedOf;
+  final double pinnedHeight;
+  final double maxWidth;
 
   @override
   State<LearningLoad<T>> createState() => _LearningLoadState<T>();
@@ -104,53 +121,76 @@ class _LearningLoadState<T> extends State<LearningLoad<T>>
       final result = await (pending ?? load());
       if (mounted) setState(() => data = result);
     } catch (e) {
-      if (mounted) setState(() => error = learningError(e));
+      if (!mounted) return;
+      if (data == null) {
+        setState(() => error = learningError(e));
+      } else if (!initial) {
+        showLearningTrouble(
+          context,
+          e,
+          onRetry: () {
+            if (mounted) refresh();
+          },
+        );
+      }
     } finally {
       if (mounted) setState(() => loading = false);
     }
   }
 
+  List<Widget> _children() => [
+    ?widget.above,
+    if (error case final message?)
+      Padding(
+        padding: EdgeInsets.only(top: widget.embedded ? 0 : RidgeSpace.l),
+        child: LearningBlank.failed(
+          message,
+          onRetry: refresh,
+          doors: [?widget.errorAction],
+        ),
+      ),
+    if (data case final data?)
+      ...widget.content(data)
+    else if (loading)
+      widget.initialLoading ?? const RidgeLoadingCards(count: 2),
+  ];
+
   @override
   Widget build(BuildContext context) {
     super.build(context);
-    final body = SafeArea(
-      top: false,
-      child: RefreshIndicator(
+    final refreshing = loading && data != null;
+    if (!widget.embedded) {
+      return RidgePage(
+        title: data == null
+            ? widget.title
+            : widget.titleOf?.call(data as T) ?? widget.title,
+        subtitle: widget.subtitle,
+        scrollKey: widget.title,
+        paint: widget.paint,
+        seed: widget.seed,
+        header: widget.header,
+        longTitle: widget.longTitle,
+        pinned: widget.pinnedOf?.call(data),
+        pinnedHeight: widget.pinnedHeight,
+        maxWidth: widget.maxWidth,
         onRefresh: refresh,
-        child: ListView(
-          physics: const AlwaysScrollableScrollPhysics(),
-          padding: widget.padding,
-          keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-          children: [
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                if (loading)
-                  if (data == null && widget.initialLoading != null)
-                    widget.initialLoading!
-                  else
-                    const Center(child: RidgeLoader()),
-                if (error case final message?) ...[
-                  CourseNotice(message),
-                  RidgeButton(
-                    label: 'Retry',
-                    onPressed: loading ? null : refresh,
-                  ),
-                  if (widget.errorAction != null) widget.errorAction!,
-                  const SizedBox(height: 16),
-                ],
-              ],
-            ),
-            if (data != null) ...widget.content(data as T),
-          ],
+        refreshing: refreshing,
+        children: _children(),
+      );
+    }
+
+    return RidgeRefresh(
+      onRefresh: refresh,
+      refreshing: refreshing,
+      refreshLabel: 'Refreshing',
+      child: ListView(
+        physics: const BouncingScrollPhysics(
+          parent: AlwaysScrollableScrollPhysics(),
         ),
+        padding: widget.padding,
+        keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+        children: ridgeCascade(_children()),
       ),
     );
-    return widget.embedded
-        ? body
-        : Scaffold(
-            appBar: AppBar(title: Text(widget.title)),
-            body: body,
-          );
   }
 }
