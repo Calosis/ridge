@@ -1,5 +1,5 @@
 name: ridge
-description: "Ridge — your UCT campus companion."
+description: "An independent campus companion for students at the University of Cape Town."
 publish_to: 'none'
 
 version: 1.0.0+1
@@ -10,20 +10,17 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
-
-  cupertino_icons: ^1.0.9
   cupertino_ui: ^1.1.7
   material_ui: ^1.11.1
   dio: ^5.11.1
   http: ^1.6.0
   html: ^0.15.7
+  path_provider: ^2.1.6
   shared_preferences: ^2.5.6
   url_launcher: ^6.3.3
   webview_flutter: ^4.14.1
   webview_flutter_android: ^4.14.1
-  figma_squircle: ^0.6.3
   local_auth: ^3.0.2
-  flutter_slidable: ^5.2.0
   phosphor_icons: ^3.0.1
   flutter_widget_from_html: ^0.17.4
   flutter_cache_manager: ^3.5.0
@@ -42,7 +39,6 @@ dev_dependencies:
   flutter_native_splash: ^2.4.8
   flutter_test:
     sdk: flutter
-
   flutter_lints: ^6.0.0
   integration_test:
     sdk: flutter
@@ -50,14 +46,11 @@ dev_dependencies:
 flutter:
   uses-material-design: true
   fonts:
-    - family: Fraunces
+    - family: Literata
       fonts:
-        - asset: assets/fonts/Fraunces.ttf
-    - family: Geist
+        - asset: assets/fonts/Literata.ttf
+    - family: HankenGrotesk
       fonts:
-        - asset: assets/fonts/Geist.ttf
-    - family: GeistMono
-      fonts:
-        - asset: assets/fonts/GeistMono.ttf
+        - asset: assets/fonts/HankenGrotesk.ttf
   assets:
     - assets/data/
