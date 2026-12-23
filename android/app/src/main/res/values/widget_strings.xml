@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="widget_today">Today</string>
+    <string name="widget_today_about">Your classes, what is due and the next Jammie.</string>
+    <string name="widget_up_next">Up next</string>
+    <string name="widget_up_next_about">Your next class or exam, then the rest of the day.</string>
+    <string name="widget_coursework">Coursework</string>
+    <string name="widget_coursework_about">What is due next, and how long you have.</string>
+    <string name="widget_jammie">Jammie</string>
+    <string name="widget_jammie_about">The next Jammies from your stop.</string>
+    <!-- Before Ridge has written anything. -->
+    <string name="widget_empty">Open Ridge once</string>
+    <string name="widget_empty_about">Then your day shows up here.</string>
+    <!-- Table Mountain's skyline in a box of 400 by 100, as mountainContour() in
+         lib/ui/landscape/ridge_line.dart draws it. -->
+    <string name="widget_ridge" translatable="false">0,92 0.7,91.7 17.6,90.5 32.1,87.4 54.9,79.4 59.5,75.4 67.7,72.1 87.8,59.3 90.3,53.4 96.2,48.2 98.9,43.6 105.5,40 112.1,40 119.8,24.5 129.9,29.9 137.7,37.3 147.5,40.2 151.2,28.7 154.7,27.2 165.1,25.9 250.7,25.2 254.5,35.9 259.6,40 266.7,41.2 271.1,43.7 273.3,51.5 279.6,53 292.3,51 299.7,55 300.7,59.1 311,57 314.1,58.7 325.8,60.6 336.3,45.9 340.8,56.9 362.8,71.2 366,75.8 399.3,91.6 400,92</string>
+</resources>

@@ -1,0 +1,115 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The day under the mountain. On a tablet, coursework and Jammie move beside
+     the classes. -->
+<LinearLayout
+    xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@android:id/background"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:orientation="vertical"
+    android:background="@drawable/widget_page_today"
+    android:baselineAligned="false">
+
+    <RelativeLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content">
+
+        <ImageView
+            android:id="@+id/sky_picture"
+            android:layout_width="0dp"
+            android:layout_height="0dp"
+            android:importantForAccessibility="no"
+            android:layout_alignTop="@id/sky_text"
+            android:layout_alignBottom="@id/sky_text"
+            android:layout_alignStart="@id/sky_text"
+            android:layout_alignEnd="@id/sky_text"
+            android:scaleType="centerCrop" />
+
+        <LinearLayout
+            android:id="@+id/sky_text"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical">
+
+            <ImageView
+                android:id="@+id/sky_day_bright"
+                style="@style/Widget.Serif"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:tint="@color/widget_on_sky_bright" />
+
+            <ImageView
+                android:id="@+id/sky_day_dark"
+                style="@style/Widget.Serif"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:tint="@color/widget_on_sky_dark" />
+
+            <TextView
+                android:id="@+id/sky_date_bright"
+                style="@style/Widget.Meta"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="1dp"
+                android:textColor="@color/widget_on_sky_bright" />
+
+            <TextView
+                android:id="@+id/sky_date_dark"
+                style="@style/Widget.Meta"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="1dp"
+                android:textColor="@color/widget_on_sky_dark" />
+        </LinearLayout>
+    </RelativeLayout>
+
+    <LinearLayout
+        android:id="@+id/widget_columns"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:orientation="horizontal"
+        android:layout_marginStart="12dp"
+        android:layout_marginEnd="12dp"
+        android:layout_weight="1"
+        android:baselineAligned="false">
+
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:orientation="vertical"
+            android:layout_weight="1">
+
+            <FrameLayout
+                android:id="@+id/widget_lead"
+                android:layout_width="match_parent"
+                android:layout_height="0dp"
+                android:layout_weight="1" />
+
+            <LinearLayout
+                android:id="@+id/widget_rest"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:paddingTop="4dp" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/widget_side"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:orientation="vertical"
+            android:layout_marginStart="16dp"
+            android:layout_weight="1"
+            android:visibility="gone" />
+    </LinearLayout>
+
+    <TextView
+        android:id="@+id/widget_note"
+        style="@style/Widget.Note"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="18dp"
+        android:layout_marginTop="4dp"
+        android:layout_marginEnd="18dp"
+        android:layout_marginBottom="10dp" />
+</LinearLayout>

@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Text roles from RidgeType, in the phone's own sans. A launcher does not load
+     an app's fonts, so the serif is drawn as pictures by WidgetPainter. -->
+<resources>
+    <style name="Widget.Lead" parent="">
+        <item name="android:textSize">15sp</item>
+        <item name="android:fontFamily">sans-serif-medium</item>
+        <item name="android:textColor">@color/widget_ink</item>
+        <item name="android:ellipsize">end</item>
+        <item name="android:maxLines">1</item>
+        <item name="android:includeFontPadding">false</item>
+    </style>
+    <style name="Widget.Label" parent="Widget.Lead">
+        <item name="android:textSize">13sp</item>
+    </style>
+    <style name="Widget.Meta" parent="Widget.Lead">
+        <item name="android:textSize">12.5sp</item>
+        <item name="android:fontFamily">sans-serif</item>
+        <item name="android:textColor">@color/widget_ink2</item>
+    </style>
+    <style name="Widget.Note" parent="Widget.Meta">
+        <item name="android:textSize">11.5sp</item>
+        <item name="android:textColor">@color/widget_ink3</item>
+    </style>
+    <!-- A line of serif: a white picture, inked by the theme. -->
+    <style name="Widget.Serif" parent="">
+        <item name="android:adjustViewBounds">true</item>
+        <item name="android:scaleType">fitStart</item>
+        <item name="android:tint">@color/widget_ink</item>
+        <item name="android:importantForAccessibility">no</item>
+    </style>
+</resources>
