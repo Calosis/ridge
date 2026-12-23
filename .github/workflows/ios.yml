@@ -1,0 +1,81 @@
+name: Ridge on iOS
+
+# Builds the app with its widgets on a Mac, without signing, and runs the Swift
+# tests. The pictures show the made-up student of ios/RidgeWidgets/Sample.json.
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - 'ios-check/**'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 60
+    env:
+      FLUTTER_SUPPRESS_ANALYTICS: 'true'
+      DART_SUPPRESS_ANALYTICS: 'true'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Flutter 3.50.1
+        run: |
+          git clone --branch 3.50.1 --depth 1 https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
+          test "$(git -C "$RUNNER_TEMP/flutter" rev-parse HEAD)" = ae9b586f34a8443573f82ef57c3bf914a908cbf7
+          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+          mkdir -p "$RUNNER_TEMP/logs" "$RUNNER_TEMP/pictures"
+          xcodebuild -version
+      - name: Resolve dependencies
+        run: flutter pub get --enforce-lockfile
+      - name: Build for iPhone, unsigned
+        run: |
+          set -o pipefail
+          flutter build ios --release --no-codesign --no-pub 2>&1 | tee "$RUNNER_TEMP/logs/device.log"
+      - name: Check that the widgets are in the app
+        run: |
+          widgets=build/ios/iphoneos/Runner.app/PlugIns/RidgeWidgets.appex
+          value() { /usr/libexec/PlistBuddy -c "Print :$1" "$2/Info.plist"; }
+          test "$(value CFBundleIdentifier "$widgets")" = za.ridge.widgets
+          test "$(value NSExtension:NSExtensionPointIdentifier "$widgets")" = com.apple.widgetkit-extension
+          for key in CFBundleShortVersionString CFBundleVersion MinimumOSVersion; do
+            test "$(value $key "$widgets")" = "$(value $key build/ios/iphoneos/Runner.app)"
+          done
+          for file in Sample.json RidgeSans-Regular.ttf RidgeSans-SemiBold.ttf RidgeSerif-SemiBold.ttf; do
+            test -s "$widgets/$file"
+          done
+          du -sh "$widgets"
+      - name: Build for the simulator
+        run: |
+          set -o pipefail
+          flutter build ios --simulator --debug --no-pub 2>&1 | tee "$RUNNER_TEMP/logs/simulator.log"
+      - name: Test and draw the widgets
+        env:
+          TEST_RUNNER_RIDGE_PICTURES: ${{ runner.temp }}/pictures
+        run: |
+          phone=$(xcrun simctl list devices available \
+            | sed -nE 's/^ +iPhone [^(]*\(([0-9A-F-]{36})\).*/\1/p' | tail -1)
+          # The whole output goes to the log. The exit code is that of xcodebuild.
+          set +e
+          xcodebuild test -workspace ios/Runner.xcworkspace -scheme Runner \
+            -destination "id=$phone" -parallel-testing-enabled NO 2>&1 \
+            | tee "$RUNNER_TEMP/logs/test.log" \
+            | grep -E 'error:|Test Case .*(passed|failed)|Executed|\*\* TEST'
+          exit "${PIPESTATUS[0]}"
+      - name: Keep the logs and pictures
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ios
+          path: |
+            ${{ runner.temp }}/logs
+            ${{ runner.temp }}/pictures
+          if-no-files-found: ignore
+          retention-days: 7

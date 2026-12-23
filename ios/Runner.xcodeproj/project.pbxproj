@@ -8,7 +8,6 @@
 
 /* Begin PBXBuildFile section */
 		1498D2341E8E89220040F4C2 /* GeneratedPluginRegistrant.m in Sources */ = {isa = PBXBuildFile; fileRef = 1498D2331E8E89220040F4C2 /* GeneratedPluginRegistrant.m */; };
-		331C808B294A63AB00263BE5 /* RunnerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 331C807B294A618700263BE5 /* RunnerTests.swift */; };
 		3B3967161E833CAA004F5970 /* AppFrameworkInfo.plist in Resources */ = {isa = PBXBuildFile; fileRef = 3B3967151E833CAA004F5970 /* AppFrameworkInfo.plist */; };
 		74858FAF1ED2DC5600515810 /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 74858FAE1ED2DC5600515810 /* AppDelegate.swift */; };
 		7884E8682EC3CC0700C636F2 /* SceneDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7884E8672EC3CC0400C636F2 /* SceneDelegate.swift */; };
@@ -16,6 +15,41 @@
 		97C146FC1CF9000F007C117D /* Main.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 97C146FA1CF9000F007C117D /* Main.storyboard */; };
 		97C146FE1CF9000F007C117D /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 97C146FD1CF9000F007C117D /* Assets.xcassets */; };
 		97C147011CF9000F007C117D /* LaunchScreen.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 97C146FF1CF9000F007C117D /* LaunchScreen.storyboard */; };
+		524944474500000000000019 /* WidgetFit.swift in Sources */ = {isa = PBXBuildFile; fileRef = 524944474500000000000001 /* WidgetFit.swift */; };
+		52494447450000000000001A /* WidgetSchedule.swift in Sources */ = {isa = PBXBuildFile; fileRef = 524944474500000000000002 /* WidgetSchedule.swift */; };
+		52494447450000000000001B /* WidgetSnapshot.swift in Sources */ = {isa = PBXBuildFile; fileRef = 524944474500000000000003 /* WidgetSnapshot.swift */; };
+		52494447450000000000001C /* WidgetStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 524944474500000000000004 /* WidgetStore.swift */; };
+		52494447450000000000001D /* LockScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = 524944474500000000000005 /* LockScreen.swift */; };
+		52494447450000000000001E /* RidgeWidgets.swift in Sources */ = {isa = PBXBuildFile; fileRef = 524944474500000000000006 /* RidgeWidgets.swift */; };
+		52494447450000000000001F /* SceneryData.swift in Sources */ = {isa = PBXBuildFile; fileRef = 524944474500000000000007 /* SceneryData.swift */; };
+		524944474500000000000020 /* TodayPage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 524944474500000000000008 /* TodayPage.swift */; };
+		524944474500000000000021 /* WidgetPages.swift in Sources */ = {isa = PBXBuildFile; fileRef = 524944474500000000000009 /* WidgetPages.swift */; };
+		524944474500000000000022 /* WidgetParts.swift in Sources */ = {isa = PBXBuildFile; fileRef = 52494447450000000000000A /* WidgetParts.swift */; };
+		524944474500000000000023 /* WidgetScenery.swift in Sources */ = {isa = PBXBuildFile; fileRef = 52494447450000000000000B /* WidgetScenery.swift */; };
+		524944474500000000000024 /* WidgetStyle.swift in Sources */ = {isa = PBXBuildFile; fileRef = 52494447450000000000000C /* WidgetStyle.swift */; };
+		524944474500000000000025 /* RidgeSans-Regular.ttf in Resources */ = {isa = PBXBuildFile; fileRef = 524944474500000000000011 /* RidgeSans-Regular.ttf */; };
+		524944474500000000000026 /* RidgeSans-SemiBold.ttf in Resources */ = {isa = PBXBuildFile; fileRef = 524944474500000000000012 /* RidgeSans-SemiBold.ttf */; };
+		524944474500000000000027 /* RidgeSerif-SemiBold.ttf in Resources */ = {isa = PBXBuildFile; fileRef = 524944474500000000000013 /* RidgeSerif-SemiBold.ttf */; };
+		524944474500000000000028 /* Sample.json in Resources */ = {isa = PBXBuildFile; fileRef = 524944474500000000000014 /* Sample.json */; };
+		524944474500000000000029 /* HomeWidgets.swift in Sources */ = {isa = PBXBuildFile; fileRef = 52494447450000000000000D /* HomeWidgets.swift */; };
+		52494447450000000000002A /* RidgeLinks.swift in Sources */ = {isa = PBXBuildFile; fileRef = 52494447450000000000000E /* RidgeLinks.swift */; };
+		52494447450000000000002B /* WidgetSchedule.swift in Sources */ = {isa = PBXBuildFile; fileRef = 524944474500000000000002 /* WidgetSchedule.swift */; };
+		52494447450000000000002C /* WidgetSnapshot.swift in Sources */ = {isa = PBXBuildFile; fileRef = 524944474500000000000003 /* WidgetSnapshot.swift */; };
+		52494447450000000000002D /* WidgetStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 524944474500000000000004 /* WidgetStore.swift */; };
+		52494447450000000000002E /* WidgetModelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 52494447450000000000000F /* WidgetModelTests.swift */; };
+		52494447450000000000002F /* WidgetPictureTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 524944474500000000000010 /* WidgetPictureTests.swift */; };
+		524944474500000000000030 /* WidgetFit.swift in Sources */ = {isa = PBXBuildFile; fileRef = 524944474500000000000001 /* WidgetFit.swift */; };
+		524944474500000000000031 /* WidgetSchedule.swift in Sources */ = {isa = PBXBuildFile; fileRef = 524944474500000000000002 /* WidgetSchedule.swift */; };
+		524944474500000000000032 /* WidgetSnapshot.swift in Sources */ = {isa = PBXBuildFile; fileRef = 524944474500000000000003 /* WidgetSnapshot.swift */; };
+		524944474500000000000033 /* WidgetStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 524944474500000000000004 /* WidgetStore.swift */; };
+		524944474500000000000034 /* LockScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = 524944474500000000000005 /* LockScreen.swift */; };
+		524944474500000000000035 /* SceneryData.swift in Sources */ = {isa = PBXBuildFile; fileRef = 524944474500000000000007 /* SceneryData.swift */; };
+		524944474500000000000036 /* TodayPage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 524944474500000000000008 /* TodayPage.swift */; };
+		524944474500000000000037 /* WidgetPages.swift in Sources */ = {isa = PBXBuildFile; fileRef = 524944474500000000000009 /* WidgetPages.swift */; };
+		524944474500000000000038 /* WidgetParts.swift in Sources */ = {isa = PBXBuildFile; fileRef = 52494447450000000000000A /* WidgetParts.swift */; };
+		524944474500000000000039 /* WidgetScenery.swift in Sources */ = {isa = PBXBuildFile; fileRef = 52494447450000000000000B /* WidgetScenery.swift */; };
+		52494447450000000000003A /* WidgetStyle.swift in Sources */ = {isa = PBXBuildFile; fileRef = 52494447450000000000000C /* WidgetStyle.swift */; };
+		52494447450000000000003B /* RidgeWidgets.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 524944474500000000000018 /* RidgeWidgets.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -25,6 +59,13 @@
 			proxyType = 1;
 			remoteGlobalIDString = 97C146ED1CF9000F007C117D;
 			remoteInfo = Runner;
+		};
+		52494447450000000000003D /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 97C146E61CF9000F007C117D /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 52494447450000000000003C;
+			remoteInfo = RidgeWidgets;
 		};
 /* End PBXContainerItemProxy section */
 
@@ -39,12 +80,22 @@
 			name = "Embed Frameworks";
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		52494447450000000000003F /* Embed Foundation Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				52494447450000000000003B /* RidgeWidgets.appex in Embed Foundation Extensions */,
+			);
+			name = "Embed Foundation Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
 		1498D2321E8E86230040F4C2 /* GeneratedPluginRegistrant.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = GeneratedPluginRegistrant.h; sourceTree = "<group>"; };
 		1498D2331E8E89220040F4C2 /* GeneratedPluginRegistrant.m */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.objc; path = GeneratedPluginRegistrant.m; sourceTree = "<group>"; };
-		331C807B294A618700263BE5 /* RunnerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RunnerTests.swift; sourceTree = "<group>"; };
 		331C8081294A63A400263BE5 /* RunnerTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = RunnerTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		3B3967151E833CAA004F5970 /* AppFrameworkInfo.plist */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text.plist.xml; name = AppFrameworkInfo.plist; path = Flutter/AppFrameworkInfo.plist; sourceTree = "<group>"; };
 		74858FAD1ED2DC5600515810 /* Runner-Bridging-Header.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = "Runner-Bridging-Header.h"; sourceTree = "<group>"; };
@@ -59,6 +110,30 @@
 		97C146FD1CF9000F007C117D /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		97C147001CF9000F007C117D /* Base */ = {isa = PBXFileReference; lastKnownFileType = file.storyboard; name = Base; path = Base.lproj/LaunchScreen.storyboard; sourceTree = "<group>"; };
 		97C147021CF9000F007C117D /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		524944474500000000000001 /* WidgetFit.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WidgetFit.swift; sourceTree = "<group>"; };
+		524944474500000000000002 /* WidgetSchedule.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WidgetSchedule.swift; sourceTree = "<group>"; };
+		524944474500000000000003 /* WidgetSnapshot.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WidgetSnapshot.swift; sourceTree = "<group>"; };
+		524944474500000000000004 /* WidgetStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WidgetStore.swift; sourceTree = "<group>"; };
+		524944474500000000000005 /* LockScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LockScreen.swift; sourceTree = "<group>"; };
+		524944474500000000000006 /* RidgeWidgets.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RidgeWidgets.swift; sourceTree = "<group>"; };
+		524944474500000000000007 /* SceneryData.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SceneryData.swift; sourceTree = "<group>"; };
+		524944474500000000000008 /* TodayPage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TodayPage.swift; sourceTree = "<group>"; };
+		524944474500000000000009 /* WidgetPages.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WidgetPages.swift; sourceTree = "<group>"; };
+		52494447450000000000000A /* WidgetParts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WidgetParts.swift; sourceTree = "<group>"; };
+		52494447450000000000000B /* WidgetScenery.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WidgetScenery.swift; sourceTree = "<group>"; };
+		52494447450000000000000C /* WidgetStyle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WidgetStyle.swift; sourceTree = "<group>"; };
+		52494447450000000000000D /* HomeWidgets.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomeWidgets.swift; sourceTree = "<group>"; };
+		52494447450000000000000E /* RidgeLinks.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RidgeLinks.swift; sourceTree = "<group>"; };
+		52494447450000000000000F /* WidgetModelTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WidgetModelTests.swift; sourceTree = "<group>"; };
+		524944474500000000000010 /* WidgetPictureTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WidgetPictureTests.swift; sourceTree = "<group>"; };
+		524944474500000000000011 /* RidgeSans-Regular.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; path = "RidgeSans-Regular.ttf"; sourceTree = "<group>"; };
+		524944474500000000000012 /* RidgeSans-SemiBold.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; path = "RidgeSans-SemiBold.ttf"; sourceTree = "<group>"; };
+		524944474500000000000013 /* RidgeSerif-SemiBold.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; path = "RidgeSerif-SemiBold.ttf"; sourceTree = "<group>"; };
+		524944474500000000000014 /* Sample.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = Sample.json; sourceTree = "<group>"; };
+		524944474500000000000015 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		524944474500000000000016 /* RidgeWidgets.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = RidgeWidgets.entitlements; sourceTree = "<group>"; };
+		524944474500000000000017 /* Runner.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = Runner.entitlements; sourceTree = "<group>"; };
+		524944474500000000000018 /* RidgeWidgets.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = RidgeWidgets.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -70,13 +145,21 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		524944474500000000000041 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
 		331C8082294A63A400263BE5 /* RunnerTests */ = {
 			isa = PBXGroup;
 			children = (
-				331C807B294A618700263BE5 /* RunnerTests.swift */,
+				52494447450000000000000F /* WidgetModelTests.swift */,
+				524944474500000000000010 /* WidgetPictureTests.swift */,
 			);
 			path = RunnerTests;
 			sourceTree = "<group>";
@@ -100,6 +183,7 @@
 				97C146F01CF9000F007C117D /* Runner */,
 				97C146EF1CF9000F007C117D /* Products */,
 				331C8082294A63A400263BE5 /* RunnerTests */,
+				524944474500000000000047 /* RidgeWidgets */,
 			);
 			sourceTree = "<group>";
 		};
@@ -108,6 +192,7 @@
 			children = (
 				97C146EE1CF9000F007C117D /* Runner.app */,
 				331C8081294A63A400263BE5 /* RunnerTests.xctest */,
+				524944474500000000000018 /* RidgeWidgets.appex */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -123,9 +208,53 @@
 				1498D2331E8E89220040F4C2 /* GeneratedPluginRegistrant.m */,
 				74858FAE1ED2DC5600515810 /* AppDelegate.swift */,
 				7884E8672EC3CC0400C636F2 /* SceneDelegate.swift */,
+				52494447450000000000000D /* HomeWidgets.swift */,
+				52494447450000000000000E /* RidgeLinks.swift */,
+				524944474500000000000017 /* Runner.entitlements */,
 				74858FAD1ED2DC5600515810 /* Runner-Bridging-Header.h */,
 			);
 			path = Runner;
+			sourceTree = "<group>";
+		};
+		524944474500000000000047 /* RidgeWidgets */ = {
+			isa = PBXGroup;
+			children = (
+				524944474500000000000048 /* Model */,
+				524944474500000000000005 /* LockScreen.swift */,
+				524944474500000000000006 /* RidgeWidgets.swift */,
+				524944474500000000000007 /* SceneryData.swift */,
+				524944474500000000000008 /* TodayPage.swift */,
+				524944474500000000000009 /* WidgetPages.swift */,
+				52494447450000000000000A /* WidgetParts.swift */,
+				52494447450000000000000B /* WidgetScenery.swift */,
+				52494447450000000000000C /* WidgetStyle.swift */,
+				524944474500000000000049 /* Fonts */,
+				524944474500000000000014 /* Sample.json */,
+				524944474500000000000015 /* Info.plist */,
+				524944474500000000000016 /* RidgeWidgets.entitlements */,
+			);
+			path = RidgeWidgets;
+			sourceTree = "<group>";
+		};
+		524944474500000000000048 /* Model */ = {
+			isa = PBXGroup;
+			children = (
+				524944474500000000000001 /* WidgetFit.swift */,
+				524944474500000000000002 /* WidgetSchedule.swift */,
+				524944474500000000000003 /* WidgetSnapshot.swift */,
+				524944474500000000000004 /* WidgetStore.swift */,
+			);
+			path = Model;
+			sourceTree = "<group>";
+		};
+		524944474500000000000049 /* Fonts */ = {
+			isa = PBXGroup;
+			children = (
+				524944474500000000000011 /* RidgeSans-Regular.ttf */,
+				524944474500000000000012 /* RidgeSans-SemiBold.ttf */,
+				524944474500000000000013 /* RidgeSerif-SemiBold.ttf */,
+			);
+			path = Fonts;
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
@@ -152,6 +281,7 @@
 			isa = PBXNativeTarget;
 			buildConfigurationList = 97C147051CF9000F007C117D /* Build configuration list for PBXNativeTarget "Runner" */;
 			buildPhases = (
+				52494447450000000000003F /* Embed Foundation Extensions */,
 				9740EEB61CF901F6004384FC /* Run Script */,
 				97C146EA1CF9000F007C117D /* Sources */,
 				97C146EB1CF9000F007C117D /* Frameworks */,
@@ -162,6 +292,7 @@
 			buildRules = (
 			);
 			dependencies = (
+				52494447450000000000003E /* PBXTargetDependency */,
 			);
 			name = Runner;
 			packageProductDependencies = (
@@ -170,6 +301,23 @@
 			productName = Runner;
 			productReference = 97C146EE1CF9000F007C117D /* Runner.app */;
 			productType = "com.apple.product-type.application";
+		};
+		52494447450000000000003C /* RidgeWidgets */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 524944474500000000000043 /* Build configuration list for PBXNativeTarget "RidgeWidgets" */;
+			buildPhases = (
+				524944474500000000000040 /* Sources */,
+				524944474500000000000041 /* Frameworks */,
+				524944474500000000000042 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = RidgeWidgets;
+			productName = RidgeWidgets;
+			productReference = 524944474500000000000018 /* RidgeWidgets.appex */;
+			productType = "com.apple.product-type.app-extension";
 		};
 /* End PBXNativeTarget section */
 
@@ -181,6 +329,9 @@
 				LastUpgradeCheck = 1510;
 				ORGANIZATIONNAME = "";
 				TargetAttributes = {
+					52494447450000000000003C = {
+						CreatedOnToolsVersion = 15.1;
+					};
 					331C8080294A63A400263BE5 = {
 						CreatedOnToolsVersion = 14.0;
 						TestTargetID = 97C146ED1CF9000F007C117D;
@@ -209,6 +360,7 @@
 			targets = (
 				97C146ED1CF9000F007C117D /* Runner */,
 				331C8080294A63A400263BE5 /* RunnerTests */,
+				52494447450000000000003C /* RidgeWidgets */,
 			);
 		};
 /* End PBXProject section */
@@ -229,6 +381,17 @@
 				3B3967161E833CAA004F5970 /* AppFrameworkInfo.plist in Resources */,
 				97C146FE1CF9000F007C117D /* Assets.xcassets in Resources */,
 				97C146FC1CF9000F007C117D /* Main.storyboard in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		524944474500000000000042 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				524944474500000000000025 /* RidgeSans-Regular.ttf in Resources */,
+				524944474500000000000026 /* RidgeSans-SemiBold.ttf in Resources */,
+				524944474500000000000027 /* RidgeSerif-SemiBold.ttf in Resources */,
+				524944474500000000000028 /* Sample.json in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -273,7 +436,19 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				331C808B294A63AB00263BE5 /* RunnerTests.swift in Sources */,
+				52494447450000000000002E /* WidgetModelTests.swift in Sources */,
+				52494447450000000000002F /* WidgetPictureTests.swift in Sources */,
+				524944474500000000000030 /* WidgetFit.swift in Sources */,
+				524944474500000000000031 /* WidgetSchedule.swift in Sources */,
+				524944474500000000000032 /* WidgetSnapshot.swift in Sources */,
+				524944474500000000000033 /* WidgetStore.swift in Sources */,
+				524944474500000000000034 /* LockScreen.swift in Sources */,
+				524944474500000000000035 /* SceneryData.swift in Sources */,
+				524944474500000000000036 /* TodayPage.swift in Sources */,
+				524944474500000000000037 /* WidgetPages.swift in Sources */,
+				524944474500000000000038 /* WidgetParts.swift in Sources */,
+				524944474500000000000039 /* WidgetScenery.swift in Sources */,
+				52494447450000000000003A /* WidgetStyle.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -284,6 +459,30 @@
 				74858FAF1ED2DC5600515810 /* AppDelegate.swift in Sources */,
 				1498D2341E8E89220040F4C2 /* GeneratedPluginRegistrant.m in Sources */,
 				7884E8682EC3CC0700C636F2 /* SceneDelegate.swift in Sources */,
+				524944474500000000000029 /* HomeWidgets.swift in Sources */,
+				52494447450000000000002A /* RidgeLinks.swift in Sources */,
+				52494447450000000000002B /* WidgetSchedule.swift in Sources */,
+				52494447450000000000002C /* WidgetSnapshot.swift in Sources */,
+				52494447450000000000002D /* WidgetStore.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		524944474500000000000040 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				524944474500000000000019 /* WidgetFit.swift in Sources */,
+				52494447450000000000001A /* WidgetSchedule.swift in Sources */,
+				52494447450000000000001B /* WidgetSnapshot.swift in Sources */,
+				52494447450000000000001C /* WidgetStore.swift in Sources */,
+				52494447450000000000001D /* LockScreen.swift in Sources */,
+				52494447450000000000001E /* RidgeWidgets.swift in Sources */,
+				52494447450000000000001F /* SceneryData.swift in Sources */,
+				524944474500000000000020 /* TodayPage.swift in Sources */,
+				524944474500000000000021 /* WidgetPages.swift in Sources */,
+				524944474500000000000022 /* WidgetParts.swift in Sources */,
+				524944474500000000000023 /* WidgetScenery.swift in Sources */,
+				524944474500000000000024 /* WidgetStyle.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -294,6 +493,11 @@
 			isa = PBXTargetDependency;
 			target = 97C146ED1CF9000F007C117D /* Runner */;
 			targetProxy = 331C8085294A63A400263BE5 /* PBXContainerItemProxy */;
+		};
+		52494447450000000000003E /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 52494447450000000000003C /* RidgeWidgets */;
+			targetProxy = 52494447450000000000003D /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
 
@@ -376,6 +580,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CLANG_ENABLE_MODULES = YES;
+				CODE_SIGN_ENTITLEMENTS = Runner/Runner.entitlements;
 				CURRENT_PROJECT_VERSION = "$(FLUTTER_BUILD_NUMBER)";
 				ENABLE_BITCODE = NO;
 				INFOPLIST_FILE = Runner/Info.plist;
@@ -383,7 +588,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = za.uct.faUctMobile;
+				PRODUCT_BUNDLE_IDENTIFIER = za.ridge;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_OBJC_BRIDGING_HEADER = "Runner/Runner-Bridging-Header.h";
 				SWIFT_VERSION = 5.0;
@@ -399,9 +604,9 @@
 				CURRENT_PROJECT_VERSION = 1;
 				GENERATE_INFOPLIST_FILE = YES;
 				MARKETING_VERSION = 1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = za.uct.faUctMobile.RunnerTests;
+				PRODUCT_BUNDLE_IDENTIFIER = za.ridge.RunnerTests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
-				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "DEBUG WIDGET_PICTURES";
 				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
 				SWIFT_VERSION = 5.0;
 				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Runner.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/Runner";
@@ -416,8 +621,9 @@
 				CURRENT_PROJECT_VERSION = 1;
 				GENERATE_INFOPLIST_FILE = YES;
 				MARKETING_VERSION = 1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = za.uct.faUctMobile.RunnerTests;
+				PRODUCT_BUNDLE_IDENTIFIER = za.ridge.RunnerTests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = WIDGET_PICTURES;
 				SWIFT_VERSION = 5.0;
 				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Runner.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/Runner";
 			};
@@ -431,8 +637,9 @@
 				CURRENT_PROJECT_VERSION = 1;
 				GENERATE_INFOPLIST_FILE = YES;
 				MARKETING_VERSION = 1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = za.uct.faUctMobile.RunnerTests;
+				PRODUCT_BUNDLE_IDENTIFIER = za.ridge.RunnerTests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = WIDGET_PICTURES;
 				SWIFT_VERSION = 5.0;
 				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Runner.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/Runner";
 			};
@@ -557,6 +764,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CLANG_ENABLE_MODULES = YES;
+				CODE_SIGN_ENTITLEMENTS = Runner/Runner.entitlements;
 				CURRENT_PROJECT_VERSION = "$(FLUTTER_BUILD_NUMBER)";
 				ENABLE_BITCODE = NO;
 				INFOPLIST_FILE = Runner/Info.plist;
@@ -564,7 +772,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = za.uct.faUctMobile;
+				PRODUCT_BUNDLE_IDENTIFIER = za.ridge;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_OBJC_BRIDGING_HEADER = "Runner/Runner-Bridging-Header.h";
 				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
@@ -579,6 +787,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CLANG_ENABLE_MODULES = YES;
+				CODE_SIGN_ENTITLEMENTS = Runner/Runner.entitlements;
 				CURRENT_PROJECT_VERSION = "$(FLUTTER_BUILD_NUMBER)";
 				ENABLE_BITCODE = NO;
 				INFOPLIST_FILE = Runner/Info.plist;
@@ -586,13 +795,81 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = za.uct.faUctMobile;
+				PRODUCT_BUNDLE_IDENTIFIER = za.ridge;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_OBJC_BRIDGING_HEADER = "Runner/Runner-Bridging-Header.h";
 				SWIFT_VERSION = 5.0;
 				VERSIONING_SYSTEM = "apple-generic";
 			};
 			name = Release;
+		};
+		524944474500000000000044 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 9740EEB31CF90195004384FC /* Generated.xcconfig */;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = RidgeWidgets/RidgeWidgets.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = "$(FLUTTER_BUILD_NUMBER)";
+				INFOPLIST_FILE = RidgeWidgets/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = "$(FLUTTER_BUILD_NAME)";
+				PRODUCT_BUNDLE_IDENTIFIER = za.ridge.widgets;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Debug;
+		};
+		524944474500000000000045 /* Release */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 9740EEB31CF90195004384FC /* Generated.xcconfig */;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = RidgeWidgets/RidgeWidgets.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = "$(FLUTTER_BUILD_NUMBER)";
+				INFOPLIST_FILE = RidgeWidgets/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = "$(FLUTTER_BUILD_NAME)";
+				PRODUCT_BUNDLE_IDENTIFIER = za.ridge.widgets;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SWIFT_VERSION = 5.0;
+			};
+			name = Release;
+		};
+		524944474500000000000046 /* Profile */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 9740EEB31CF90195004384FC /* Generated.xcconfig */;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = RidgeWidgets/RidgeWidgets.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = "$(FLUTTER_BUILD_NUMBER)";
+				INFOPLIST_FILE = RidgeWidgets/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = "$(FLUTTER_BUILD_NAME)";
+				PRODUCT_BUNDLE_IDENTIFIER = za.ridge.widgets;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SWIFT_VERSION = 5.0;
+			};
+			name = Profile;
 		};
 /* End XCBuildConfiguration section */
 
@@ -623,6 +900,16 @@
 				97C147061CF9000F007C117D /* Debug */,
 				97C147071CF9000F007C117D /* Release */,
 				249021D4217E4FDB00AE95B9 /* Profile */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		524944474500000000000043 /* Build configuration list for PBXNativeTarget "RidgeWidgets" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				524944474500000000000044 /* Debug */,
+				524944474500000000000045 /* Release */,
+				524944474500000000000046 /* Profile */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

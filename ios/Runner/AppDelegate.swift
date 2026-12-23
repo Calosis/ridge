@@ -1,4 +1,5 @@
 import Flutter
+import PDFKit
 import UIKit
 import WebKit
 
@@ -7,6 +8,7 @@ import WebKit
   private var mailSaveResult: FlutterResult?
   private var mailSaveURL: URL?
   private var mailPicker: UIDocumentPickerViewController?
+  private let paper = PaperReader()
 
   override func application(
     _ application: UIApplication,
@@ -18,6 +20,12 @@ import WebKit
 
   func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
+    FlutterMethodChannel(
+      name: "ridge/paper",
+      binaryMessenger: engineBridge.applicationRegistrar.messenger()
+    ).setMethodCallHandler { [paper] call, result in paper.handle(call, result) }
+    HomeWidgets.shared.attach(engineBridge.applicationRegistrar.messenger())
+    RidgeLinks.shared.attach(engineBridge.applicationRegistrar.messenger())
     let channel = FlutterMethodChannel(
       name: "ridge/session",
       binaryMessenger: engineBridge.applicationRegistrar.messenger()
@@ -27,7 +35,7 @@ import WebKit
       let store = WKWebsiteDataStore.default()
       switch call.method {
       case "shareRidge":
-        let message = call.arguments as? String ?? "Ridge — your UCT campus companion."
+        let message = call.arguments as? String ?? "Ridge is an app for UCT students."
         let share = UIActivityViewController(activityItems: [message], applicationActivities: nil)
         var presenter = self.window?.rootViewController
         while let presented = presenter?.presentedViewController { presenter = presented }
@@ -102,11 +110,33 @@ import WebKit
           result(FlutterError(code: "save", message: "The attachment could not be saved", details: nil))
         }
       case "clearPortalSession":
+        HomeWidgets.shared.clear()
         self.mailPicker?.dismiss(animated: true)
         self.finishMailSave(false)
         store.removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast) { result(nil) }
-      case "initialStudentArea":
-        result(nil)
+      case "clearAmathubaSession":
+        // Amathuba, and the service Ridge gets its sign-in from. Cookies that a
+        // whole domain shares stay, and with them the UCT sign-in.
+        let hosts = ["amathuba.uct.ac.za", "auth.brightspace.com"]
+        store.httpCookieStore.getAllCookies { cookies in
+          let group = DispatchGroup()
+          for cookie in cookies where hosts.contains(cookie.domain.trimmingCharacters(in: CharacterSet(charactersIn: "."))) {
+            group.enter()
+            store.httpCookieStore.delete(cookie) { group.leave() }
+          }
+          group.notify(queue: .main) {
+            store.httpCookieStore.getAllCookies { cookies in
+              // Where a sign-in may be left. At UCT only Amathuba's own cookies count.
+              result(hosts.filter { host in
+                cookies.contains { cookie in
+                  let domain = cookie.domain.trimmingCharacters(in: CharacterSet(charactersIn: "."))
+                  return (host == domain || host.hasSuffix("." + domain))
+                    && (!host.hasSuffix(".uct.ac.za") || cookie.name.lowercased().hasPrefix("d2l"))
+                }
+              })
+            }
+          }
+        }
       default:
         result(FlutterMethodNotImplemented)
       }
@@ -130,5 +160,92 @@ import WebKit
     _ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]
   ) {
     finishMailSave(!urls.isEmpty)
+  }
+}
+
+/// Draws PDFs with the iPhone's own reader, for lib/core/paper_reader.dart.
+final class PaperReader {
+  private var papers: [Int: PDFDocument] = [:]
+  private var last = 0
+  private let queue = DispatchQueue(label: "ridge.paper", qos: .userInitiated)
+
+  func handle(_ call: FlutterMethodCall, _ result: @escaping FlutterResult) {
+    let args = call.arguments as? [String: Any] ?? [:]
+    queue.async {
+      let answer = self.answer(call.method, args)
+      DispatchQueue.main.async { result(answer) }
+    }
+  }
+
+  private func refuse(_ code: String) -> FlutterError {
+    FlutterError(code: code, message: nil, details: nil)
+  }
+
+  private func answer(_ method: String, _ args: [String: Any]) -> Any? {
+    let id = args["id"] as? Int ?? 0
+    if method == "open" { return open(args) }
+    if method == "close" {
+      papers[id] = nil
+      return nil
+    }
+    guard let paper = papers[id] else { return refuse("gone") }
+    switch method {
+    case "sizes":
+      return sizes(paper, from: args["from"] as? Int ?? 0)
+    case "draw":
+      return draw(paper, args) ?? refuse("broken")
+    case "words":
+      return paper.page(at: args["page"] as? Int ?? 0)?.string.map { String($0.prefix(8000)) }
+    default:
+      return FlutterMethodNotImplemented
+    }
+  }
+
+  private func open(_ args: [String: Any]) -> Any {
+    guard let bytes = args["bytes"] as? FlutterStandardTypedData,
+      let paper = PDFDocument(data: bytes.data)
+    else { return refuse("broken") }
+    if paper.isLocked {
+      guard let password = args["password"] as? String else { return refuse("locked") }
+      if !paper.unlock(withPassword: password) { return refuse("password") }
+    }
+    guard paper.pageCount > 0 else { return refuse("broken") }
+    last += 1
+    papers[last] = paper
+    return ["id": last, "count": paper.pageCount, "sizes": sizes(paper, from: 0)]
+  }
+
+  /// Width and height of a page as it is read, which may be turned.
+  private func size(_ page: PDFPage) -> CGSize {
+    let box = page.bounds(for: .cropBox).size
+    return page.rotation % 180 == 0 ? box : CGSize(width: box.height, height: box.width)
+  }
+
+  private func sizes(_ paper: PDFDocument, from: Int) -> [Double] {
+    (from..<max(from, min(from + 24, paper.pageCount))).flatMap { index -> [Double] in
+      let size = paper.page(at: index).map(self.size) ?? CGSize(width: 595, height: 842)
+      return [Double(size.width), Double(size.height)]
+    }
+  }
+
+  private func draw(_ paper: PDFDocument, _ args: [String: Any]) -> FlutterStandardTypedData? {
+    guard let page = paper.page(at: args["page"] as? Int ?? 0),
+      let width = args["width"] as? Int, let height = args["height"] as? Int,
+      width > 0, height > 0, width * height <= 16_000_000,
+      let context = CGContext(
+        data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+        space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+    else { return nil }
+    let scale = args["scale"] as? Double ?? 1
+    let left = args["left"] as? Double ?? 0
+    let top = args["top"] as? Double ?? 0
+    context.setFillColor(UIColor.white.cgColor)
+    context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+    // A PDF counts from the bottom, Ridge from the top.
+    context.translateBy(x: -left, y: Double(height) + top - Double(size(page).height) * scale)
+    context.scaleBy(x: scale, y: scale)
+    page.draw(with: .cropBox, to: context)
+    guard let pixels = context.data else { return nil }
+    return FlutterStandardTypedData(bytes: Data(bytes: pixels, count: width * height * 4))
   }
 }

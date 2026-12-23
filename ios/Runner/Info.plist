@@ -22,12 +22,27 @@
 		<string>$(FLUTTER_BUILD_NAME)</string>
 		<key>CFBundleSignature</key>
 		<string>????</string>
+		<key>CFBundleURLTypes</key>
+		<array>
+			<dict>
+				<key>CFBundleTypeRole</key>
+				<string>Viewer</string>
+				<key>CFBundleURLName</key>
+				<string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
+				<key>CFBundleURLSchemes</key>
+				<array>
+					<string>ridge</string>
+				</array>
+			</dict>
+		</array>
 		<key>CFBundleVersion</key>
 		<string>$(FLUTTER_BUILD_NUMBER)</string>
+		<key>FlutterDeepLinkingEnabled</key>
+		<false/>
 		<key>NSLocationWhenInUseUsageDescription</key>
-		<string>Show your location and distance to campus places when you choose Locate me.</string>
+		<string>Ridge shows where you are on the map, how far away places are, and which Jammie stops are near you.</string>
 		<key>NSFaceIDUsageDescription</key>
-		<string>Unlock your UCT results, mail and timetable securely on this phone.</string>
+		<string>Ridge uses Face ID to keep your results, mail and timetable private.</string>
 		<key>LSRequiresIPhoneOS</key>
 		<true/>
 		<key>UIApplicationSceneManifest</key>
