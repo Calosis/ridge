@@ -12,7 +12,7 @@ class PollClient {
     final user = portal.personId;
     if (!portal.authenticated || user == null) {
       throw const PortalException(
-        'Sign in with UCT to view your quick polls.',
+        'Sign in with UCT to see your polls.',
         requiresLogin: true,
       );
     }
@@ -27,7 +27,10 @@ class PollClient {
         ? value['data']
         : null;
     if (rows is! List) {
-      throw const PortalException('UCT returned an unexpected poll list.');
+      throw const PortalException.of(
+        Trouble.noAnswer,
+        detail: 'No list of polls',
+      );
     }
 
     return records(rows)
@@ -48,7 +51,7 @@ class PollClient {
     final user = portal.personId;
     if (!portal.authenticated || user == null) {
       throw const PortalException(
-        'Sign in to submit your response.',
+        'Sign in with UCT to answer this poll.',
         requiresLogin: true,
       );
     }
@@ -56,7 +59,7 @@ class PollClient {
     final valid = poll.answers.map((a) => scalar(a['answerId'])).toSet();
     if (poll.characterLimit != null && text.length > poll.characterLimit!) {
       throw const PortalException(
-        'Your response is longer than this poll allows.',
+        'Your answer is too long for this poll. Shorten it, then send it again.',
       );
     }
     if (poll.freeText
@@ -64,7 +67,7 @@ class PollClient {
         : answers.isEmpty ||
               !valid.containsAll(answers) ||
               (!poll.multiple && answers.length != 1)) {
-      throw const PortalException('Choose a response before submitting.');
+      throw const PortalException('Choose an answer first.');
     }
 
     final ids =
@@ -73,21 +76,29 @@ class PollClient {
                 : answers)
             .map((id) => int.tryParse(id) ?? id)
             .toList();
-    final value = await portal.productValue(
-      '/cmrest/polls/addPollResponse/283',
-      body: {
-        'answerId': ids,
-        'pollOccurrenceId': int.tryParse(poll.occurrence) ?? poll.occurrence,
-        'pollId': int.tryParse(poll.id) ?? poll.id,
-        'freeTextResponse': text.trim(),
-        'code': pollUserCode(user),
-      },
+    const unsure = PortalException(
+      'UCT didn’t confirm your answer. Refresh to see whether it counted.',
     );
+    final Object? value;
+    try {
+      value = await portal.productValue(
+        '/cmrest/polls/addPollResponse/283',
+        body: {
+          'answerId': ids,
+          'pollOccurrenceId': int.tryParse(poll.occurrence) ?? poll.occurrence,
+          'pollId': int.tryParse(poll.id) ?? poll.id,
+          'freeTextResponse': text.trim(),
+          'code': pollUserCode(user),
+        },
+      );
+    } on PortalException catch (error) {
+      // It was sent, and may have arrived.
+      if (error.trouble == Trouble.noAnswer) throw unsure;
+      rethrow;
+    }
     if ((num.tryParse(scalar(value is Map ? value['data'] : value)) ?? 0) <=
         0) {
-      throw const PortalException(
-        'UCT did not confirm your response. Refresh before trying again.',
-      );
+      throw unsure;
     }
   }
 
