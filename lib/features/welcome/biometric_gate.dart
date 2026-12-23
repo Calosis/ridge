@@ -1,19 +1,34 @@
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
-import 'package:phosphor_icons/phosphor_icons.dart';
 
+import '../../api/portal/student_portal.dart';
 import '../../app/campus_store.dart';
 import '../../core/campus_clock.dart';
+import '../../core/device_security.dart';
+import '../../core/screen_privacy.dart';
 import '../../theme/ridge_theme.dart';
-import '../../ui/biometric_glyph.dart';
 import '../../ui/ridge_components.dart';
+import '../profile/sign_out.dart';
+import '../student/student_login_page.dart';
+import 'arrival_page.dart';
+import 'lock_offer.dart';
 
 /// Sits above the Navigator: pushed mail/results routes are gated as well.
+///
+/// Also asks once whether the student wants the lock, in a sheet over Home.
 class BiometricGate extends StatefulWidget {
-  const BiometricGate({super.key, required this.store, required this.child});
+  const BiometricGate({
+    super.key,
+    required this.store,
+    this.navigator,
+    required this.child,
+  });
 
   final CampusStore store;
+
+  /// Of the pages under the gate, which cannot be found from above them.
+  final GlobalKey<NavigatorState>? navigator;
   final Widget child;
 
   @override
@@ -22,54 +37,190 @@ class BiometricGate extends StatefulWidget {
 
 class _BiometricGateState extends State<BiometricGate>
     with WidgetsBindingObserver {
-  DateTime? backgrounded;
   bool autoPrompted = false;
-  bool obscured = false;
   Timer? autoTimer;
+
+  /// How long Home is there by itself before the offer comes. A page that
+  /// closes, or the welcome page that fades, is gone by then.
+  static const _settling = Duration(milliseconds: 900);
+
+  Timer? _offerTimer;
+  bool _offering = false;
+
+  /// The page the offer waits for.
+  Route<Object?>? _inTheWay;
+
+  /// Somebody was signed in when Ridge started, so it began without the welcome
+  /// page and this is not their first minute.
+  late final bool _known;
+
+  late final Listenable _offerChanges = Listenable.merge([
+    widget.store.security,
+    widget.store.studentPortal,
+    widget.store.personal,
+    widget.store,
+  ]);
+
+  /// Signing out on the way back through UCT. The door stays shut meanwhile.
+  bool _leaving = false;
+
+  static bool get _inFront => switch (WidgetsBinding.instance.lifecycleState) {
+    null || AppLifecycleState.resumed => true,
+    _ => false,
+  };
+
+  /// Whether there is something of a student to hide. What is saved shows
+  /// without a connection and after the session ended too, so the lock does not
+  /// wait for UCT. On a new phone a student's own entries can have moved along
+  /// without the sign-in.
+  bool get _own =>
+      widget.store.studentPortal.session != StudentSession.visitor ||
+      !widget.store.personal.isVisitor;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    ScreenPrivacy.instance.listen(widget.store.security.openedOutside);
     widget.store.security.check();
+    _known = widget.store.studentPortal.session != StudentSession.visitor;
+    _offerChanges.addListener(_considerOffer);
+    _considerOffer();
   }
 
   @override
   void dispose() {
     autoTimer?.cancel();
+    _offerTimer?.cancel();
+    _offerChanges.removeListener(_considerOffer);
+    ScreenPrivacy.instance.listen(null);
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (widget.store.security.enabled) {
-      setState(() => obscured = state != AppLifecycleState.resumed);
+    // Coming back after a long absence asks at once, also when the last
+    // question was turned down.
+    if (widget.store.security.follow(state)) {
+      setState(() => autoPrompted = false);
     }
-    // Native biometric prompts can also change the app lifecycle. They must
-    // not start a new background timeout while an unlock is in progress.
-    if (state == AppLifecycleState.paused && !widget.store.security.busy) {
-      backgrounded = DateTime.now();
-    }
+    // A face, a finger or a screen lock may have come or gone meanwhile. And a
+    // question that was interrupted is asked again now.
     if (state == AppLifecycleState.resumed) {
-      final lastBackgrounded = backgrounded;
-      backgrounded = null;
-      if (!widget.store.security.busy &&
-          lastBackgrounded != null &&
-          DateTime.now().difference(lastBackgrounded) >
-              const Duration(minutes: 5)) {
-        autoPrompted = false;
-        widget.store.security.lock();
-      }
+      widget.store.security.check();
+      setState(() {});
+      _considerOffer();
     }
   }
 
-  Future<void> unlock({bool enable = false}) async {
-    if (enable) {
-      await widget.store.security.enable();
-    } else {
-      await widget.store.security.authenticate();
+  /// Whether the question about the lock is still open.
+  bool get _offers {
+    final CampusStore(:security, studentPortal: portal) = widget.store;
+    return portal.authenticated &&
+        security.available == true &&
+        !security.enabled &&
+        !security.asked &&
+        !_leaving;
+  }
+
+  /// One first question at a time. The welcome page and entries from before the
+  /// sign-in go first; whoever leaves those lying is asked at the next start.
+  bool get _turn =>
+      _known ||
+      widget.store.welcomed && !widget.store.personal.offersVisitorItems;
+
+  void _considerOffer() {
+    if (!mounted || _offering || !_offers || !_turn) return;
+    if (_offerTimer?.isActive ?? false) return;
+    _offerTimer = Timer(_settling, _offerLock);
+  }
+
+  static Route<Object?>? _topOf(NavigatorState pages) {
+    Route<Object?>? top;
+    pages.popUntil((route) {
+      top = route;
+      return true;
+    });
+    return top;
+  }
+
+  /// Opens the offer when nothing lies over the first page: not UCT's sign-in,
+  /// not another sheet. Otherwise once that has closed.
+  Future<void> _offerLock() async {
+    if (!mounted || _offering || !_offers || !_turn || !_inFront) return;
+    final pages = widget.navigator?.currentState ?? Navigator.maybeOf(context);
+    final top = pages == null ? null : _topOf(pages);
+    if (pages == null || top == null) return;
+    if (!top.isFirst) {
+      if (_inTheWay == top) return;
+      _inTheWay = top;
+      top.popped.whenComplete(() {
+        if (_inTheWay == top) _inTheWay = null;
+        _considerOffer();
+      });
+      return;
     }
+
+    _offering = true;
+    final security = widget.store.security;
+    final answer = await askToLock(
+      pages.context,
+      security: security,
+      changes: _offerChanges,
+      asks: () => _offers,
+    );
+    _offering = false;
+    if (!mounted) return;
+    switch (answer) {
+      case LockAnswer.lock:
+        showRidgeToast(context, 'Ridge now asks for ${security.way.words}.');
+      case LockAnswer.noThanks:
+        await security.decline();
+      case null when !_offers:
+        break;
+      // A tapped notification closes every sheet to open its page. Nobody has
+      // answered then.
+      case null when !(_topOf(pages)?.isFirst ?? true):
+        _considerOffer();
+      // Back, a swipe or a tap beside it: no as well, and Ridge does not ask
+      // twice.
+      case null:
+        await security.decline();
+        if (!mounted) return;
+        showRidgeToast(context, 'You can lock Ridge in You, under Security.');
+    }
+  }
+
+  Future<void> unlock() async {
+    final security = widget.store.security;
+    await security.authenticate();
+    if (mounted && security.interrupted) setState(() => autoPrompted = false);
+  }
+
+  /// The way back for everybody the phone does not recognise: out of UCT, which
+  /// takes what is hidden here with it, and in again with the password.
+  ///
+  /// The lock comes off when all of that is gone, or once the password was
+  /// right. Nothing opens because something went wrong on the way.
+  Future<void> _throughUct() async {
+    if (_leaving) return;
+    setState(() => _leaving = true);
+    final CampusStore(:security, studentPortal: portal) = widget.store;
+    var gone = false;
+    try {
+      await leaveUct(context, () async {
+        await widget.store.signOut();
+        gone = true;
+      });
+      if (gone && !_own) await security.disable();
+    } finally {
+      if (mounted) setState(() => _leaving = false);
+    }
+    final pages = widget.navigator?.currentContext;
+    if (_own || portal.cookiesLeft || pages == null || !pages.mounted) return;
+    final result = await StudentLoginPage.open(pages, portal);
+    if (result == SignInResult.signedIn && !gone) await security.disable();
   }
 
   @override
@@ -77,155 +228,109 @@ class _BiometricGateState extends State<BiometricGate>
     listenable: Listenable.merge([
       widget.store.security,
       widget.store.studentPortal,
+      widget.store.personal,
     ]),
     builder: (context, _) {
       final security = widget.store.security;
-      final connected = widget.store.studentPortal.authenticated;
-      final offer =
-          connected &&
-          security.available &&
-          !security.enabled &&
-          !security.asked;
-      final locked = connected && security.enabled && security.locked;
-      if (locked && !autoPrompted) {
+      final portal = widget.store.studentPortal;
+      final locked = _own && security.enabled && security.locked;
+      final shut = locked || _leaving;
+      if (locked && !security.lost && !autoPrompted && _inFront) {
         autoPrompted = true;
         autoTimer = Timer(const Duration(milliseconds: 500), () {
-          if (mounted &&
-              security.enabled &&
-              security.locked &&
-              !security.busy) {
+          if (!mounted || !security.enabled || !security.locked) return;
+          if (!_inFront) {
+            autoPrompted = false;
+          } else if (!security.busy && !_leaving) {
             unlock();
           }
         });
       }
       return Stack(
         children: [
-          Offstage(offstage: locked, child: widget.child),
-          if (offer || locked)
-            Positioned.fill(
-              child: Material(
-                color: context.rc.canvas,
-                child: SafeArea(
-                  child: SingleChildScrollView(
-                    child: Padding(
-                      padding: const EdgeInsets.fromLTRB(28, 60, 28, 32),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          if (locked) ...[
-                            Text(
-                              '${campusGreeting(ClockScope.now(context))},',
-                              style: RidgeType.display(34),
-                            ),
-                            Text(
-                              '${widget.store.studentPortal.displayName?.split(' ').first ?? 'welcome back'}.',
-                              style: RidgeType.display(34),
-                            ),
-                            const SizedBox(height: 36),
-                          ],
-                          Center(
-                            child: BiometricGlyph(
-                              face: security.face,
-                              busy: security.busy,
-                              success: false,
-                            ),
-                          ),
-                          const SizedBox(height: 35),
-                          Text(
-                            locked
-                                ? 'Welcome back.'
-                                : 'Unlock with ${security.face ? 'Face ID' : 'your fingerprint'}?',
-                            textAlign: TextAlign.center,
-                            style: RidgeType.display(32),
-                          ),
-                          const SizedBox(height: 14),
-                          Text(
-                            locked
-                                ? 'Unlock to get back to your day.'
-                                : 'Open Ridge with ${security.face ? 'a glance' : 'a touch'} instead of signing in every time.',
-                            textAlign: TextAlign.center,
-                            style: TextStyle(
-                              color: context.rc.ink2,
-                              height: 1.6,
-                              fontSize: 15,
-                            ),
-                          ),
-                          const SizedBox(height: 32),
-                          if (!locked)
-                            RidgeGroup(
-                              children: [
-                                RidgeRow(
-                                  title: 'Your personal campus',
-                                  subtitle: 'Results, mail and timetable stay behind it',
-                                  icon: PhosphorIconsDuotone.shieldCheck,
-                                  color: context.rc.fynbos,
-                                  trailing: const SizedBox(),
-                                ),
-                                RidgeRow(
-                                  title: 'Only on this phone',
-                                  subtitle:
-                                      'UCT never sees your biometric data',
-                                  icon: PhosphorIconsDuotone.lockKey,
-                                  color: context.rc.fynbos,
-                                  trailing: const SizedBox(),
-                                ),
-                              ],
-                            ),
-                          const SizedBox(height: 32),
-                          RidgeButton(
-                            label: locked
-                                ? 'Unlock'
-                                : 'Turn on ${security.face ? 'Face ID' : 'fingerprint unlock'}',
-                            loading: security.busy,
-                            onPressed: () => unlock(enable: !locked),
-                          ),
-                          const SizedBox(height: 10),
-                          TextButton(
-                            onPressed: security.busy
-                                ? null
-                                : () async {
-                                    if (locked) {
-                                      await widget.store.signOut();
-                                      await security.disable();
-                                    } else {
-                                      await security.decline();
-                                    }
-                                  },
-                            child: Text(
-                              locked ? 'Use UCT sign-in instead' : 'Not now',
-                            ),
-                          ),
-                          if (!locked)
-                            Text(
-                              'You can change this any time in You → Security.',
-                              textAlign: TextAlign.center,
-                              style: TextStyle(
-                                fontSize: 12,
-                                color: context.rc.ink2,
-                              ),
-                            ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-              ),
+          Offstage(offstage: shut, child: widget.child),
+          // Appears at once, because it hides something. Leaves gently.
+          Positioned.fill(
+            child: AnimatedSwitcher(
+              duration: Duration.zero,
+              reverseDuration: context.reduceMotion
+                  ? Duration.zero
+                  : RidgeMotion.standard,
+              child: shut
+                  ? _Door(
+                      security: security,
+                      leaving: _leaving,
+                      name: portal.firstName,
+                      campusLight: widget.store.campusLight,
+                      onUnlock: unlock,
+                      onUct: _throughUct,
+                    )
+                  : const IgnorePointer(child: SizedBox.shrink()),
             ),
-          if (obscured && connected)
-            Positioned.fill(
-              child: ColoredBox(
-                color: context.rc.canvas,
-                child: Center(
-                  child: Icon(
-                    PhosphorIconsRegular.lockKey,
-                    color: context.rc.ink3,
-                    size: 40,
-                  ),
-                ),
-              ),
-            ),
+          ),
         ],
       );
     },
   );
+}
+
+/// The locked door.
+class _Door extends StatelessWidget {
+  const _Door({
+    required this.security,
+    required this.leaving,
+    required this.name,
+    required this.campusLight,
+    required this.onUnlock,
+    required this.onUct,
+  });
+
+  final DeviceSecurity security;
+  final bool leaving;
+  final String? name;
+  final bool campusLight;
+  final VoidCallback onUnlock;
+  final VoidCallback onUct;
+
+  String get _message {
+    if (leaving) return 'Signing you out of UCT first.';
+    if (security.lost) {
+      return 'Your phone has no screen lock any more. Sign in with UCT to '
+          'open Ridge.';
+    }
+    if (security.trouble case final trouble?) return trouble.words;
+    // Until the phone has said what it has, nothing here would be sure.
+    if (security.available == null) return '';
+    return '${sentenceCase(security.way.words)} opens it.';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final now = ClockScope.now(context);
+    final greeting = campusGreeting(now);
+    // The phone can say nothing about its owner any more.
+    final onlyUct = security.lost;
+    return ArrivalPage(
+      // The sky Today opens with, so unlocking only clears the way.
+      date: now,
+      campusLight: campusLight,
+      title: switch (name) {
+        null || '' => '$greeting.',
+        final first => '$greeting,\n$first.',
+      },
+      state: 'Ridge is locked',
+      message: _message,
+      // The lock is where a thumb goes, so it works too.
+      onMark: onlyUct || leaving || security.busy ? null : onUnlock,
+      action: onlyUct ? 'Sign in with UCT' : 'Unlock Ridge',
+      onAction: leaving
+          ? null
+          : onlyUct
+          ? onUct
+          : onUnlock,
+      other: onlyUct ? null : 'Sign in with UCT instead',
+      // The way back stays open, also when the phone's question got lost.
+      onOther: leaving ? null : onUct,
+    );
+  }
 }

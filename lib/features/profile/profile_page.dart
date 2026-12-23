@@ -1,468 +1,505 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:phosphor_icons/phosphor_icons.dart';
 
+import '../../api/portal/student_portal.dart';
 import '../../app/campus_store.dart';
 import '../../core/calendar_reminders.dart';
+import '../../core/campus_clock.dart';
+import '../../core/home_widgets/home_widgets.dart';
+import '../../data/live/official_pages.dart';
+import '../../data/portal/student_models.dart';
 import '../../theme/ridge_theme.dart';
-import '../../ui/campus_landscape.dart';
+import '../../ui/common.dart';
 import '../../ui/ridge_components.dart';
 import '../../ui/ridge_navigation.dart';
 import '../services/service_pages.dart';
-import '../student/alert_notification_settings.dart';
-import '../student/student_hub.dart';
 import '../student/student_login_page.dart';
+import '../student_card/student_card_page.dart';
+import 'appearance_card.dart';
+import 'reminder_words.dart';
 import 'reminders_page.dart';
+import 'saved_page.dart';
+import 'sign_out.dart';
+import 'unlock_setting.dart';
 
-class ProfilePage extends StatelessWidget {
-  const ProfilePage({
-    super.key,
-    required this.store,
-    required this.onPins,
-    this.reminders,
-  });
+/// The account, and everything about how Ridge behaves on this phone.
+class ProfilePage extends StatefulWidget {
+  const ProfilePage({super.key, required this.store, this.reminders});
 
   final CampusStore store;
-  final VoidCallback onPins;
+
   final CalendarReminders? reminders;
 
+  @override
+  State<ProfilePage> createState() => _ProfilePageState();
+}
+
+class _ProfilePageState extends State<ProfilePage> {
   static const _projectUrl = 'https://github.com/Calosis/ridge';
+
+  /// Whether this phone can have Ridge's widgets.
+  bool _widgets = false;
+
+  CampusStore get store => widget.store;
+
+  @override
+  void initState() {
+    super.initState();
+    HomeWidgets.canAdd().then((can) {
+      if (mounted && can) setState(() => _widgets = true);
+    });
+  }
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-    listenable: Listenable.merge([store, store.studentPortal, store.security]),
+    listenable: Listenable.merge([
+      store,
+      store.content,
+      store.studentPortal,
+      store.security,
+      store.personal,
+      widget.reminders,
+    ]),
     builder: (context, _) {
       final c = context.rc;
+      // Large type needs more of them for the same words.
+      final lines = MediaQuery.textScalerOf(context).scale(1) > 1.3 ? 5 : 2;
       final portal = store.studentPortal;
-      return RidgePage(
-        title: 'You',
-        animateContent: false,
-        children: [
-          RidgeEntrance(
-            child: Container(
-              clipBehavior: Clip.antiAlias,
-              decoration: ShapeDecoration(
-                shape: ridgeShape(26),
-                gradient: LinearGradient(
-                  begin: Alignment.topLeft,
-                  end: Alignment.bottomRight,
-                  colors: Theme.of(context).brightness == Brightness.dark
-                      ? const [
-                          Color(0xFF233946),
-                          Color(0xFF2F4854),
-                          Color(0xFF42606A),
-                        ]
-                      : const [
-                          RidgeColors.peakNavy,
-                          Color(0xFF173F6A),
-                          Color(0xFF2B5D8F),
-                        ],
-                ),
-              ),
-              child: Stack(
-                children: [
-                  const Positioned(
-                    left: 0,
-                    right: 0,
-                    bottom: 0,
-                    height: 65,
-                    child: Opacity(
-                      opacity: .25,
-                      child: RidgeLine(color: RidgeColors.cream),
-                    ),
-                  ),
-                  Padding(
-                    padding: const EdgeInsets.all(22),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(
-                          children: [
-                            Container(
-                              width: 54,
-                              height: 54,
-                              alignment: Alignment.center,
-                              decoration: const BoxDecoration(
-                                color: RidgeColors.cream,
-                                shape: BoxShape.circle,
-                              ),
-                              child: Text(
-                                portal.displayName?.substring(0, 1) ?? 'U',
-                                style: const TextStyle(
-                                  fontSize: 20,
-                                  color: RidgeColors.peakNavy,
-                                  fontWeight: FontWeight.w600,
-                                ),
-                              ),
-                            ),
-                            const SizedBox(width: 14),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    portal.displayName ?? 'Welcome, visitor.',
-                                    style: RidgeType.display(
-                                      24,
-                                      color: RidgeColors.cream,
-                                    ),
-                                  ),
-                                  const SizedBox(height: 4),
-                                  Text(
-                                    portal.authenticated
-                                        ? 'Your UCT account'
-                                        : 'University of Cape Town',
-                                    style: TextStyle(
-                                      color: RidgeColors.cream.withValues(
-                                        alpha: .75,
-                                      ),
-                                      fontSize: 13,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 28),
-                        Text(
-                          portal.authenticated
-                              ? 'Connected to UCT'
-                              : 'A place for your campus day.',
-                          style: const TextStyle(
-                            color: RidgeColors.cream,
-                            fontFamily: 'GeistMono',
-                            fontSize: 13,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
+      final reminders = widget.reminders;
+      final session = portal.session;
+      // The same student, also when UCT ended the session or cannot be reached.
+      final known = session != StudentSession.visitor;
+      final parts = [
+        Column(
+          key: const ValueKey('account'),
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            _Identity(
+              name: switch (session) {
+                StudentSession.active => portal.displayName,
+                StudentSession.visitor => null,
+                _ => portal.firstName,
+              },
+              session: session,
             ),
-          ),
-          const RidgeSection('Appearance'),
-          RidgeCard(
-            child: Column(
-              children: [
-                RidgeSegment(
-                  value: store.themeMode,
-                  values: const {
-                    ThemeMode.system: 'System',
-                    ThemeMode.light: 'Day',
-                    ThemeMode.dark: 'Night',
-                  },
-                  onChanged: store.setTheme,
-                ),
-                const SizedBox(height: 18),
-                Row(
-                  children: [
-                    Icon(
-                      PhosphorIconsDuotone.sunHorizon,
-                      color: c.amber,
-                      size: 24,
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          const Text(
-                            'Campus Light',
-                            style: TextStyle(
-                              fontSize: 15,
-                              fontWeight: FontWeight.w500,
-                            ),
-                          ),
-                          const SizedBox(height: 3),
-                          Text(
-                            'Today’s sky follows the time in Cape Town',
-                            style: TextStyle(fontSize: 12.5, color: c.ink2),
-                          ),
-                        ],
-                      ),
-                    ),
-                    Switch(
-                      value: store.campusLight,
-                      onChanged: store.setCampusLight,
-                    ),
-                  ],
-                ),
-              ],
-            ),
-          ),
-          const RidgeSection('Preferences'),
-          RidgeGroup(
-            children: [
-              RidgeRow(
-                title: 'Notifications',
-                subtitle: 'Your UCT alerts',
-                icon: PhosphorIconsDuotone.bell,
-                color: c.protea,
-                onTap: () => showModalBottomSheet<void>(
-                  context: context,
-                  isScrollControlled: true,
-                  builder: (context) => SafeArea(
-                    child: Padding(
-                      padding: const EdgeInsets.fromLTRB(20, 0, 20, 24),
-                      child: portal.authenticated
-                          ? AlertNotificationSettings(portal: portal)
-                          : const RidgeNote(
-                              'Sign in with UCT to manage alert notifications.',
-                            ),
-                    ),
+            const SizedBox(height: RidgeSpace.xl),
+            if (switch (session) {
+                  StudentSession.visitor => RidgeSignIn.section(
+                    title: 'Your classes, marks and mail',
+                    onSignIn: () => StudentLoginPage.open(context, portal),
                   ),
-                ),
-              ),
-              RidgeRow(
-                title: 'Distances',
-                subtitle: 'For campus directions',
-                icon: PhosphorIconsDuotone.ruler,
-                color: c.kelp,
-                trailing: SizedBox(
-                  width: 108,
-                  child: RidgeSegment(
-                    value: store.miles,
-                    values: const {false: 'km', true: 'mi'},
-                    onChanged: store.setMiles,
+                  StudentSession.ended => RidgeSignIn.section(
+                    ended: true,
+                    message: 'What you added yourself is still here. Sign in again for your classes, marks and mail.',
+                    onSignIn: () => StudentLoginPage.open(context, portal),
                   ),
-                ),
-              ),
-              if (reminders != null && portal.authenticated)
-                RidgeRow(
-                  title: 'Calendar reminders',
-                  subtitle: 'Choose a reminder for each UCT calendar',
-                  icon: PhosphorIconsDuotone.calendarCheck,
-                  color: c.atlantic,
-                  onTap: () =>
-                      ridgePush(context, RemindersPage(reminders: reminders!)),
-                ),
-              RidgeRow(
-                title: 'Hub pins',
-                subtitle: store.hubPins.join(', '),
-                icon: PhosphorIconsDuotone.squaresFour,
-                color: c.atlantic,
-                onTap: onPins,
-              ),
+                  StudentSession.unconfirmed when portal.offline =>
+                    RidgeOfflineNote(
+                      waiting: 'Your classes, marks and mail',
+                      onRetry: portal.restore,
+                    ),
+                  _ => null,
+                }
+                case final note?) ...[
+              note,
+              const SizedBox(height: RidgeSpace.xl),
             ],
-          ),
-          if (portal.authenticated && store.security.available) ...[
-            const RidgeSection('Security'),
             RidgeGroup(
               children: [
-                RidgeRow(
-                  title: 'Biometric unlock',
-                  subtitle: 'Protect your personal UCT services',
-                  icon: PhosphorIconsDuotone.fingerprint,
-                  color: c.erica,
-                  trailing: Switch(
-                    value: store.security.enabled,
-                    onChanged: (value) async {
-                      if (value) {
-                        await store.security.enable();
-                      } else {
-                        await store.security.disable();
-                      }
-                    },
+                if (known)
+                  RidgeRow(
+                    title: 'Student card',
+                    subtitle: 'Your student number',
+                    subtitleLines: lines,
+                    icon: PhosphorIconsDuotone.identificationCard,
+                    color: c.kelp,
+                    onTap: () =>
+                        ridgePush(context, StudentCardPage(store: store)),
                   ),
+                RidgeRow(
+                  title: 'Saved',
+                  icon: PhosphorIconsDuotone.bookmarkSimple,
+                  color: c.atlantic,
+                  subtitle:
+                      SavedPage.summary(store) ??
+                      'Places, Jammie routes and services you saved',
+                  subtitleLines: lines,
+                  onTap: () => ridgePush(context, SavedPage(store: store)),
                 ),
+                if (reminders != null)
+                  RidgeRow(
+                    title: 'Reminders and notifications',
+                    subtitle: _nextReminder(reminders, ClockScope.now(context)),
+                    subtitleLines: lines,
+                    icon: PhosphorIconsDuotone.bell,
+                    color: c.disa,
+                    onTap: () =>
+                        ridgePush(context, RemindersPage(reminders: reminders)),
+                  ),
+                if (_widgets)
+                  RidgeRow(
+                    title: 'Home screen widgets',
+                    subtitle: 'See your day without opening Ridge',
+                    subtitleLines: lines,
+                    icon: PhosphorIconsDuotone.squaresFour,
+                    color: c.restio,
+                    onTap: () => _addWidget(context),
+                  ),
               ],
             ),
           ],
-          const RidgeSection('UCT services'),
-          RidgeGroup(
+        ),
+        _Part('Appearance', child: AppearanceCard(store: store)),
+        if (portal.authenticated && UnlockSetting.shows(store.security))
+          _Part('Security', child: UnlockSetting(security: store.security)),
+        _Part(
+          'Help and about',
+          child: RidgeGroup(
+            inset: RidgeSpace.l,
             children: [
               RidgeRow(
-                title: 'All UCT services',
-                subtitle: 'Live menu, guides and service applications',
-                icon: PhosphorIconsDuotone.squaresFour,
-                color: c.atlantic,
-                onTap: () =>
-                    ridgePush(context, ServiceDirectoryPage(store: store)),
-              ),
-              RidgeRow(
-                title: 'Refresh university content',
-                subtitle: 'Updates services, guides and campus places',
-                icon: PhosphorIconsDuotone.arrowsClockwise,
-                color: c.fynbos,
-                onTap: () => store.content.refresh(force: true),
-              ),
-              RidgeRow(
-                title: 'Guest & prospective students',
-                subtitle: 'Choose the university’s public profile',
-                icon: PhosphorIconsDuotone.users,
-                color: c.erica,
-                onTap: () => showModalBottomSheet<void>(
-                  context: context,
-                  builder: (sheet) => SafeArea(
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        for (final profile in [
-                          ('13307', '11769', 'Student / Staff'),
-                          ('349', '309', 'Guest'),
-                          ('7608', '6909', 'Prospective student'),
-                        ])
-                          ListTile(
-                            title: Text(profile.$3),
-                            onTap: () async {
-                              Navigator.pop(sheet);
-                              await store.preferences.setString(
-                                'publicProfile',
-                                profile.$1,
-                              );
-                              if (context.mounted) {
-                                await openServiceLink(
-                                  context,
-                                  store,
-                                  'https://uct.ombiel.co.uk/campusm/home#select-profile/${profile.$2}',
-                                  title: profile.$3,
-                                );
-                              }
-                              await store.content.refresh(
-                                force: true,
-                                profileId: profile.$1,
-                              );
-                            },
-                          ),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-            ],
-          ),
-          const RidgeSection('Your account'),
-          RidgeGroup(
-            children: [
-              RidgeRow(
-                title: 'Terms of use',
-                icon: PhosphorIconsDuotone.fileText,
-                color: c.atlantic,
+                title: 'Send feedback to UCT',
                 onTap: () => openServiceLink(
                   context,
                   store,
-                  '$portalWebsite#terms-of-use',
+                  '${OfficialPage.uctMobile.address}#feedback',
+                  title: 'Feedback',
+                ),
+              ),
+              RidgeRow(title: 'Share Ridge', onTap: () => _share(context)),
+              RidgeRow(
+                title: 'Terms of use',
+                onTap: () => openServiceLink(
+                  context,
+                  store,
+                  '${OfficialPage.uctMobile.address}#terms-of-use',
                   title: 'Terms of use',
                 ),
               ),
               RidgeRow(
                 title: 'Privacy policy',
-                icon: PhosphorIconsDuotone.shieldCheck,
-                color: c.kelp,
                 onTap: () => openServiceLink(
                   context,
                   store,
-                  '$portalWebsite#privacy-policy',
+                  '${OfficialPage.uctMobile.address}#privacy-policy',
                   title: 'Privacy policy',
                 ),
               ),
-              RidgeRow(
-                title: 'Feedback & suggestions',
-                subtitle: 'Rate the service, report a problem or share an idea',
-                icon: PhosphorIconsDuotone.chatCircleDots,
-                color: c.protea,
-                onTap: () => openServiceLink(
-                  context,
-                  store,
-                  '$portalWebsite#feedback',
-                  title: 'Feedback',
-                ),
-              ),
-              RidgeRow(
-                title: 'Share Ridge',
-                icon: PhosphorIconsDuotone.shareNetwork,
-                color: c.atlantic,
-                onTap: () async {
-                  try {
-                    await const MethodChannel('ridge/session')
-                        .invokeMethod<void>(
-                          'shareRidge',
-                          'Ridge — your UCT campus companion. $_projectUrl',
-                        );
-                  } on MissingPluginException {
-                    if (context.mounted) {
-                      await openServiceLink(
-                        context,
-                        store,
-                        _projectUrl,
-                        title: 'Ridge',
-                      );
-                    }
-                  }
-                },
-              ),
-              RidgeRow(
-                title: portal.authenticated
-                    ? 'Student services'
-                    : 'Sign in with UCT',
-                subtitle: portal.authenticated
-                    ? 'Manage your connected account'
-                    : 'Results, mail, timetable and notices',
-                icon: PhosphorIconsDuotone.identificationCard,
-                color: c.erica,
-                onTap: () => ridgePush(
-                  context,
-                  portal.authenticated
-                      ? StudentHub(portal: portal, onSignOut: store.signOut)
-                      : StudentLoginPage(portal: portal),
-                ),
-              ),
-              if (portal.authenticated)
-                RidgeRow(
-                  title: 'Sign out',
-                  subtitle: 'Clear your UCT session on this device',
-                  icon: PhosphorIconsDuotone.signOut,
-                  color: c.signal,
-                  onTap: () async {
-                    final confirmed = await showDialog<bool>(
-                      context: context,
-                      builder: (context) => AlertDialog(
-                        title: const Text('Sign out of UCT?'),
-                        content: const Text(
-                          'This clears your session and personal information from this app.',
-                        ),
-                        actions: [
-                          TextButton(
-                            onPressed: () => Navigator.pop(context, false),
-                            child: const Text('Cancel'),
-                          ),
-                          FilledButton(
-                            onPressed: () => Navigator.pop(context, true),
-                            child: const Text('Sign out'),
-                          ),
-                        ],
-                      ),
-                    );
-                    if (confirmed == true) await store.signOut();
-                  },
-                ),
+              RidgeRow(title: 'About Ridge', onTap: () => _about(context)),
             ],
           ),
-          const RidgeSection('About'),
-          RidgeGroup(
+        ),
+      ];
+      return RidgePage(
+        title: 'You',
+        maxWidth: RidgeSpace.maxWide,
+        // The parts arrive one by one instead of the columns all at once.
+        animateContent: false,
+        children: [
+          RidgeColumns(
+            flow: true,
+            gap: RidgeSpace.xl,
+            runGap: RidgeSpace.xl,
             children: [
-              RidgeRow(
-                title: 'About Ridge',
-                subtitle: 'An independent Flutter rebuild',
-                icon: PhosphorIconsDuotone.info,
-                color: c.restio,
-                onTap: () => showAboutDialog(
-                  context: context,
-                  applicationName: 'Ridge',
-                  applicationVersion: '1.0 · Ridge',
-                  children: [
-                    const Text(
-                      'A campus companion built around your day. Timetables and directory data are available offline. Personal services connect through your UCT account. This is an independent client.',
-                    ),
-                  ],
-                ),
-              ),
+              for (final (index, part) in parts.indexed)
+                RidgeEntrance(key: part.key, order: index, child: part),
             ],
           ),
+          // Last on every screen, never in the middle of a column.
+          if (known)
+            Padding(
+              padding: const EdgeInsets.only(top: RidgeSpace.xl),
+              child: Align(
+                alignment: AlignmentDirectional.centerStart,
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(
+                    maxWidth: context.window.compact ? double.infinity : 300,
+                  ),
+                  child: _SignOutButton(store: store),
+                ),
+              ),
+            ),
         ],
       );
     },
+  );
+
+  /// The answer the page behind the row opens with.
+  static String _nextReminder(CalendarReminders reminders, DateTime now) {
+    // The campus clock is SAST wall time, reminders are planned in instants.
+    final next = reminders
+        .upcoming(now.subtract(const Duration(hours: 2)))
+        .firstOrNull;
+    if (next != null) {
+      return '${reminderDay(uctTime(next.at), now)} at ${hhmm(next.at)}: ${next.title}';
+    }
+    final portal = reminders.briefing.portal;
+    if (!reminders.settings.values.any((lead) => lead >= 0)) {
+      return portal.authenticated
+          ? 'No reminders yet'
+          : 'Before classes, exams and what you add';
+    }
+    return portal.authenticated && reminders.briefing.updatedAt != null
+        ? 'Nothing coming up'
+        : 'Your classes haven’t loaded yet';
+  }
+
+  Future<void> _addWidget(BuildContext context) async {
+    if (defaultTargetPlatform == TargetPlatform.iOS) {
+      return _showWidgetSteps(context);
+    }
+    final kind = await showRidgeSheet<HomeWidgetKind>(
+      context,
+      title: 'Add a widget',
+      subtitle: 'Your phone asks before it adds one.',
+      builder: (sheet) => RidgeGroup(
+        inset: RidgeSpace.l,
+        children: [
+          for (final kind in HomeWidgetKind.values)
+            RidgeRow(
+              title: kind.title,
+              subtitle: kind.description,
+              onTap: () => Navigator.pop(sheet, kind),
+            ),
+        ],
+      ),
+    );
+    if (kind == null || await HomeWidgets.add(kind) || !context.mounted) return;
+
+    showRidgeToast(
+      context,
+      'The widget wasn’t added. Try adding it from your home screen.',
+      icon: PhosphorIconsRegular.warningCircle,
+    );
+  }
+
+  /// iOS lets nobody but the student add a widget. The words are those of iOS,
+  /// so that they can be found on the screen.
+  Future<void> _showWidgetSteps(BuildContext context) => showRidgeSheet<void>(
+    context,
+    title: 'Add a widget',
+    subtitle: 'You add widgets from the Home Screen itself.',
+    builder: (sheet) => Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        RidgeGroup(
+          inset: RidgeSpace.l,
+          children: [
+            for (final (index, (title, detail)) in const [
+              (
+                'Touch and hold an empty spot',
+                'On your Home Screen, until the apps jiggle.',
+              ),
+              (
+                'Tap Edit, then Add Widget',
+                'At the top left. Before iOS 18 it is the + there.',
+              ),
+              ('Look for Ridge', 'Then pick a widget and a size.'),
+            ].indexed)
+              RidgeRow(
+                leading: SizedBox(
+                  width: MediaQuery.textScalerOf(sheet).scale(16),
+                  child: Text('${index + 1}', style: sheet.type.heading),
+                ),
+                title: title,
+                subtitle: detail,
+                subtitleLines: 4,
+              ),
+          ],
+        ),
+        const SizedBox(height: RidgeSpace.l),
+        Text(
+          'Up next and Jammie also fit on the Lock Screen. Touch and hold it, '
+          'then tap Customise.',
+          style: sheet.type.body.copyWith(color: sheet.rc.ink2),
+        ),
+      ],
+    ),
+  );
+
+  Future<void> _share(BuildContext context) async {
+    try {
+      await const MethodChannel('ridge/session').invokeMethod<void>(
+        'shareRidge',
+        'Ridge is an app for UCT students, with classes, Jammie times and a '
+            'campus map. $_projectUrl',
+      );
+    } on MissingPluginException {
+      if (context.mounted) {
+        await openServiceLink(context, store, _projectUrl, title: 'Ridge');
+      }
+    }
+  }
+
+  void _about(BuildContext context) => showRidgeSheet<void>(
+    context,
+    title: 'Ridge',
+    subtitle: 'Version 1.0',
+    builder: (sheet) => Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text('Ridge isn’t made or run by UCT.', style: context.type.body),
+        const SizedBox(height: RidgeSpace.l),
+        const RidgeFacts([
+          RidgeFact(
+            icon: PhosphorIconsDuotone.cloudSlash,
+            label: 'Works offline',
+            value: 'Timetables and places',
+          ),
+          RidgeFact(
+            icon: PhosphorIconsDuotone.bank,
+            label: 'Needs you to sign in',
+            value: 'Results, mail and calendar',
+          ),
+        ]),
+        const SizedBox(height: RidgeSpace.m),
+        RidgeGroup(
+          inset: RidgeSpace.l,
+          children: [
+            RidgeRow(
+              title: 'See the code',
+              external: true,
+              onTap: () => openLink(sheet, _projectUrl),
+            ),
+            RidgeRow(
+              title: 'Open source licences',
+              onTap: () => showLicensePage(
+                context: sheet,
+                applicationName: 'Ridge',
+                applicationVersion: '1.0',
+              ),
+            ),
+          ],
+        ),
+      ],
+    ),
+  );
+}
+
+class _Part extends StatelessWidget {
+  _Part(this.title, {required this.child}) : super(key: ValueKey(title));
+
+  final String title;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [RidgeSection(title, first: true), child],
+  );
+}
+
+/// Who is using Ridge. A name and a state, nothing to manage.
+class _Identity extends StatelessWidget {
+  const _Identity({required this.name, required this.session});
+
+  final String? name;
+  final StudentSession session;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.rc;
+    final connected = session == StudentSession.active;
+    // Why there is no session is said below, once.
+    final state = switch (session) {
+      StudentSession.active => 'Signed in with UCT',
+      StudentSession.unconfirmed => name == null ? null : 'Your UCT account',
+      _ => 'Not signed in',
+    };
+    final initial = name?.trim().characters.firstOrNull?.toUpperCase();
+    return MergeSemantics(
+      child: Row(
+        children: [
+          ExcludeSemantics(
+            child: Container(
+              width: 60,
+              height: 60,
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                color: connected ? c.primary : c.surface,
+                shape: BoxShape.circle,
+                border: connected ? null : Border.all(color: c.line),
+              ),
+              child: initial == null
+                  ? Icon(
+                      PhosphorIconsRegular.user,
+                      size: 26,
+                      color: connected ? c.onPrimary : c.ink2,
+                    )
+                  : Text(
+                      initial,
+                      textScaler: TextScaler.noScaling,
+                      style: RidgeType.figure(
+                        27,
+                        color: connected ? c.onPrimary : c.ink,
+                      ),
+                    ),
+            ),
+          ),
+          const SizedBox(width: RidgeSpace.l),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  name ??
+                      (session == StudentSession.visitor
+                          ? 'Visitor'
+                          : 'Your UCT account'),
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: context.type.heading,
+                ),
+                if (state != null) ...[
+                  const SizedBox(height: 3),
+                  Text(state, style: context.type.meta),
+                ],
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _SignOutButton extends StatefulWidget {
+  const _SignOutButton({required this.store});
+
+  final CampusStore store;
+
+  @override
+  State<_SignOutButton> createState() => _SignOutButtonState();
+}
+
+class _SignOutButtonState extends State<_SignOutButton> {
+  bool busy = false;
+
+  Future<void> signOut() {
+    final store = widget.store;
+    return confirmSignOut(
+      context,
+      account: store.studentPortal.account,
+      added: addedDataOf(store),
+      signOut: () async {
+        if (mounted) setState(() => busy = true);
+        try {
+          await store.signOut();
+        } finally {
+          if (mounted) setState(() => busy = false);
+        }
+      },
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) => RidgeButton(
+    label: 'Sign out',
+    variant: RidgeButtonStyle.outline,
+    expand: true,
+    loading: busy,
+    onPressed: signOut,
   );
 }
