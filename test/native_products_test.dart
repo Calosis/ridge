@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:ridge/api/library/library_client.dart';
 import 'package:ridge/api/polls/poll_client.dart';
 import 'package:ridge/api/portal/student_portal.dart';
+import 'package:ridge/data/content_json.dart';
 import 'package:ridge/data/services/uct_products.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -120,13 +121,16 @@ void main() {
         ],
       },
     });
-    expect(FaqEntry.parse(data['28023']).single.description, 'Updated answer');
+    expect(
+      FaqEntry.parse(object(data['28023'])).single.description,
+      'Updated answer',
+    );
     expect(data['2062']['vid'], 'new:vid');
     expect(jsonEncode(data), isNot(contains('never-cache')));
-    final old = FaqEntry.parse(data['28023']).single;
+    final old = FaqEntry.parse(object(data['28023'])).single;
     data['28023']['categories'][0]['items'][0]['description'] = 'Latest answer';
     expect(
-      FaqEntry.parse(data['28023']).single.id,
+      FaqEntry.parse(object(data['28023'])).single.id,
       old.id,
       reason: 'Answer updates preserve bookmarks',
     );

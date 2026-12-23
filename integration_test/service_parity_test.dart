@@ -29,7 +29,7 @@ void main() {
       isTrue,
       reason: 'Sign into this Flutter app before running the device audit.',
     );
-    await store.content.refresh(force: true, profileId: '13307');
+    await store.content.refresh(force: true);
     expect(store.content.error, isNull);
     expect(store.content.features.length, greaterThanOrEqualTo(28));
     expect(store.content.maps.length, 6);
@@ -77,7 +77,7 @@ void main() {
       expect(tester.takeException(), isNull, reason: 'Native HTML $id');
       await close();
     }
-    // Native readers consume live APIs; no legacy product shell is rendered.
+    // Ridge's own pages show these, not UCT's web pages.
     for (final id in ['34909', '76762', '79608']) {
       unawaited(openFeature(context, store, store.content.feature(id)!));
       await tester.pump();
@@ -87,9 +87,9 @@ void main() {
       if (id == '34909') {
         expect(find.byType(LibraryPage), findsOneWidget);
         await tester.enterText(find.byType(TextField).first, 'Table Mountain');
-        await tester.tap(find.byTooltip('Search catalogue'));
+        await tester.tap(find.byTooltip('Search the library'));
         final dynamic state = tester.state(find.byType(LibraryPage));
-        for (var i = 0; i < 80 && state.busy; i++) {
+        for (var i = 0; i < 80 && state.busy == true; i++) {
           await tester.pump(const Duration(milliseconds: 250));
           await Future<void>.delayed(const Duration(milliseconds: 250));
         }
@@ -105,7 +105,7 @@ void main() {
       } else if (id == '76762') {
         expect(find.byType(QuickPollsPage), findsOneWidget);
         final dynamic state = tester.state(find.byType(QuickPollsPage));
-        for (var i = 0; i < 80 && state.loading; i++) {
+        for (var i = 0; i < 80 && state.loading == true; i++) {
           await tester.pump(const Duration(milliseconds: 250));
           await Future<void>.delayed(const Duration(milliseconds: 250));
         }
