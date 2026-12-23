@@ -1,61 +1,81 @@
-# Contributing to Ridge
+# Helping with Ridge
 
-Thanks for helping improve Ridge. You can contribute from visitor mode without a UCT account. Please follow the [code of conduct](CODE_OF_CONDUCT.md) in project spaces.
+Good to have you here. You don't need a UCT account to work on Ridge, and you don't have to write code to be useful. Please be kind to each other; the [code of conduct](CODE_OF_CONDUCT.md) says what that means.
 
-## Open an issue
+## Tell us about a problem or an idea
 
-Search [open and closed issues](https://github.com/Calosis/ridge/issues?q=is%3Aissue) first. Add any new details to an existing issue when it covers the same problem. Open one issue per bug or feature so each can be tracked independently.
+Look through the [issues](https://github.com/Calosis/ridge/issues?q=is%3Aissue) first. Somebody may have had the same thought. If not, open [a bug report](https://github.com/Calosis/ridge/issues/new?template=bug.yml) or [an idea](https://github.com/Calosis/ridge/issues/new?template=feature.yml), one for each problem.
 
-- **Bug reports.** Give the issue a descriptive title, such as “Jammie forgets my boarding stop after refresh”. Include the Ridge version or commit, device and OS, steps to reproduce, and what you expected and observed. Mention visitor mode or sign-in when it matters. [Open a bug report](https://github.com/Calosis/ridge/issues/new?template=bug.yml).
-- **Feature requests.** Describe the campus task, who needs it, and what makes the current workflow difficult. Include an example or a possible improvement if you have one. [Open a feature request](https://github.com/Calosis/ridge/issues/new?template=feature.yml).
-- **Security and privacy.** Follow [SECURITY.md](SECURITY.md) to report a vulnerability or exposure privately. Use synthetic examples or visitor-mode screenshots in public issues and remove student details, session information and credentials from anything you share.
+Issues are public. Before you add a screenshot, make sure that it doesn't show your name, your student number, your marks or your mail. If you found a security problem, don't open an issue. [SECURITY.md](SECURITY.md) says how to report it in private.
 
-Open an issue before starting a large change, changing an upstream integration, or revising an established Ridge interaction. Small fixes and documentation corrections can go straight to a pull request.
+## Change something
 
-## Development
+Small fixes can go straight into a pull request. If you plan something big, open an issue first, so that you don't build something that can't go in. That is also true for everything that writes to UCT's services or asks for a new permission.
 
-1. Fork the repository, clone your fork and branch from the current upstream default branch. Use a short branch name such as `fix/remember-boarding-stop`.
-2. Set up Flutter and the target platform using the [README](README.md). Run `flutter pub get --enforce-lockfile`.
-3. Follow the existing project structure and Ridge components. [AGENTS.md](AGENTS.md) describes conventions for human and AI-assisted contributions.
-4. Format modified Dart files with `dart format <paths>`, then run these checks.
+1. Fork the repository, clone your fork and make a branch, for example `fix/remember-boarding-stop`.
+2. Set up Flutter as the [README](README.md#try-it) describes.
+3. Look at [AGENTS.md](AGENTS.md). It shows where things are and which rules the code follows, for people and for coding agents. If you change a screen or a text, read [the design notes](docs/ridge-design.md) too.
+4. Format the files you changed with `dart format`, then run the checks.
 
 ```sh
 flutter analyze
 flutter test
 ```
 
-Run a focused test with `flutter test test/<file>_test.dart`. For Android platform changes also run `flutter build apk --debug`. Check iOS changes on macOS with Xcode. For interface changes, include visitor-mode or synthetic screenshots and check light mode, dark mode, and large text.
+GitHub runs the same two commands on every push and pull request. They need no account and no internet. To run a single test file, use for example `flutter test test/today_page_test.dart`.
 
-## Upstream and device checks
-
-The regular tests use synthetic fixtures. The optional shuttle audit needs network access and a local timetable snapshot with authorised source links. The service audit needs a connected device.
+If you change the Android widgets or alerts, run their tests as well.
 
 ```sh
-flutter test test/shuttle_sources_live_test.dart --dart-define=VERIFY_LIVE_SHUTTLES=true
-flutter test integration_test/service_parity_test.dart -d <device> --no-uninstall
+cd android
+./gradlew :app:testDebugUnitTest
 ```
 
-Use a dedicated test session where possible. Some device checks write screenshots to the device’s cache, which may contain private course data. Use `research/private/` for local captures and keep them out of issues and pull requests.
+## See what it looks like
 
-## Write commits
+The files in `test/gallery` draw the app's pages with a made-up student, by day and by night. This writes the pictures of Home to `build/gallery`.
 
-Use `type(scope): short imperative summary`. The scope is optional. Choose a scope that identifies the affected feature, such as `shuttles`, `amathuba` or `android`.
+```sh
+flutter test test/gallery/today_gallery_test.dart --dart-define=RIDGE_SCREENSHOTS=true
+```
+
+If you change how something looks, put a picture from before and one from after in your pull request. Check large text and a small phone too.
+
+The pictures in the README are made the same way. This draws them again, straight into `docs/screenshots`.
+
+```sh
+flutter test test/gallery/readme_pictures_test.dart --dart-define=RIDGE_SCREENSHOTS=true
+```
+
+## iPhone
+
+You need a Mac to build Ridge for the iPhone. If you don't have one, GitHub can do it. The workflow [Ridge on iOS](.github/workflows/ios.yml) builds the app, runs the Swift tests and draws the widgets in Apple's simulator. It starts when you push a branch whose name begins with `ios-check/`, or by hand under **Actions** in your fork. When it is done, the logs and pictures are in the download called `ios` at the bottom of the run.
+
+The README's picture of the iPhone widgets is made from that download. Unpack it, and add `--dart-define=RIDGE_IPHONE_PICTURES=` with the path of its folder `pictures` to the command above.
+
+A new permission or a change to signing also needs a look on a real iPhone. Say in the pull request if nobody has done that yet.
+
+## Checks with real services
+
+A few tests ask UCT's public pages whether Ridge can still read them. They are off by default. Run them only when you work on that part, and not again and again.
+
+```sh
+flutter test test/live_sources_live_test.dart --dart-define=VERIFY_LIVE_SOURCES=true
+flutter test test/shuttle_pdfs_live_test.dart --dart-define=VERIFY_LIVE_SHUTTLES=true
+```
+
+The tests in `integration_test` run on a device where you are signed in to Ridge. They only read, but their pictures can show your own courses. Keep those to yourself.
+
+## Commits and pull requests
+
+Start a commit with what kind of change it is and, if it helps, the part of the app. Then say in a few words what it does.
 
 - `fix(shuttles): keep the boarding stop after refresh`
 - `feat(campus): add recent places to search`
-- `docs: explain how to run the device checks`
+- `docs: explain how to draw the pictures`
 
-Use `feat` for features, `fix` for bug fixes, `perf` for performance, `refactor` for internal changes, `test` for test changes and `docs` for documentation. Use `build`, `ci` or `chore` for tooling and maintenance. Keep each commit focused. Add a body when the reason, a migration, or a compatibility decision needs more context.
+The other kinds are `perf`, `refactor`, `test`, `build`, `ci` and `chore`.
 
-## Open a pull or merge request
+Keep a pull request to one subject. Say what was wrong or missing, what is different now and what you checked, and also what you couldn't check. `Fixes #123` closes the issue when the change is merged. A draft is fine if you want to hear early whether you are on the right track.
 
-GitHub is Ridge’s upstream. From the [pull request page](https://github.com/Calosis/ridge/pulls), choose **New pull request**, then **compare across forks**. Use Ridge’s default branch as the base and your fork’s topic branch as the head. For a GitLab fork, select the corresponding target project and branch in **New merge request** and include the same information.
-
-1. Push your branch to your fork and open the request with a title in the same style as a commit. Use a draft while you want early feedback.
-2. Describe the problem and behaviour change using the [pull request template](.github/pull_request_template.md). Link related issues. Use `Fixes #123` when merging should close the issue, or `Refs #123` when the issue still has work left.
-3. List the checks you ran and any platform or integration you could not verify. Include visitor-mode or synthetic screenshots for visible changes. For parser, sign-in, cache or navigation changes, extend the nearest regression test when current tests miss the affected case.
-4. Mark the request ready once the checks pass and the description is current. Respond to review on the same branch. Update the description if the scope changes.
-
-Keep one clear purpose per request. Maintainers can squash related commits into a single commit using the request title. Keep separate commits when their history helps explain or review the change.
-
-Submit work you have permission to contribute under the repository’s MIT license. Identify upstream assets or data separately and include their source and applicable reuse terms. Follow [SECURITY.md](SECURITY.md) for sensitive reports.
+What you add is shared under the [MIT licence](LICENSE). If you bring in a font, a picture or data from somebody else, add where it comes from and its terms to [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

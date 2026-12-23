@@ -1,65 +1,94 @@
-# Ridge
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/ridge-night.png">
+  <img src="docs/screenshots/ridge.png" alt="The word Ridge behind Table Mountain, with a blue Jammie on the road in front">
+</picture>
 
-Ridge is an independent campus app for University of Cape Town students. It brings together Jammie shuttle schedules, campus maps, personal timetables, Amathuba, Outlook and student services in one place.
+Ridge is an app for students at the University of Cape Town. Open it in the morning and it tells you which class is next, where it is and when the Jammie leaves. Your Amathuba work, your mail and the campus map are a tap away.
 
-> **Work in progress**
->
-> Ridge is still being developed and is not production ready. New features and UI changes are planned, and you can expect frequent breaking changes as the project evolves.
+<img src="docs/screenshots/home.png" alt="Four phones: Home in the morning, the Jammie, weather and libraries further down, the events that are coming up, and the opening hours of the libraries at night">
 
-The app uses Flutter and a design inspired by Table Mountain. Use visitor mode to find links to official campus resources. When campus data is available, Ridge shows the directory, map places and shuttle schedules in the app. Sign in through the university’s sign-in pages to use connected services.
+The light on the mountain follows the time of day in Cape Town. The animal sitting on Ridge's name is a dassie, and after dark an owl takes its place.
 
-## Get started
+Ridge isn't made or run by UCT, and it is still being worked on. [What isn't finished](#what-isnt-finished) says what that means for you.
 
-Use Flutter 3.50.1 (Dart 3.14), Android SDK Platform 37 and JDK 17 for Android, or Xcode on a Mac for iOS. Run `flutter doctor` to check your tools.
+## What you can do with it
+
+**See what comes next.** Home starts with the class you are in or the next one, an exam that is close, or the days until term starts. Further down are the rest of your day, what is due, the next Jammie, the weather and what is coming up on campus. You decide what stays there.
+
+**Plan your week.** Schedule has your classes and exams, and you can add your own things between them. If you like, Ridge reminds you before they start.
+
+**Keep up with your courses.** Ridge shows what is due on Amathuba, what your lecturers posted and the marks they released. You can read and answer your UCT mail as well. To hand something in, Ridge takes you to Amathuba.
+
+<table>
+<tr>
+<td align="center" width="25%"><img src="docs/screenshots/schedule.png" alt="Schedule on a Tuesday, with the lecture that is on now"><br>Schedule</td>
+<td align="center" width="25%"><img src="docs/screenshots/exams.png" alt="The next exam, with its date, time, venue and seat"><br>Exams</td>
+<td align="center" width="25%"><img src="docs/screenshots/amathuba.png" alt="Amathuba work that is due, the student's courses and what is new"><br>Amathuba</td>
+<td align="center" width="25%"><img src="docs/screenshots/mail.png" alt="The inbox of a UCT mail account"><br>Mail</td>
+</tr>
+</table>
+
+**Get around.** Choose the stop where you catch the Jammie and see when the next ones leave, or let Ridge plan the trip. The map finds buildings, computer labs and parking, and shows you the way.
+
+**Find out how things work.** Which library is open now, and until when? How do I get onto the Wi-Fi, print something or pay my fees? Ridge reads the answers from UCT's own pages and says where they come from. There are also events, term dates, and a list of clubs and societies with what they cost to join.
+
+**Keep your student number at hand.** It is on a card in the app, ready to copy. Exams and doors still need the real card.
+
+<table>
+<tr>
+<td align="center" width="25%"><img src="docs/screenshots/jammie.png" alt="The next Jammies from Upper Campus South"><br>Jammie</td>
+<td align="center" width="25%"><img src="docs/screenshots/campus.png" alt="A map of Upper Campus with buildings, stops and parking"><br>Campus map</td>
+<td align="center" width="25%"><img src="docs/screenshots/clubs.png" alt="Clubs and societies, with the ones the student follows first"><br>Clubs and societies</td>
+<td align="center" width="25%"><img src="docs/screenshots/card.png" alt="A card with the student's name and student number"><br>Student card</td>
+</tr>
+</table>
+
+Ridge also works on tablets, and it has widgets for the home screen on Android and iPhone, so you can see your day without opening the app.
+
+<p align="center"><img src="docs/screenshots/tablet.png" width="640" alt="Home on a tablet, with today's classes on the left and what is due on the right"></p>
+<p align="center"><img src="docs/screenshots/widgets.png" width="640" alt="The Android widgets: Today, Up next, Coursework and Jammie"></p>
+
+The student in these pictures is made up, and so are the classes, messages and prices. The map is a drawing, too. The app shows the real one from OpenStreetMap.
+
+## Do I need a UCT account?
+
+Not for everything. Without one you can look up library hours, events, term dates, clubs, UCT's buildings and the guides, and keep a calendar and a list of tasks of your own. The emergency numbers are always there.
+
+You need to sign in for your classes, exams, results, fees and notices, and also for Amathuba and mail. UCT gives most Jammie times and the places on the map only to people who are signed in. The Jammie times for the vacations are open to everyone.
+
+## What happens to your data
+
+- You sign in on UCT's own page. Ridge doesn't read or save your password.
+- There is no Ridge server, and no ads or tracking. The app on your phone talks to UCT and to the services UCT uses, such as Amathuba and Outlook.
+- What Ridge saves stays on your phone. When you sign out, it removes what came from UCT. What you added yourself is hidden until you sign in again, or deleted if you ask for that.
+- If other people use your phone, you can lock Ridge with your fingerprint, your face or the phone's screen lock.
+- The map comes from OpenStreetMap and the weather from Open-Meteo. If you search for an address in the trip planner, the words you typed go to Photon, a public place search. Ridge tells none of them who you are. Directions open in Google Maps.
+
+## Try it
+
+There is no download yet, so you have to build the app yourself. You need [Flutter](https://docs.flutter.dev/get-started/install) 3.50.1. Run `flutter doctor` to see whether anything is missing.
 
 ```sh
 git clone https://github.com/Calosis/ridge.git
 cd ridge
 flutter pub get --enforce-lockfile
-flutter devices
-flutter run
 ```
 
-Android has been tested on Waydroid. The iOS project is included and still needs on-device verification. Ridge currently has Android and iOS app targets.
+**Android** (7 or newer). You also need JDK 17 and Android SDK Platform 37. Connect your phone with USB debugging turned on, then run `flutter run --release`.
 
-Ridge’s source ships without copies of the university’s campus data. The app uses available upstream responses and saved data. Use the links to UCT’s service portal, maps and timetables if a feed is unavailable. The native directory and journey planner need their corresponding data.
+**iPhone** (iOS 15 or newer). You need a Mac with Xcode 26. Open `ios/Runner.xcworkspace`, choose your own team for the targets Runner and RidgeWidgets, and give both the App Group `group.za.ridge`. Then run `flutter run --release`.
 
-The offline test suite uses synthetic fixtures. Local builds can include authorised campus snapshots under `assets/data/`. See the filenames and sources in the [third-party notices](THIRD_PARTY_NOTICES.md).
+## What isn't finished
 
-## A look around
+- Ridge changes often, and things break now and then.
+- The iPhone version is built and tested on GitHub's Macs, but nobody has used it on a real iPhone yet.
+- Jammie times are the ones in UCT's timetable. Ridge can't see where a bus is, so leave yourself some time.
+- Ridge reads UCT's pages and services. When UCT changes one of them, that part of Ridge can stop working until somebody fixes it. If something matters, such as an exam venue, check it with UCT too.
 
-<table>
-<tr>
-<td align="center" valign="top" width="25%"><strong>Home</strong><br><img src="docs/screenshots/today-v2.png" width="240" alt="Ridge home screen with today’s schedule and shortcuts"></td>
-<td align="center" valign="top" width="25%"><strong>Classes</strong><br><img src="docs/screenshots/schedule-v2.png" width="240" alt="A Wednesday class timetable in Ridge"></td>
-<td align="center" valign="top" width="25%"><strong>Exams</strong><br><img src="docs/screenshots/exams-v2.png" width="240" alt="Past exam timetable with course, time and venue details"></td>
-<td align="center" valign="top" width="25%"><strong>Amathuba</strong><br><img src="docs/screenshots/amathuba-v2.png" width="240" alt="Amathuba learning overview and coursework shortcuts"></td>
-</tr>
-<tr>
-<td align="center" valign="top" width="25%"><strong>Courses</strong><br><img src="docs/screenshots/courses-v2.png" width="240" alt="Amathuba course list with pinned courses"></td>
-<td align="center" valign="top" width="25%"><strong>Campus</strong><br><img src="docs/screenshots/campus-v2.png" width="240" alt="Ridge campus map showing buildings and shuttle stops"></td>
-<td align="center" valign="top" width="25%"><strong>Jammie</strong><br><img src="docs/screenshots/jammie-v2.png" width="240" alt="Ridge shuttle route list and journey planner"></td>
-<td align="center" valign="top" width="25%"><strong>Hub</strong><br><img src="docs/screenshots/hub-v2.png" width="240" alt="Ridge Hub with pinned services and campus resources"></td>
-</tr>
-</table>
+## Help out
 
-Screenshots were taken on an Android phone. Campus map data © OpenStreetMap contributors.
+Found a mistake, or miss something? [Open an issue](https://github.com/Calosis/ridge/issues). You don't have to be a programmer, and you don't need a UCT account to work on Ridge. [CONTRIBUTING.md](CONTRIBUTING.md) explains how to change and test the app, and [SECURITY.md](SECURITY.md) what to do about a security problem.
 
-## What Ridge offers
+## Licence
 
-- **Today** brings together your next classes, campus notices, the Jammie and shortcuts to the things you use most.
-- **Schedule** shows your personal timetable, exam details and upcoming events. Jump to a date, explore another week and set local reminders.
-- **Campus** helps you find buildings, departments and other places on the map. Search by name, save places and open walking directions.
-- **Jammie** lets you browse routes and stops, save your usual route and check published departure times. The journey planner can find a direct trip or a connection when the timetable supports one.
-- **Amathuba** brings your courses, assignments, marks, feedback, discussions and groups together. You can open course activity, download available files and take part in supported discussions.
-- **Mail** gives you a native view of your UCT Outlook inbox, folders and messages. You can search, mark messages as read and save attachments.
-- **Hub** puts results, the library catalogue, UCT services, guides and bookings within reach. Pin the shortcuts you use most.
-- **Safety and personalisation** include a Campus Protection shortcut, optional biometric unlock, light and dark themes, and saved places and routes.
-
-Connected features depend on your UCT account, available permissions and the relevant university service. Jammie times are published schedules, so check the service notice and validity dates before travelling.
-
-## Contribute
-
-See [CONTRIBUTING.md](CONTRIBUTING.md) for development, testing and pull requests. [AGENTS.md](AGENTS.md) gives coding agents the project conventions and architecture. The [Ridge design notes](docs/ridge-design.md) cover shared components and interactions. Report sensitive issues through the [security policy](SECURITY.md).
-
-Ridge is maintained independently of UCT and its service providers. Ridge’s original code is licensed under [MIT](LICENSE). See [third-party notices](THIRD_PARTY_NOTICES.md) for fonts, data and upstream services.
+Ridge's own code is under the [MIT licence](LICENSE). The fonts, the map, the weather and UCT's names and content have their own terms, listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

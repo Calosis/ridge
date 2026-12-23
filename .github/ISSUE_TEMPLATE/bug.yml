@@ -1,27 +1,27 @@
-name: Bug report
-description: Report a problem with Ridge.
+name: Something is wrong
+description: Ridge crashes, shows something false or doesn't do what it should.
 body:
   - type: markdown
     attributes:
-      value: Search existing issues first. For security or privacy issues, follow the repository's security policy.
-  - type: input
-    id: environment
+      value: |
+        Thanks for telling us. This page is public, so leave out your name, student number, marks and mail, in pictures too. If it is about security, use **Report a vulnerability** under **Security** instead.
+  - type: textarea
+    id: behaviour
     attributes:
-      label: Ridge version and device
-      placeholder: Version or commit, device model and OS version
+      label: What happened, and what did you expect?
     validations:
       required: true
   - type: textarea
     id: steps
     attributes:
-      label: Steps to reproduce
-      description: Include the screen, the steps and whether you were signed in or using visitor mode.
+      label: How can we see it too?
+      description: Which page were you on, and what did you tap? Were you signed in?
     validations:
       required: true
-  - type: textarea
-    id: behaviour
+  - type: input
+    id: environment
     attributes:
-      label: Expected and observed behaviour
-      description: Use synthetic examples or visitor-mode screenshots and remove identifying information.
+      label: Your phone or tablet, and your Ridge
+      placeholder: Pixel 8 with Android 16, Ridge 1.0 built on 20 October
     validations:
       required: true

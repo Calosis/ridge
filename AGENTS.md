@@ -1,45 +1,91 @@
-# Ridge agent guide
+# Working on Ridge
 
-Use this file when changing Ridge or adapting it in a fork. Ridge is an independent Flutter campus companion for University of Cape Town students. The goal is to make daily tasks such as finding a building, catching the Jammie, and checking a timetable easier. Keep visitor features usable without an account and make connected features clear about what data they have.
+For everybody who changes Ridge or builds on it, people and coding agents alike. Ridge is a Flutter app for students at the University of Cape Town, and it isn't made or run by UCT. It should make a day on campus easier: find the building, catch the Jammie, know what is due.
 
-## Find the right layer
+Much of Ridge works without a UCT account. Keep it that way, and always say clearly how fresh and how certain something is.
 
-| Path | Role |
+## Where things are
+
+| Path | What is in it |
 | --- | --- |
-| `lib/main.dart`, `lib/app/` | Entry point, startup, shared store, account lifecycle, navigation and tab state |
-| `lib/features/` | Feature screens and widgets, grouped by what a student is doing |
-| `lib/api/` | Upstream requests, request validation and session boundaries |
-| `lib/data/` | Parsing, models, caching and repositories |
-| `lib/core/` | Shared services such as the campus clock, reminders and device security |
-| `lib/theme/`, `lib/ui/` | Ridge theme, shared widgets, navigation, motion and illustration |
-| `android/`, `ios/` | Native builds and bridges for sessions, files and platform capabilities |
-| `assets/data/`, `tools/` | Reference data and maintenance tooling |
-| `test/`, `integration_test/` | Offline tests and opt-in device checks |
+| `lib/main.dart`, `lib/app/` | Start, the shared store, the account, the tabs and links into the app |
+| `lib/features/` | The pages, one folder for each thing a student does |
+| `lib/api/` | Everything that talks to UCT and other services |
+| `lib/data/` | Models, reading what the services send, saving it on the phone |
+| `lib/data/live/` | Reading UCT's public pages while the app runs |
+| `lib/core/` | The campus clock, reminders, device security, the feed for the home screen widgets |
+| `lib/theme/`, `lib/ui/` | Colours, type, shared components, page transitions |
+| `lib/ui/landscape/` | Table Mountain, the sky, the weather and the painted scenes |
+| `android/`, `ios/` | The native parts: sign-in sessions, files, alerts and widgets |
+| `test/`, `test/gallery/` | Tests, and pictures of the pages |
+| `integration_test/`, `tools/` | Checks on a signed-in device, and scripts that make artwork and fonts |
 
-Follow an existing feature from screen to store, repository or client before adding an abstraction. Keep feature-specific state and widgets in their feature. Share code once there is a clear shared behaviour to preserve. Public feeds use the existing transport in `lib/api/transport/`; signed-in services own their credentials and destination rules. For upstream service coverage, see [the parity notes](docs/feature-parity.md).
+Home is called `today` in the code. Its tiles are in `lib/features/today/tiles`, the pins in `lib/features/today/pins`, and `today_moment.dart` decides what stands first.
 
-## Dart and Flutter conventions
+Before you add something new, follow a feature that is like it from its page to its store and its client. Keep things in their feature until a second feature needs them.
 
-- Use the Dart formatter and the repository’s `flutter_lints`. Production Dart commonly uses relative imports for Ridge code, while tests use `package:ridge/`.
-- Keep parsing and scheduling logic in ordinary Dart so it can be tested without building widgets. Prefer existing models, repositories and error types. Preserve compatibility with older cached data and supported upstream response variants.
-- Keep async state scoped to the active account, profile and selected view. Reject stale responses after selection or account changes and release controllers, listeners, timers and owned clients.
-- Reuse the campus clock and keep user-facing campus times in South African Standard Time. Preserve separate loading, empty, partial, expired and failed states. A failed request cannot establish that a user has no results.
-- For campus data, preserve source URLs, published service dates and distinctions between schedules, estimates and real observations.
-- Use **Ridge** in user-facing text. Keep the institution’s actual names for UCT Mobile, Amathuba, CampusM and other upstream services. Keep existing platform application IDs stable during branding work so installed versions can be upgraded.
+## Where the information comes from
 
-## Design and accessibility
+| What | From | Code |
+| --- | --- | --- |
+| Classes, results, fees, notices, polls, map places, term Jammie times | CampusM, the service behind UCT Mobile. Mostly for signed-in students | `lib/api/portal/student_portal.dart`, `lib/data/campus/uct_content.dart` |
+| Courses, work, marks, discussions | Amathuba (Brightspace) | `lib/api/amathuba/` |
+| Mail | Outlook | `lib/api/mail/` |
+| Exam timetable and seats | UCT's exam timetable site | `lib/api/exams/` |
+| Library hours, events, term dates, clubs, guides, buildings, holidays | Public pages of UCT and the government | `lib/data/live/`, and the sources of each feature |
+| Vacation Jammie times | PDFs on UCT's shuttle page, read on the phone | `lib/data/shuttles/` |
+| Library catalogue and loans | Primo | `lib/api/library/` |
+| Map, weather, address search | OpenStreetMap, Open-Meteo, Photon | `lib/api/maps/`, `lib/api/weather/`, `lib/api/shuttles/` |
 
-Use `context.rc` for semantic colours and `RidgeType` for specialised typography. Start with components in `lib/ui/ridge_components.dart`, `ridge_navigation.dart`, `ridge_motion.dart` and `ridge_skeleton.dart`. New screens should fit the existing day/night palettes, Fraunces display type, Geist body type and Table Mountain artwork. Preserve focus, tap targets, screen-reader controls and reduced-motion behaviour. Check narrow screens and large text, as well as both appearances. See [the design notes](docs/ridge-design.md).
+- What changes from term to term is read from the official page while the app runs, never typed in. Add a `LiveSource`, and put it in `test/support/live_sources.dart`. A phone number or a building name may be typed in, next to a comment with the page it was checked on.
+- Use official sources only, and ask for as little as possible.
+- A failed request never means that there is nothing. Keep loading, empty, partial, old and failed apart.
+- A timetable is not a live position, and an estimate is called an estimate. If a file can't be read completely, show the file, not a guess.
 
-## Accounts and upstream data
+## Code
 
-Keep sign-in in the existing institutional flows and apply the existing host and redirect checks to authenticated requests. Never commit account screenshots, credentials, cookies, tokens, signing keys or debug captures. Mock service responses with synthetic examples. Changes to session behaviour should cover expiry, sign-out, account switching, and late responses. Discuss changes to upstream integrations with the maintainer before introducing new permissions or write actions.
+- Format with `dart format`. In `lib`, import Ridge's own files with relative paths. Tests use `package:ridge/`.
+- Keep reading and planning in plain Dart, so that it can be tested without widgets. Copies that an older version saved on the phone must still open.
+- An answer that arrives after the student switched account or page is thrown away. Dispose of controllers, listeners, timers and clients.
+- Take the time from the campus clock (`lib/core/campus_clock.dart`). Every time a student sees is Cape Town time.
+- The app ID is `za.ridge` on both platforms and stays that way, so that installed versions can be updated.
 
-## Check your work
+## Looks and words
 
-1. Use the Flutter version in the README and resolve the committed lockfile with `flutter pub get --enforce-lockfile`.
-2. Format changed Dart files. Run `flutter analyze`, the affected tests, then `flutter test`.
-3. For platform changes, build for the affected platform and check its real entry points when hardware is available. Keep tests deterministic. Live source checks and device tests are opt-in.
-4. Summarise what changed, what was verified and any remaining platform or upstream limits. Preserve unrelated changes already in the working tree.
+[docs/ridge-design.md](docs/ridge-design.md) describes how Ridge looks, moves and speaks. Read it before you change a page or a text. In short: take colours from `context.rc`, type from `context.type` and components from `lib/ui/ridge_components.dart`. Check day and night, a small phone, a tablet, large text, a screen reader and reduced motion.
 
-Follow the issue, commit and pull or merge request conventions in [CONTRIBUTING.md](CONTRIBUTING.md) when preparing contributions.
+The words for errors are in `lib/data/trouble.dart`. When a page says something about its own age is decided in `lib/data/freshness.dart`, and shown with `RidgeUpdated`, `RidgeTrouble` and `showRidgeTrouble`.
+
+Some tests watch over these rules. If one is wrong about your line, say why in a comment on that line or the one above.
+
+| Test | What it catches | Exception |
+| --- | --- | --- |
+| `test/design_consistency_test.dart` | Colours, sizes and widgets that aren't Ridge's own | `// design: reason` |
+| `test/plain_words_test.dart` | Words students shouldn't have to read, such as "server" or "sync" | `// plain: reason` |
+| `test/live_facts_test.dart` | Opening hours, prices and dates typed into the code | `// fact: reason` |
+| `shoot` in `test/gallery/gallery.dart` | Three or more lines of text lying loose on the background | `loose: 'reason'` |
+
+## Home screen widgets
+
+Ridge writes the coming days into a file on the phone (`lib/core/home_widgets/`), and the widgets draw from that file alone. Android draws them with the `Widget*.kt` files in `android/app/src/main/kotlin/za/ridge`, the iPhone with `ios/RidgeWidgets`. Change both together.
+
+Both carry copies of Ridge's colours and landscape, and tests notice when a copy is old.
+
+- iPhone: `flutter test test/ios_widgets_test.dart --dart-define=RIDGE_WRITE=true` writes the copies again.
+- Android: `test/gallery/home_widget_scenes_test.dart` says how to draw the skies again.
+
+## Accounts and privacy
+
+- Students sign in on the services' own pages. Keep the checks of hosts and redirects on every request that carries a session. Ridge never reads or saves a password.
+- Test with made-up students only. Never commit screenshots of a real account, passwords, cookies, tokens, signing keys or recorded traffic.
+- If you change how sessions work, test what happens when one ends, on sign-out, when another student signs in, and with answers that come late.
+- Ask the maintainer before Ridge asks for a new permission or writes to a service in a new way.
+
+## Before you are done
+
+1. Run `flutter pub get --enforce-lockfile` with the Flutter version from the [README](README.md#try-it).
+2. Format the Dart files you changed. Run `flutter analyze`, the tests of what you changed, then `flutter test`. They must not depend on today's date or the internet.
+3. If you touched native code, build for that platform. [CONTRIBUTING.md](CONTRIBUTING.md) says how to run the Android tests, and how GitHub builds for the iPhone when you have no Mac.
+4. Say what changed, what you checked and what you couldn't check. Leave other people's unfinished changes alone.
+
+Commits and pull requests are described in [CONTRIBUTING.md](CONTRIBUTING.md).

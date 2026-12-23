@@ -1,11 +1,11 @@
-## What changed
+## What is different now
 
-Describe the problem and the behaviour this pull request changes.
+What was wrong or missing, and what does Ridge do instead?
 
-## Related issues
+Fixes #
 
-Use `Fixes #123` if this change closes an issue. Link any other related work.
+## What you checked
 
-## Verification
+Which tests did you run, and on which phone, tablet or simulator did you look at it? Say what you couldn't check, too.
 
-List the tests, devices or configurations you verified and any relevant limits. Include visitor-mode or synthetic screenshots for visible changes.
+For changes you can see, add a picture from before and one from after. Use the made-up student from the tests or be signed out. Never show a real account.
