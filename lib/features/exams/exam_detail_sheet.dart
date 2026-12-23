@@ -1,16 +1,18 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:phosphor_icons/phosphor_icons.dart';
 
 import '../../app/campus_store.dart';
 import '../../core/campus_clock.dart';
 import '../../data/exams/exam_details.dart';
 import '../../data/portal/student_models.dart';
 import '../../theme/ridge_theme.dart';
-import '../../ui/ridge_navigation.dart';
-import '../campus/campus_explorer.dart';
-import '../campus/live_campus_page.dart';
+import '../../ui/ridge_components.dart';
+import '../schedule/event_span.dart';
+import '../schedule/find_venue.dart';
+import '../study/study_entries.dart';
+import 'exam_cards.dart';
 import 'exam_completion.dart';
 import 'exam_dates.dart';
-import 'exam_metadata.dart';
 
 Future<void> showExamDetail(
   BuildContext context,
@@ -18,345 +20,252 @@ Future<void> showExamDetail(
   CampusStore? store,
 }) {
   final instant = ClockScope.now(context).subtract(const Duration(hours: 2));
-  return showModalBottomSheet<void>(
-    context: context,
-    isScrollControlled: true,
-    useSafeArea: true,
+  final info = ExamDetails(event);
+  return showRidgeSheet<void>(
+    context,
+    title: info.subject.isEmpty ? 'Exam' : info.subject,
+    subtitle: examReference(info),
     builder: (_) =>
         ExamDetailSheet(event: event, instant: instant, store: store),
+    footer: store == null || info.venue.isEmpty
+        ? null
+        : (context) => RidgeButton(
+            label: 'Find the venue',
+            icon: PhosphorIconsRegular.personSimpleWalk,
+            onPressed: () => findVenue(context, store, info.venue),
+          ),
   );
 }
 
+/// The body of an exam's sheet: when, where, which seat, and how the time is
+/// divided.
 class ExamDetailSheet extends StatelessWidget {
   const ExamDetailSheet({
     super.key,
     required this.event,
     this.instant,
     this.store,
+    this.celebrate = true,
+    this.action,
   });
+
+  /// Follows the venue where there is no footer.
+  final Widget? action;
+
+  /// Marks a finished exam the first time it is opened. Off where the details
+  /// show without anyone having opened them.
+  final bool celebrate;
 
   final StudentEvent event;
   final DateTime? instant;
   final CampusStore? store;
 
-  void _openVenue(BuildContext context, CampusStore store, String venue) {
-    final place = CampusExplorer(store.content).matchVenue(venue);
-    ridgePush<void>(
-      context,
-      Scaffold(
-        appBar: AppBar(title: const Text('Campus map')),
-        body: LiveCampusPage(
-          store: store,
-          initialPosition: place?.id,
-          initialSearch: place == null ? venue : null,
-        ),
-      ),
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     final c = context.rc;
     final info = ExamDetails(event);
+    final paint = c.coursePaint(event.courseCode);
+    final now = ClockScope.now(context);
+    final viewedAt = instant ?? now.subtract(const Duration(hours: 2));
+    final end = event.end;
     final campus = store;
-    final seat = info.seat;
-    final paper = info.paper;
-    final canOpenVenue = campus != null && info.venue.isNotEmpty;
-    final viewedAt =
-        instant ?? ClockScope.now(context).subtract(const Duration(hours: 2));
-    final complete = isExamComplete(event, viewedAt);
-    return SingleChildScrollView(
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(24, 4, 24, 32),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Row(
-              children: [
-                Expanded(
-                  child: Semantics(
-                    header: true,
-                    child: FittedBox(
-                      alignment: AlignmentDirectional.centerStart,
-                      fit: BoxFit.scaleDown,
-                      child: Text(
-                        event.courseCode.isEmpty
-                            ? 'Examination'
-                            : event.courseCode,
-                        maxLines: 1,
-                        style: TextStyle(
-                          fontSize: 30,
-                          height: 1.1,
-                          letterSpacing: -.7,
-                          fontWeight: FontWeight.w700,
-                          color: c.ink,
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                IconButton(
-                  tooltip: 'Close exam details',
-                  onPressed: () => Navigator.pop(context),
-                  icon: Icon(Icons.close, size: 20, color: c.ink2),
-                ),
-              ],
-            ),
-            const SizedBox(height: 2),
-            Text(
-              info.subject,
-              style: TextStyle(fontSize: 16, height: 1.4, color: c.ink2),
-            ),
-            if (paper != null || complete) ...[
-              const SizedBox(height: 9),
-              Wrap(
-                spacing: 16,
-                runSpacing: 6,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                children: [
-                  if (paper != null) ExamPaperLabel(paper: paper),
-                  if (complete)
-                    ExamMeta(
-                      icon: Icons.check,
-                      text: 'Completed',
-                      iconColor: c.fynbos,
-                      weight: FontWeight.w600,
-                    ),
-                ],
-              ),
-            ],
-            ExamCompletionMoment(event: event, instant: viewedAt),
-            const SizedBox(height: 20),
-            Container(
-              padding: const EdgeInsets.all(18),
-              decoration: ShapeDecoration(
-                color: c.sunk.withValues(alpha: .6),
-                shape: ridgeShape(18),
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    '${examDate(event)} ${uctTime(event.start!).year}',
-                    style: TextStyle(
-                      fontSize: 14,
-                      fontWeight: FontWeight.w600,
-                      color: c.ink,
-                    ),
-                  ),
-                  const SizedBox(height: 10),
-                  Wrap(
-                    spacing: 28,
-                    runSpacing: 16,
-                    children: [
-                      _ExamTime(label: 'Starts', value: hhmm(event.start!)),
-                      if (event.end != null)
-                        _ExamTime(label: 'Finishes', value: hhmm(event.end!)),
-                    ],
-                  ),
-                  const SizedBox(height: 6),
-                  Text(
-                    'South Africa Standard Time · ${examDuration(info.totalMinutes)} total',
-                    style: TextStyle(fontSize: 11, height: 1.5, color: c.ink2),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(height: 22),
-            Text(
-              'WHERE TO BE',
-              style: TextStyle(
-                fontSize: 10,
-                fontWeight: FontWeight.w500,
-                letterSpacing: 1,
-                color: c.ink2,
-              ),
-            ),
-            const SizedBox(height: 4),
-            InkWell(
-              borderRadius: BorderRadius.circular(8),
-              onTap: canOpenVenue
-                  ? () => _openVenue(context, campus, info.venue)
-                  : null,
-              child: Semantics(
-                hint: canOpenVenue ? 'Opens campus map' : null,
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 10),
-                  child: Row(
-                    children: [
-                      Icon(Icons.place_outlined, size: 21, color: c.amber),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: Text(
-                          info.venue.isEmpty
-                              ? 'Venue not provided'
-                              : info.venue,
-                          style: TextStyle(
-                            fontSize: 16,
-                            fontWeight: FontWeight.w600,
-                            color: c.ink,
-                          ),
-                        ),
-                      ),
-                      if (canOpenVenue) ...[
-                        const SizedBox(width: 8),
-                        Icon(Icons.chevron_right, size: 20, color: c.ink2),
-                      ],
-                    ],
-                  ),
-                ),
-              ),
-            ),
-            const SizedBox(height: 6),
-            if (seat == null)
-              Text(
-                'Seat not specified',
-                style: TextStyle(fontSize: 13, color: c.ink2),
-              )
-            else
-              Container(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 12,
-                  vertical: 8,
-                ),
-                decoration: BoxDecoration(
-                  color: c.fynbos.withValues(alpha: .10),
-                  borderRadius: BorderRadius.circular(8),
-                ),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Flexible(
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(
-                            Icons.event_seat_outlined,
-                            size: 19,
-                            color: c.fynbos,
-                          ),
-                          const SizedBox(width: 10),
-                          Flexible(
-                            child: Text(
-                              'Your seat',
-                              style: TextStyle(fontSize: 13, color: c.ink2),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    Flexible(
-                      child: Text(
-                        seat,
-                        textAlign: TextAlign.end,
-                        style: TextStyle(
-                          fontSize: 22,
-                          fontWeight: FontWeight.w700,
-                          color: c.ink,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            const SizedBox(height: 22),
-            Divider(color: c.line),
-            const SizedBox(height: 16),
-            Text(
-              'YOUR EXAM TIME',
-              style: TextStyle(
-                fontSize: 10,
-                fontWeight: FontWeight.w500,
-                letterSpacing: 1,
-                color: c.ink2,
-              ),
-            ),
-            const SizedBox(height: 12),
-            Row(
-              children: [
-                Expanded(
-                  child: _DurationCell(
-                    label: 'Reading',
-                    value: examDuration(info.readingMinutes),
-                    icon: Icons.menu_book_outlined,
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: _DurationCell(
-                    label: 'Writing',
-                    value: examDuration(info.writingMinutes),
-                    icon: Icons.edit_outlined,
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 20),
-            Text(
-              'From your official UCT examination timetable.',
-              style: TextStyle(fontSize: 11, color: c.ink2),
-            ),
-          ],
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (celebrate) ExamCompletionMoment(event: event, instant: viewedAt),
+        Text(
+          examStatus(event, now, dated: false),
+          style: context.type.label.copyWith(
+            color: isExamComplete(event, viewedAt) ? c.fynbos : paint.tone,
+          ),
         ),
-      ),
+        const SizedBox(height: 2),
+        Text(
+          '${examDate(event, full: true)} ${uctTime(event.start!).year}',
+          style: context.type.lead,
+        ),
+        const SizedBox(height: RidgeSpace.m),
+        EventSpan(
+          start: uctTime(event.start!),
+          end: end == null ? null : uctTime(end),
+          now: now,
+          paint: paint,
+        ),
+        const SizedBox(height: RidgeSpace.xl),
+        ExamPlace(
+          info: info,
+          onVenue: campus == null || info.venue.isEmpty
+              ? null
+              : () => findVenue(context, campus, info.venue),
+        ),
+        if (action != null)
+          Padding(
+            padding: const EdgeInsets.only(top: RidgeSpace.l),
+            child: action,
+          ),
+        const SizedBox(height: RidgeSpace.xl),
+        _ExamTime(info: info, paint: paint),
+        if (campus != null && StudyPlanRow.offers(event, now)) ...[
+          const SizedBox(height: RidgeSpace.xl),
+          RidgeGroup(
+            children: [StudyPlanRow(store: campus, exam: event)],
+          ),
+        ],
+      ],
     );
   }
 }
 
-class _ExamTime extends StatelessWidget {
-  const _ExamTime({required this.label, required this.value});
+/// Venue and seat side by side, the seat big enough for arm's length. They
+/// stack when large text needs the width.
+class ExamPlace extends StatelessWidget {
+  const ExamPlace({super.key, required this.info, this.onVenue});
 
-  final String label;
-  final String value;
-
-  @override
-  Widget build(BuildContext context) => Column(
-    mainAxisSize: MainAxisSize.min,
-    crossAxisAlignment: CrossAxisAlignment.start,
-    children: [
-      Text(label, style: TextStyle(fontSize: 11, color: context.rc.ink2)),
-      const SizedBox(height: 5),
-      Text(value, style: RidgeType.display(30, color: context.rc.ink)),
-    ],
-  );
-}
-
-class _DurationCell extends StatelessWidget {
-  const _DurationCell({
-    required this.label,
-    required this.value,
-    required this.icon,
-  });
-
-  final String label;
-  final String value;
-  final IconData icon;
+  final ExamDetails info;
+  final VoidCallback? onVenue;
 
   @override
-  Widget build(BuildContext context) => Container(
-    padding: const EdgeInsets.all(14),
-    decoration: ShapeDecoration(
-      color: context.rc.sunk.withValues(alpha: .5),
-      shape: ridgeShape(14),
-    ),
-    child: Column(
+  Widget build(BuildContext context) {
+    final c = context.rc;
+    final seat = info.seat;
+    final venue = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Icon(icon, size: 18, color: context.rc.ink2),
-        const SizedBox(height: 12),
-        Text(
-          value,
-          style: TextStyle(
-            fontSize: 17,
-            fontWeight: FontWeight.w600,
-            color: context.rc.ink,
+        Text('Venue', style: context.type.meta),
+        const SizedBox(height: 3),
+        // The labelled button does the same, so this is only a larger target.
+        GestureDetector(
+          excludeFromSemantics: true,
+          behavior: HitTestBehavior.opaque,
+          onTap: onVenue,
+          child: Text(
+            info.venue.isEmpty ? 'No venue listed' : info.venue,
+            style: info.venue.isEmpty
+                ? context.type.body.copyWith(color: c.ink2)
+                : context.type.lead,
           ),
         ),
-        const SizedBox(height: 4),
-        Text(label, style: TextStyle(fontSize: 12, color: context.rc.ink2)),
       ],
-    ),
-  );
+    );
+    final place = MergeSemantics(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(seat == null ? 'Seat' : 'Your seat', style: context.type.meta),
+          const SizedBox(height: 3),
+          if (seat == null)
+            Text(
+              'No seat listed',
+              style: context.type.body.copyWith(color: c.ink2),
+            )
+          else
+            Text(seat, style: context.type.figure(46)),
+        ],
+      ),
+    );
+    return LayoutBuilder(
+      builder: (context, box) {
+        final roomy = box.maxWidth / MediaQuery.textScalerOf(context).scale(1);
+        if (roomy < 250) {
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            spacing: RidgeSpace.l,
+            children: [venue, place],
+          );
+        }
+        return Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(flex: 3, child: venue),
+            const SizedBox(width: RidgeSpace.l),
+            Flexible(flex: 2, child: place),
+          ],
+        );
+      },
+    );
+  }
+}
+
+/// Reading and writing time to scale.
+class _ExamTime extends StatelessWidget {
+  const _ExamTime({required this.info, required this.paint});
+
+  final ExamDetails info;
+  final RidgePaint paint;
+
+  @override
+  Widget build(BuildContext context) {
+    final reading = info.readingMinutes, writing = info.writingMinutes;
+    final light = Color.alphaBlend(
+      paint.tone.withValues(alpha: .38),
+      context.isNight ? context.rc.raised : context.rc.surface,
+    );
+    Widget part(String label, int? minutes, Color color) => MergeSemantics(
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            width: 9,
+            height: 9,
+            decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+          ),
+          const SizedBox(width: 7),
+          Text(label, style: context.type.meta),
+          const SizedBox(width: 6),
+          Flexible(
+            child: Text(examDuration(minutes), style: context.type.label),
+          ),
+        ],
+      ),
+    );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        MergeSemantics(
+          child: Wrap(
+            spacing: 6,
+            children: [
+              Text('Your time', style: context.type.label),
+              Text(
+                '${examDuration(info.totalMinutes)} in total',
+                style: context.type.meta,
+              ),
+            ],
+          ),
+        ),
+        if ((reading ?? 0) > 0 && (writing ?? 0) > 0) ...[
+          const SizedBox(height: 10),
+          Row(
+            spacing: 3,
+            children: [
+              for (final (minutes, color) in [
+                (reading!, light),
+                (writing!, paint.tone),
+              ])
+                Expanded(
+                  flex: minutes,
+                  child: Container(
+                    height: 10,
+                    decoration: BoxDecoration(
+                      color: color,
+                      borderRadius: BorderRadius.circular(RidgeRadius.tag),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ],
+        const SizedBox(height: 10),
+        Wrap(
+          spacing: RidgeSpace.xl,
+          runSpacing: 6,
+          children: [
+            part('Reading', reading, light),
+            part('Writing', writing, paint.tone),
+          ],
+        ),
+      ],
+    );
+  }
 }

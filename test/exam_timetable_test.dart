@@ -1,5 +1,8 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:ridge/data/exams/exam_release.dart';
 import 'package:ridge/data/exams/exam_timetable.dart';
+
+import 'exam_site_fixture.dart';
 
 void main() {
   test(
@@ -24,5 +27,58 @@ void main() {
       () => parseExamTimetable('<nav>2026 exams</nav>'),
       throwsFormatException,
     );
+  });
+
+  // Made up, besides UCT's own words: see `examNothingPage`.
+  const heading = '<nav>2027 exams timetable for SAMPLE001</nav>';
+  test('UCT’s list without exams is an answer of its own', () {
+    for (final page in [
+      '$heading<form><input type="hidden" name="__VIEWSTATE" value="x"></form>',
+      '$heading<div>No exams found.</div><footer>Privacy policy</footer>',
+      '$heading<p>You have no scheduled examinations</p><a href="/">Back</a>',
+      '<h2>Exam timetable</h2><p>Your timetable has not yet been released.</p>',
+      '<title>Exam timetable</title><p>The timetable will be published soon.</p>',
+      '$heading<div class="card">There are no exams for you</div>',
+    ]) {
+      expect(parseExamTimetable(page), isEmpty, reason: page);
+    }
+  });
+  test('UCT’s words for no exams are an answer, whatever its scripts say', () {
+    expect(parseExamTimetable(examNothingPage), isEmpty);
+    expect(mentionsExams(examNothingPage), isFalse);
+    final period = examPeriodOf(examNothingPage)!;
+    expect(period.name, '2027 Supplementary and Deferred exams');
+    expect((period.cycle, period.year), (ExamCycle.supplementary, 2027));
+    expect(period.code, '2027S');
+    expect(examPeriodOf(examListPage())!.year, 2027);
+    expect(parseExamTimetable(examListPage()), hasLength(1));
+  });
+  test('a page that proves nothing is never an empty timetable', () {
+    for (final page in [
+      // Not a page that Ridge knows.
+      '',
+      '<p>No exams found.</p>',
+      '<nav>Exam timetable</nav>',
+      '$heading<div>Something new</div>',
+      // Signing in, or a step before the list.
+      '$heading<input type="password">',
+      '$heading<p>No exams found</p><input type="checkbox"> I agree',
+      '$heading<p>Examinations policy</p>',
+      '$heading<input type="submit" value="Accept">',
+      '$heading<button>Continue</button>',
+      // Something went wrong.
+      '$heading<p>No exams found because of an error.</p>',
+      '$heading<p>No timetable is available during maintenance.</p>',
+      // Exams, on a page that has changed.
+      '$heading<table><tr><td>ABC1234S</td></tr></table><p>No exams found</p>',
+      '$heading<div>Seat#: 12</div>',
+      '$heading<p>If no exams are listed, contact the exams office.</p>',
+    ]) {
+      expect(
+        () => parseExamTimetable(page),
+        throwsFormatException,
+        reason: page,
+      );
+    }
   });
 }

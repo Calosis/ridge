@@ -1,10 +1,11 @@
-import 'dart:math' as math;
+import 'dart:ui' show PathMetric;
 
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/exam_celebrations.dart';
 import '../../data/portal/student_models.dart';
 import '../../theme/ridge_theme.dart';
+import '../../ui/campus_landscape.dart';
 
 /// Above the Navigator so calendar sheets and the exam view share one receipt.
 class ExamCelebrationScope extends InheritedWidget {
@@ -25,7 +26,8 @@ class ExamCelebrationScope extends InheritedWidget {
       old.celebrations != celebrations;
 }
 
-/// A bounded, single burst after the sheet finishes entering. No looping ticker.
+/// The way up the mountain, once, after the sheet finishes entering: a path
+/// climbs to the table, a flag is planted and the sun comes up behind it.
 class ExamCompletionMoment extends StatefulWidget {
   const ExamCompletionMoment({
     super.key,
@@ -126,131 +128,152 @@ class _ExamCompletionMomentState extends State<ExamCompletionMoment>
   Widget build(BuildContext context) {
     if (!_shown) return const SizedBox.shrink();
 
-    final c = context.rc;
+    final paint = context.rc.coursePaint(widget.event.courseCode);
     return Padding(
-      padding: const EdgeInsets.only(top: 20),
-      child: Container(
-        key: const ValueKey('exam-completion-moment'),
-        clipBehavior: Clip.antiAlias,
-        decoration: ShapeDecoration(
-          color: c.fynbos.withValues(alpha: .06),
-          shape: ridgeShape(
-            18,
-            side: BorderSide(color: c.fynbos.withValues(alpha: .18)),
-          ),
-        ),
-        child: Stack(
-          children: [
-            Positioned.fill(
-              child: IgnorePointer(
-                child: ExcludeSemantics(
-                  child: AnimatedBuilder(
-                    animation: controller,
-                    builder: (_, _) => CustomPaint(
-                      key: const ValueKey('exam-confetti'),
-                      painter: ExamConfettiPainter(
-                        controller.value,
-                        colors: [c.amber, c.fynbos, c.kelp],
-                      ),
-                    ),
-                  ),
+      padding: const EdgeInsets.only(bottom: RidgeSpace.l),
+      child: Semantics(
+        container: true,
+        liveRegion: true,
+        excludeSemantics: true,
+        label: 'Exam complete. Well done.',
+        child: RepaintBoundary(
+          key: const ValueKey('exam-completion-moment'),
+          child: ClipPath(
+            clipper: ShapeBorderClipper(shape: ridgeShape(RidgeRadius.card)),
+            child: AnimatedBuilder(
+              animation: controller,
+              builder: (context, child) => CustomPaint(
+                key: const ValueKey('exam-summit'),
+                painter: ExamSummitPainter(
+                  controller.value,
+                  pigment: paint,
+                  sun: context.rc.sun,
                 ),
+                child: child,
               ),
-            ),
-            Semantics(
-              container: true,
-              liveRegion: true,
-              excludeSemantics: true,
-              label: 'Exam complete. Well done.',
               child: Padding(
-                padding: const EdgeInsets.all(16),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.center,
+                padding: const EdgeInsets.fromLTRB(
+                  RidgeSpace.l,
+                  ExamSummitPainter.sky + 12,
+                  RidgeSpace.l,
+                  RidgeSpace.l,
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    Container(
-                      width: 36,
-                      height: 36,
-                      decoration: BoxDecoration(
-                        color: c.fynbos.withValues(alpha: .10),
-                        shape: BoxShape.circle,
-                      ),
-                      child: Icon(
-                        Icons.check_rounded,
-                        size: 22,
-                        color: c.fynbos,
+                    Text(
+                      'Exam complete.',
+                      style: context.type.heading.copyWith(
+                        color: paint.onSolid,
                       ),
                     ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            'Exam complete.',
-                            style: RidgeType.display(24, color: c.ink),
-                          ),
-                          const SizedBox(height: 4),
-                          Text(
-                            'Well done.',
-                            style: TextStyle(fontSize: 13, color: c.ink2),
-                          ),
-                        ],
-                      ),
+                    const SizedBox(height: 2),
+                    Text(
+                      'Well done.',
+                      style: context.type.body.copyWith(color: paint.onSolid2),
                     ),
                   ],
                 ),
               ),
             ),
-          ],
+          ),
         ),
       ),
     );
   }
 }
 
-/// Twenty-four small paper flecks, confined to the acknowledgement card.
-class ExamConfettiPainter extends CustomPainter {
-  const ExamConfettiPainter(this.progress, {required this.colors});
+/// Table Mountain in the course's own pigment. At 1 the climb is over and the
+/// picture is still.
+class ExamSummitPainter extends CustomPainter {
+  const ExamSummitPainter(
+    this.progress, {
+    required this.pigment,
+    required this.sun,
+  });
+
+  /// Height of the picture above the words.
+  static const sky = 108.0;
 
   final double progress;
-  final List<Color> colors;
+  final RidgePaint pigment;
+  final Color sun;
 
   @override
   void paint(Canvas canvas, Size size) {
-    if (progress <= 0 || progress >= 1) return;
+    double phase(double from, double to, Curve curve) =>
+        Interval(from, to, curve: curve).transform(progress.clamp(0, 1));
 
-    final paint = Paint();
-    for (var i = 0; i < 24; i++) {
-      final t = ((progress - (i % 4) * .025) / .9).clamp(0.0, 1.0);
-      if (t <= 0 || t >= 1) continue;
-      final left = i.isEven;
-      final origin = Offset(size.width * (left ? .10 : .90), size.height * .24);
-      final reach = size.width * (.22 + (i * 7 % 13) * .025);
-      final travel = (1 - math.pow(1 - t, 3)).toDouble();
-      final x = origin.dx + (left ? 1 : -1) * reach * travel;
-      final y = origin.dy - (24 + i * 11 % 42) * t + 115 * t * t;
-      final opacity =
-          (math.min(t * 8, 1) * math.pow(1 - t, 1.3)).toDouble() * .8;
-      paint.color = colors[i % colors.length].withValues(alpha: opacity);
-      canvas.save();
-      canvas.translate(x, y);
-      canvas.rotate(i * 1.7 + t * math.pi * (left ? 2 : -2));
-      canvas.drawRRect(
-        RRect.fromRectAndRadius(
-          Rect.fromCenter(
-            center: Offset.zero,
-            width: i % 3 == 0 ? 7 : 4,
-            height: 2.5,
-          ),
-          const Radius.circular(.6),
-        ),
-        paint,
+    canvas.drawRect(Offset.zero & size, Paint()..color = pigment.wash);
+
+    final rise = phase(.35, 1, RidgeMotion.enter);
+    canvas.drawCircle(
+      Offset(size.width * .8, 96 - 60 * rise),
+      19,
+      Paint()..color = sun,
+    );
+
+    final scale = Matrix4.diagonal3Values(size.width / 400, .92, 1)
+      ..setTranslationRaw(0, 28, 0);
+    final ridge = mountainContour().transform(scale.storage);
+    final body = Path.from(ridge)
+      ..lineTo(size.width + 20, size.height)
+      ..lineTo(-20, size.height)
+      ..close();
+    canvas.drawPath(body, Paint()..color = pigment.solid);
+
+    // The path follows the skyline to the middle of the table.
+    final skyline = ridge.computeMetrics().first;
+    final summit = _lengthAt(skyline, size.width * .62);
+    final climbed = summit * phase(0, .62, Curves.easeInOutCubic);
+    canvas.drawPath(
+      skyline.extractPath(0, climbed),
+      Paint()
+        ..color = pigment.onSolid
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 2.5
+        ..strokeCap = StrokeCap.round
+        ..strokeJoin = StrokeJoin.round,
+    );
+
+    final planted = phase(.58, .82, RidgeMotion.settle);
+    if (planted <= 0) return;
+    final foot = skyline.getTangentForOffset(summit)!.position;
+    final top = foot.translate(0, -24 * planted);
+    canvas
+      ..drawLine(
+        foot,
+        top,
+        Paint()
+          ..color = pigment.tone
+          ..strokeWidth = 2.5
+          ..strokeCap = StrokeCap.round,
+      )
+      ..drawPath(
+        Path()
+          ..moveTo(top.dx, top.dy)
+          ..lineTo(top.dx + 15 * planted, top.dy + 5)
+          ..lineTo(top.dx, top.dy + 10 * planted)
+          ..close(),
+        Paint()..color = pigment.tone,
       );
-      canvas.restore();
+  }
+
+  /// Distance along the skyline, which only ever runs to the right.
+  static double _lengthAt(PathMetric skyline, double x) {
+    var low = 0.0, high = skyline.length;
+    for (var i = 0; i < 18; i++) {
+      final middle = (low + high) / 2;
+      if (skyline.getTangentForOffset(middle)!.position.dx < x) {
+        low = middle;
+      } else {
+        high = middle;
+      }
     }
+    return low;
   }
 
   @override
-  bool shouldRepaint(ExamConfettiPainter old) =>
-      old.progress != progress || old.colors != colors;
+  bool shouldRepaint(ExamSummitPainter old) =>
+      old.progress != progress || old.pigment != pigment || old.sun != sun;
 }

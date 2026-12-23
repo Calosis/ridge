@@ -1,5 +1,7 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:phosphor_icons/phosphor_icons.dart';
 
+import '../../api/portal/student_portal.dart' show StudentSession;
 import '../../app/campus_store.dart';
 import '../../core/campus_clock.dart';
 import '../../data/exams/exam_details.dart';
@@ -7,57 +9,25 @@ import '../../data/exams/exam_sync.dart';
 import '../../data/portal/student_models.dart';
 import '../../theme/ridge_theme.dart';
 import '../../ui/ridge_components.dart';
-import '../../ui/ridge_refresh.dart';
-import '../services/uct_web_page.dart';
-import '../student/student_login_page.dart';
+import '../../ui/ridge_skeleton.dart';
+import '../schedule/schedule_agenda.dart';
+import 'exam_agreement_card.dart';
+import 'exam_seasons.dart';
+import 'exam_stage.dart';
+import 'exam_ticket.dart';
 import 'exam_widgets.dart';
 
+/// When and where is my next exam, and which seat?
 class ExamsPage extends StatelessWidget {
   const ExamsPage({super.key, required this.sync, this.store});
 
   final ExamSync sync;
   final CampusStore? store;
 
-  Future<void> _continue(BuildContext context) async {
-    final generation = sync.portal.generation;
-    sync.beginInteraction();
-    try {
-      await Navigator.of(context).push(
-        MaterialPageRoute<void>(
-          builder: (_) => UctWebPage(
-            title: 'UCT examinations',
-            url: examStudentUrl,
-            onPageHtml: (source) {
-              sync.importPage(source, generation);
-            },
-          ),
-        ),
-      );
-    } finally {
-      sync.endInteraction();
-    }
-  }
-
-  Future<void> _connect(BuildContext context, {bool official = false}) async {
-    if (!sync.portal.authenticated) {
-      await Navigator.of(context).push(
-        MaterialPageRoute<void>(
-          builder: (_) => StudentLoginPage(portal: sync.portal),
-        ),
-      );
-    }
-    if (!context.mounted || !sync.portal.authenticated) return;
-    if (!official && !sync.needsInteraction) await sync.refresh();
-    if (context.mounted && (official || sync.needsInteraction)) {
-      await _continue(context);
-    }
-  }
-
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: Listenable.merge([sync, sync.portal]),
     builder: (context, _) {
-      final c = context.rc;
       final now = ClockScope.now(context);
       final instant = now.subtract(const Duration(hours: 2));
       final portal = sync.portal;
@@ -69,165 +39,290 @@ class ExamsPage extends StatelessWidget {
               )
               .toList()
             ..sort((a, b) => b.start!.compareTo(a.start!));
-      final needsConnection = !portal.authenticated || sync.needsInteraction;
-      return Scaffold(
-        appBar: AppBar(title: const Text('Exam timetable')),
-        body: RidgeRefresh(
-          onRefresh: sync.refresh,
-          refreshing: sync.loading,
-          refreshLabel: portal.examsUpdated == null
-              ? 'Loading exams'
-              : 'Refreshing exams',
-          child: ListView(
-            padding: const EdgeInsets.fromLTRB(20, 16, 20, 40),
-            physics: const BouncingScrollPhysics(
-              parent: AlwaysScrollableScrollPhysics(),
+      final loaded = portal.examsUpdated != null;
+      final next = loaded ? future.firstOrNull : null;
+      final busy = sync.loading || sync.interactive;
+      return RidgePage(
+        title: 'Exams',
+        onRefresh: () => refreshExams(context, sync),
+        refreshing: sync.loading,
+        refreshLabel: loaded ? 'Refreshing exams' : 'Loading exams',
+        actions: [
+          if (loaded || portal.authenticated)
+            RidgeRoundButton(
+              icon: PhosphorIconsRegular.arrowsClockwise,
+              label: 'Refresh timetable',
+              onTap: busy
+                  ? null
+                  : portal.session == StudentSession.ended ||
+                        next != null && sync.needsInteraction
+                  ? () => connectExams(context, sync)
+                  : () => refreshExams(context, sync),
             ),
-            children: [
-              Text(
-                '${future.isNotEmpty
-                    ? uctTime(future.first.start!).year
-                    : past.isNotEmpty
-                    ? uctTime(past.first.start!).year
-                    : now.year} · UCT EXAMINATIONS',
-                style: TextStyle(
-                  fontSize: 10,
-                  fontWeight: FontWeight.w500,
-                  letterSpacing: 1,
-                  color: c.ink2,
-                ),
+        ],
+        maxWidth: next == null ? RidgeSpace.maxContent : RidgeSpace.maxWide,
+        children: [
+          if (portal.authenticated && !sync.loading)
+            if (sync.agreement case final agreement?)
+              Padding(
+                padding: const EdgeInsets.only(bottom: RidgeSpace.l),
+                child: ExamAgreementCard(sync: sync, agreement: agreement),
               ),
-              const SizedBox(height: 10),
-              Text(
-                'Your exam plan.',
-                style: RidgeType.display(36, color: c.ink),
+          if (!loaded)
+            _FirstVisit(sync: sync, store: store)
+          else if (next == null) ...[
+            ExamSyncPanel(sync: sync),
+            if (past.isNotEmpty)
+              const RidgeEmpty(
+                title: 'All your exams are done',
+                message: 'UCT’s next timetable will show up here.',
               ),
-              const SizedBox(height: 24),
-              ExamSyncPanel(sync: sync),
-              const SizedBox(height: 10),
-              RidgeButton(
-                label: !portal.authenticated
-                    ? 'Sign in with UCT'
-                    : sync.needsInteraction
-                    ? 'Continue with UCT'
-                    : 'Refresh timetable',
-                icon: needsConnection
-                    ? Icons.link_rounded
-                    : Icons.refresh_rounded,
-                onPressed: sync.loading || sync.interactive
-                    ? null
-                    : needsConnection || portal.examsUpdated == null
-                    ? () => _connect(context)
-                    : sync.refresh,
-              ),
-              const SizedBox(height: 28),
-              if (future.isNotEmpty) ...[
-                Wrap(
-                  alignment: WrapAlignment.spaceBetween,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  spacing: 16,
-                  runSpacing: 8,
+            _Seasons(sync: sync, store: store),
+            if (past.isNotEmpty)
+              _PastExams(exams: past, store: store, open: store == null),
+            ExamSource(sync: sync),
+          ] else
+            // With room for two, the next exam stays beside the others.
+            RidgeColumns(
+              flow: true,
+              maxColumns: 2,
+              minWidth: 296,
+              gap: RidgeSpace.xl,
+              runGap: 0,
+              children: [
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    Text(
-                      'Coming up',
-                      style: RidgeType.display(25, color: c.ink),
-                    ),
-                    Text(
-                      '${future.length} remaining',
-                      style: TextStyle(fontSize: 12, color: c.ink2),
+                    ExamSyncPanel(sync: sync),
+                    if (store case final store?)
+                      ExamStageNote(store: store, exam: next),
+                    ExamTicket(
+                      event: next,
+                      store: store,
+                      note: changeWords(sync.changesOf(next), now),
                     ),
                   ],
                 ),
-                const SizedBox(height: 16),
-                for (var i = 0; i < future.length; i++)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 14),
-                    child: RidgeEntrance(
-                      order: i,
-                      child: ExamAgendaCard(
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    if (future.length > 1) const RidgeSection('Coming up'),
+                    for (var i = 1; i < future.length; i++) ...[
+                      if (i > 1) _Between(future[i - 1], future[i]),
+                      ExamCard(
                         event: future[i],
-                        onTap: () =>
-                            showExamDetail(context, future[i], store: store),
-                      ),
-                    ),
-                  ),
-              ] else if (portal.examsUpdated != null)
-                RidgeCard(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Icon(Icons.task_alt, color: c.fynbos, size: 28),
-                      const SizedBox(height: 16),
-                      Text(
-                        past.isEmpty
-                            ? 'No exams published yet.'
-                            : 'This cycle is complete.',
-                        style: RidgeType.display(25, color: c.ink),
-                      ),
-                      const SizedBox(height: 8),
-                      Text(
-                        past.isEmpty
-                            ? 'Your exams will appear here when UCT publishes them.'
-                            : 'Your published exams have finished. Previous exam dates are kept below for reference.',
-                        style: TextStyle(
-                          fontSize: 13,
-                          height: 1.5,
-                          color: c.ink2,
-                        ),
+                        store: store,
+                        named: false,
+                        staged: false,
+                        note: changeWords(sync.changesOf(future[i]), now),
                       ),
                     ],
-                  ),
-                ),
-              if (past.isNotEmpty) ...[
-                const SizedBox(height: 12),
-                Theme(
-                  data: Theme.of(context)
-                      .copyWith(dividerColor: Colors.transparent),
-                  child: ExpansionTile(
-                    tilePadding: EdgeInsets.zero,
-                    childrenPadding: const EdgeInsets.only(top: 12),
-                    title: Text(
-                      'Past exams',
-                      style: RidgeType.display(23, color: c.ink2),
-                    ),
-                    trailing: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text('${past.length}', style: TextStyle(color: c.ink2)),
-                        const SizedBox(width: 8),
-                        Icon(Icons.expand_more, color: c.ink2),
-                      ],
-                    ),
-                    children: [
-                      for (final exam in past)
-                        Padding(
-                          padding: const EdgeInsets.only(bottom: 12),
-                          child: ExamAgendaCard(
-                            event: exam,
-                            past: true,
-                            onTap: () =>
-                                showExamDetail(context, exam, store: store),
-                          ),
-                        ),
-                    ],
-                  ),
+                    if (past.isNotEmpty) _PastExams(exams: past, store: store),
+                    ExamSource(sync: sync),
+                  ],
                 ),
               ],
-              const SizedBox(height: 22),
-              TextButton.icon(
-                onPressed: () => _connect(context, official: true),
-                icon: const Icon(Icons.open_in_new, size: 15),
-                label: const Text('Official UCT timetable'),
-              ),
-              Text(
-                'Dates, times and venues are supplied by UCT. Check for changes before exam day.',
-                textAlign: TextAlign.center,
-                style: TextStyle(fontSize: 11, height: 1.5, color: c.ink2),
-              ),
-            ],
-          ),
-        ),
+            ),
+        ],
       );
     },
+  );
+}
+
+/// Nothing has been read from UCT on this device yet. Says why, with the one
+/// action that moves it on.
+class _FirstVisit extends StatelessWidget {
+  const _FirstVisit({required this.sync, required this.store});
+
+  final ExamSync sync;
+  final CampusStore? store;
+
+  @override
+  Widget build(BuildContext context) {
+    final portal = sync.portal;
+    if (portal.offline) {
+      return RidgeOfflineNote(waiting: 'Your exams', onRetry: portal.restore);
+    }
+    if (sync.loading || portal.session == StudentSession.unconfirmed) {
+      return const _TicketSkeleton();
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (!portal.authenticated || sync.needsSignIn)
+          Padding(
+            padding: const EdgeInsets.only(bottom: RidgeSpace.l),
+            child: RidgeSignIn.section(
+              title: 'Your exam dates, venues and seats',
+              scene: DeskScene.exams,
+              ended: portal.session == StudentSession.ended || sync.needsSignIn,
+              onSignIn: sync.interactive
+                  ? null
+                  : () => connectExams(context, sync),
+            ),
+          ),
+        // Nobody needs an account to see when UCT holds exams.
+        _Seasons(sync: sync, store: store),
+        if (portal.authenticated) ExamSource(sync: sync),
+      ],
+    );
+  }
+}
+
+/// When the next exams are, or in few words that there are none here.
+class _Seasons extends StatelessWidget {
+  const _Seasons({required this.sync, required this.store});
+
+  final ExamSync sync;
+  final CampusStore? store;
+
+  @override
+  Widget build(BuildContext context) => store == null
+      ? const RidgeEmpty(
+          title: 'No exams here yet',
+          message: 'They show up here when UCT publishes them.',
+        )
+      : ExamSeasonsView(sync: sync, store: store!);
+}
+
+/// How long there is to prepare between two exams.
+class _Between extends StatelessWidget {
+  const _Between(this.before, this.after);
+
+  final StudentEvent before;
+  final StudentEvent after;
+
+  String get label {
+    final days = dateOnly(uctTime(after.start!))
+        .difference(dateOnly(uctTime(before.start!)))
+        .inDays;
+    final gap = after.start!.difference(before.end ?? before.start!);
+    return switch (days) {
+      0 when gap >= const Duration(minutes: 1) =>
+        'Same day, ${spanLabel(gap)} apart',
+      0 => 'Same day',
+      1 => 'The next day',
+      2 => '1 day in between',
+      _ => '${days - 1} days in between',
+    };
+  }
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    // In line with the words on the cards above and below.
+    padding: const EdgeInsets.symmetric(
+      horizontal: RidgeSpace.l,
+      vertical: RidgeSpace.s,
+    ),
+    child: Text(label, style: context.type.meta),
+  );
+}
+
+class _PastExams extends StatefulWidget {
+  const _PastExams({
+    required this.exams,
+    required this.store,
+    this.open = false,
+  });
+
+  final List<StudentEvent> exams;
+  final CampusStore? store;
+
+  /// Open at first, where nothing else is left to see.
+  final bool open;
+
+  @override
+  State<_PastExams> createState() => _PastExamsState();
+}
+
+class _PastExamsState extends State<_PastExams>
+    with AutomaticKeepAliveClientMixin {
+  late bool open = widget.open;
+
+  /// Turning the device can move it off screen for a moment.
+  @override
+  bool get wantKeepAlive => open;
+
+  @override
+  Widget build(BuildContext context) {
+    super.build(context);
+    final c = context.rc;
+    final instant = ClockScope.now(context).subtract(const Duration(hours: 2));
+    final count = widget.exams.length;
+    return Padding(
+      padding: const EdgeInsets.only(top: RidgeSpace.l),
+      child: RidgeResize(
+        duration: RidgeMotion.emphasized,
+        curve: RidgeMotion.enter,
+        child: RidgeGroup(
+          children: [
+            MergeSemantics(
+              child: Semantics(
+                expanded: open,
+                child: RidgeRow(
+                  title: 'Past exams',
+                  subtitle: open
+                      ? null
+                      : '$count ${count == 1 ? 'exam' : 'exams'}',
+                  icon: PhosphorIconsDuotone.checkCircle,
+                  trailing: AnimatedRotation(
+                    turns: open ? .5 : 0,
+                    duration: context.reduceMotion
+                        ? Duration.zero
+                        : RidgeMotion.standard,
+                    curve: RidgeMotion.curve,
+                    child: Icon(
+                      PhosphorIconsRegular.caretDown,
+                      size: 16,
+                      color: c.ink3,
+                    ),
+                  ),
+                  onTap: () => setState(() {
+                    open = !open;
+                    updateKeepAlive();
+                  }),
+                ),
+              ),
+            ),
+            if (open)
+              for (final exam in widget.exams)
+                RidgeRow(
+                  title: switch (ExamDetails(exam).subject) {
+                    '' => 'Exam',
+                    final subject => subject,
+                  },
+                  subtitle: [
+                    ?examReference(ExamDetails(exam)),
+                    examDate(exam),
+                  ].join(' · '),
+                  icon: isExamComplete(exam, instant)
+                      ? PhosphorIconsDuotone.checkCircle
+                      : PhosphorIconsDuotone.clockCounterClockwise,
+                  color: c.course(exam.courseCode),
+                  onTap: () =>
+                      showExamDetail(context, exam, store: widget.store),
+                ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _TicketSkeleton extends StatelessWidget {
+  const _TicketSkeleton();
+
+  @override
+  Widget build(BuildContext context) => const RidgeSkeleton(
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      spacing: RidgeSpace.m,
+      children: [
+        SkeletonBlock(height: 200, radius: RidgeRadius.card),
+        SkeletonBlock(height: 190, radius: RidgeRadius.card),
+        SizedBox(height: RidgeSpace.xl),
+        SkeletonBlock(height: 138, radius: RidgeRadius.card),
+      ],
+    ),
   );
 }

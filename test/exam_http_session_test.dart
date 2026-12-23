@@ -1,11 +1,15 @@
 import 'dart:async';
 
 import 'package:ridge/api/exams/exam_http_session.dart';
+import 'package:ridge/data/exams/exam_entry.dart';
 import 'package:ridge/data/exams/exam_sync.dart';
 import 'package:ridge/data/exams/exam_timetable.dart';
+import 'package:ridge/data/portal/portal_exception.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+
+import 'exam_site_fixture.dart';
 
 // Synthetic data with the observed card layout. No personal timetable is stored.
 const syntheticTimetable = '''<nav>2027 exams timetable for SAMPLE001</nav>
@@ -82,7 +86,7 @@ void main() {
       throwsA(isA<ExamInteractionRequired>()),
     );
     policy = false;
-    await expectLater(session.readTimetable(), throwsStateError);
+    await expectLater(session.readTimetable(), throwsA(isA<PortalException>()));
     session.close();
   });
   test('sign-out while reading cookies prevents the request', () async {
@@ -95,5 +99,109 @@ void main() {
     session.close();
     cookie.complete('exam-session=fake');
     await expectLater(pending, throwsStateError);
+  });
+
+  group('UCT’s page in front of the list', () {
+    ExamHttpSession through(FakeExamSite site, {String? agreed}) {
+      final session = ExamHttpSession(
+        cookieReader: () async => 'exam-session=fake',
+        client: site.client,
+      )..agreed = () async => agreed;
+      addTearDown(session.close);
+      return session;
+    }
+
+    test('is answered for a student who agreed to its words', () async {
+      final site = FakeExamSite(list: examListPage());
+      final source = await through(site, agreed: examSentence).readTimetable();
+      expect(parseExamTimetable(source).single.courseCode, 'ABC1234S');
+      expect(site.way, [
+        'GET List.aspx',
+        'GET /StudentTimeTable.aspx',
+        'POST /StudentTimeTable.aspx',
+        'GET List.aspx',
+      ]);
+      final sent = site.asked[2].bodyFields;
+      expect(sent['ctl00\$studentnumber'], examStudent);
+      expect(site.asked.every((r) => !r.followRedirects), isTrue);
+      expect(
+        site.asked.last.headers['Cookie'],
+        'exam-session=fake; way=through',
+      );
+      // The next look needs one request.
+      site.asked.clear();
+      await through(site, agreed: examSentence).readTimetable();
+      expect(site.way, ['GET List.aspx']);
+    });
+
+    test('is never answered for anybody else', () async {
+      for (final agreed in [null, 'I accept the policy', '$examSentence.']) {
+        final site = FakeExamSite();
+        await expectLater(
+          through(site, agreed: agreed).readTimetable(),
+          throwsA(
+            isA<ExamAgreementRequired>()
+                .having((e) => e.agreement.sentence, 'words', examSentence)
+                .having(
+                  (e) => '${e.agreement.rules}',
+                  'rules',
+                  'https://examtimetable.uct.ac.za/Exams%20Policy%20Manual.htm',
+                ),
+          ),
+        );
+        expect(site.asked.where((r) => r.method == 'POST'), isEmpty);
+      }
+    });
+
+    test('is asked for when the list says nothing Ridge knows', () async {
+      final site = FakeExamSite()
+        ..before = () => http.Response('<p>Student number</p>', 200);
+      final source = await through(site, agreed: examSentence).readTimetable();
+      expect(parseExamTimetable(source), isEmpty);
+    });
+
+    test('may stand at the address of the list as well', () async {
+      final site = FakeExamSite()
+        ..before = () => http.Response(examEntryPage(), 200);
+      final source = await through(site, agreed: examSentence).readTimetable();
+      expect(source, examNothingPage);
+    });
+
+    test('that comes back again and again ends in a question', () async {
+      final site = FakeExamSite(entry: examEntryPage(state: 'other'));
+      await expectLater(
+        through(site, agreed: examSentence).readTimetable(),
+        throwsA(isA<ExamInteractionRequired>()),
+      );
+      expect(site.asked.length, lessThan(7));
+    });
+
+    test('is no reason to send anything to another host', () async {
+      final site = FakeExamSite(
+        entry: examEntryPage().replaceFirst(
+          './StudentTimeTable.aspx',
+          'https://example.org/StudentTimeTable.aspx',
+        ),
+      );
+      await expectLater(
+        through(site, agreed: examSentence).readTimetable(),
+        throwsA(isA<ExamInteractionRequired>()),
+      );
+      expect(site.asked.where((r) => r.method == 'POST'), isEmpty);
+    });
+
+    test('that looks different is not answered', () {
+      final page = examEntryPage(), at = Uri.parse(examStudentUrl);
+      expect(ExamEntry.read(page, at), isNotNull);
+      for (final other in [
+        page.replaceFirst('value="Continue"', 'value="Accept and pay"'),
+        page.replaceFirst('</form>', '<input type="checkbox" name="b"></form>'),
+        page.replaceFirst('</form>', '<input type="password"></form>'),
+        page.replaceFirst('method="post"', 'method="get"'),
+        examNothingPage,
+      ]) {
+        expect(ExamEntry.read(other, at), isNull);
+      }
+    });
   });
 }

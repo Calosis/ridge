@@ -71,10 +71,7 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.byType(RidgeRefresh), findsOneWidget);
         expect(find.byType(RefreshIndicator), findsNothing);
-        final status = find.byKey(const ValueKey('exam-connection-card'));
-        final refresh = find.text('Refresh timetable');
-        expect(find.descendant(of: status, matching: refresh), findsNothing);
-        await tester.tap(status);
+        final refresh = find.byTooltip('Refresh timetable');
         expect(readers, isEmpty);
         await tester.tap(refresh);
         await tester.pump(const Duration(milliseconds: 200));
@@ -92,7 +89,7 @@ void main() {
           find.byKey(const ValueKey('ridge-refresh-indicator')),
           findsNothing,
         );
-        expect(find.text('ABC1234S'), findsOneWidget);
+        expect(find.text('ABC1234S · Paper 1'), findsOneWidget);
         expect(tester.takeException(), isNull);
         await tester.pumpWidget(const SizedBox());
       },
@@ -103,7 +100,10 @@ void main() {
     (tester) async {
       await show(tester);
       await tester.pumpAndSettle();
-      await tester.drag(find.byType(ListView).first, const Offset(0, 260));
+      await tester.drag(
+        find.byType(CustomScrollView).first,
+        const Offset(0, 260),
+      );
       await tester.pump(const Duration(milliseconds: 200));
       expect(readers, hasLength(1));
       expect(find.text('Refreshing exams'), findsOneWidget);
@@ -134,7 +134,9 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('ridge-refresh-indicator')), findsNothing);
     expect(sync.error, isNotNull);
-    expect(find.text(sync.error!), findsOneWidget);
+    // Nothing is saved, so the failure cannot mislead anyone.
+    expect(find.text('No exams here yet'), findsOneWidget);
+    expect(find.text(sync.error!), findsNothing);
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox());
   });

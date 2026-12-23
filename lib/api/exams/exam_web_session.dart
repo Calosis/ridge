@@ -5,13 +5,15 @@ import 'package:flutter/services.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
 import '../../core/uct_sso.dart';
+import '../../data/exams/exam_entry.dart';
 import '../../data/exams/exam_sync.dart';
 import '../../data/exams/exam_timetable.dart';
+import '../../data/portal/portal_exception.dart';
 import 'exam_http_session.dart';
 
 // Use the site's own controls so Web Forms postbacks keep their session state.
 const _advanceExamPage = r'''
-(path, opened, accepted) => {
+(path, opened, accepted, agreed) => {
   const origin = 'https://examtimetable.uct.ac.za';
   if (location.origin !== origin || location.pathname.toLowerCase() !== path) {
     return 'pending';
@@ -44,38 +46,35 @@ const _advanceExamPage = r'''
   if (path === list && document.querySelector('.card .card-header')) {
     return document.documentElement.outerHTML;
   }
-  const policy = /\b(?:terms|policy|rules and regulations)\b/.test(
-    normalize(document.body?.textContent || '')
-  );
-  if (!accepted && (path === entry || path === list) && policy) {
-    const accept = controls.filter(el =>
-      /^(?:(?:i )?(?:accept|agree)(?: (?:to )?(?:the )?(?:terms(?: (?:and|&) conditions)?|(?:exam(?:ination)?s? )?policy))?|accept (?:&|and) continue)$/.test(label(el)) &&
-      isExamTarget(el, [entry, list])
+  // UCT's page in front of the list. Only the student can say what stands
+  // beside the box, so it is ticked for those who agreed to exactly that.
+  const checks = [...document.querySelectorAll('input[type=checkbox]')]
+    .filter(el => !el.disabled && el.getClientRects().length);
+  if (checks.length) {
+    const check = checks[0];
+    const tidy = text => (text || '').replace(/\s+/g, ' ').trim();
+    const words = [...(check.labels || []), check.parentElement]
+      .find(el => el && tidy(el.textContent).length >= 10);
+    const next = controls.filter(el =>
+      label(el) === 'continue' && isExamTarget(el, [entry, list])
     );
-    const checks = [...document.querySelectorAll('input[type=checkbox]')]
-      .filter(el => !el.disabled && el.getClientRects().length);
-    const acknowledgement = checks.filter(el =>
-      /\b(?:accept|agree|acknowledge|terms|policy)\b/.test(
-        normalize([...el.labels].map(label => label.textContent).join(' '))
-      )
-    );
-    const submit = accept.length === 1 ? accept[0] : null;
-    if (submit && checks.length <= 1) {
-      const check = checks[0];
-      if (check && !check.checked) check.click();
-      if (!submit.disabled) return click(submit, 'accepted');
+    if (accepted || checks.length !== 1 || !words || next.length !== 1 ||
+        words.querySelector('input:not([type=checkbox]), select')) {
+      return 'interaction';
     }
-    if (acknowledgement.length === 1 && checks.length === 1) {
-      const check = acknowledgement[0];
-      const next = controls.filter(el =>
-        /^(?:continue|view (?:your )?(?:exam )?timetable|your exam timetable)$/.test(label(el)) &&
-        isExamTarget(el, [entry, list])
-      );
-      if (next.length === 1) {
-        if (!check.checked) check.click();
-        if (!next[0].disabled) return click(next[0], 'accepted');
-      }
+    const sentence = tidy(words.textContent);
+    if (sentence !== agreed) {
+      const rules = words.querySelector('a[href]');
+      return 'agreement ' + JSON.stringify({
+        sentence, rules: rules ? rules.href : null,
+      });
     }
+    if (!check.checked) {
+      check.click();
+      // UCT may want to hear of the tick first, which loads the page again.
+      if (next[0].disabled) return 'pending';
+    }
+    return next[0].disabled ? 'interaction' : click(next[0], 'accepted');
   }
   if (!opened && path !== list) {
     const links = controls.filter(el =>
@@ -84,13 +83,17 @@ const _advanceExamPage = r'''
     );
     if (links.length === 1) return click(links[0], 'opened');
   }
+  // Without cards it lists no exams, or it is another page. Dart tells which.
+  if (path === list && !document.querySelector('input[type=password]')) {
+    return document.documentElement.outerHTML;
+  }
   return 'interaction';
 }
 ''';
 
 /// A top-level WebView navigation shares SSO cookies without iframe cookie rules.
 /// Reads HTML only on the exact exam origin; never reads Microsoft login forms.
-class WebExamSession implements ExamSession {
+class WebExamSession implements ExamSession, ExamAgreeing {
   WebExamSession() {
     controller = WebViewController()
       ..setJavaScriptMode(JavaScriptMode.unrestricted)
@@ -110,7 +113,18 @@ class WebExamSession implements ExamSession {
           onPageFinished: _finished,
           onWebResourceError: (error) {
             if (error.isForMainFrame == true && !_result.isCompleted) {
-              _result.completeError(StateError('Exam service unavailable'));
+              _result.completeError(
+                PortalException.of(
+                  switch (error.errorType) {
+                    WebResourceErrorType.hostLookup ||
+                    WebResourceErrorType.connect ||
+                    WebResourceErrorType.io => Trouble.offline,
+                    _ => Trouble.noAnswer,
+                  },
+                  who: ExamSync.who,
+                  detail: '${error.errorType}',
+                ),
+              );
             }
           },
         ),
@@ -125,6 +139,15 @@ class WebExamSession implements ExamSession {
   bool _openedTimetable = false;
   bool _acceptedPolicy = false;
   final ExamHttpSession _http = ExamHttpSession();
+
+  /// The page has signed the student in again, and plain requests had their
+  /// second chance.
+  bool _renewed = false;
+
+  @override
+  Future<String?> Function()? get agreed => _http.agreed;
+  @override
+  set agreed(Future<String?> Function()? value) => _http.agreed = value;
 
   @override
   Future<String> readTimetable() {
@@ -142,23 +165,33 @@ class WebExamSession implements ExamSession {
 
   Future<void> _read() async {
     try {
-      try {
-        final source = await _http.readTimetable();
-        parseExamTimetable(source);
-        if (!_closed && !_result.isCompleted) _result.complete(source);
-        return;
-      } on ExamInteractionRequired {
-        // No exam session yet: try the shared Microsoft browser session.
-      } on FormatException {
-        // The list URL can also return an intermediary page with status 200.
-      } on MissingPluginException {
-        // Older native builds can still use the WebView path.
-      }
+      if (await _ask()) return;
+      // Not signed in there yet, or not any more: the shared Microsoft session
+      // can do that without the student.
       if (!_closed && !_result.isCompleted) {
         await controller.loadRequest(Uri.parse(examStudentUrl));
       }
     } catch (error) {
       if (!_closed && !_result.isCompleted) _result.completeError(error);
+    }
+  }
+
+  /// Reads the list with plain requests. False when that is not enough.
+  Future<bool> _ask() async {
+    try {
+      final source = await _http.readTimetable();
+      parseExamTimetable(source);
+      if (!_closed && !_result.isCompleted) _result.complete(source);
+      return true;
+    } on ExamAgreementRequired {
+      rethrow;
+    } on ExamInteractionRequired {
+      return false;
+    } on FormatException {
+      return false;
+    } on MissingPluginException {
+      // An older native build can still use the page.
+      return false;
     }
   }
 
@@ -185,7 +218,12 @@ class WebExamSession implements ExamSession {
           if (!_closed &&
               !_result.isCompleted &&
               await controller.currentUrl() == address) {
-            _result.completeError(const ExamInteractionRequired());
+            // Anywhere else than on the exam site is a sign-in page.
+            _result.completeError(
+              ExamInteractionRequired(
+                signIn: uri.host != 'examtimetable.uct.ac.za',
+              ),
+            );
           }
         } catch (_) {
           if (!_closed && !_result.isCompleted) {
@@ -197,8 +235,15 @@ class WebExamSession implements ExamSession {
     }
 
     try {
+      if (!_renewed) {
+        _renewed = true;
+        if (await _ask()) return;
+        if (_closed || _result.isCompleted) return;
+      }
+      final sentence = jsonEncode(await agreed?.call());
+      if (_closed || _result.isCompleted) return;
       final raw = await controller.runJavaScriptReturningResult(
-        '($_advanceExamPage)(${jsonEncode(path)}, $_openedTimetable, $_acceptedPolicy)',
+        '($_advanceExamPage)(${jsonEncode(path)}, $_openedTimetable, $_acceptedPolicy, $sentence)',
       );
       if (_closed || _result.isCompleted) return;
       final result = raw is String && raw.startsWith('"')
@@ -213,11 +258,39 @@ class WebExamSession implements ExamSession {
           break;
         case 'interaction':
           _result.completeError(const ExamInteractionRequired());
+        case _ when result.startsWith(_agreement):
+          final asked = jsonDecode(result.substring(_agreement.length)) as Map;
+          _result.completeError(
+            ExamAgreementRequired(
+              ExamAgreement(
+                asked['sentence'] as String,
+                rules: Uri.tryParse(asked['rules'] as String? ?? ''),
+              ),
+            ),
+          );
         default:
-          _result.complete(result);
+          if (_isAnswer(result)) {
+            _result.complete(result);
+          } else {
+            _result.completeError(const ExamInteractionRequired());
+          }
       }
     } catch (error) {
       if (!_result.isCompleted) _result.completeError(error);
+    }
+  }
+
+  static const _agreement = 'agreement ';
+
+  /// Exams, or UCT's word that there are none. Cards that Ridge cannot read
+  /// are an answer too, and are reported as such.
+  static bool _isAnswer(String source) {
+    if (hasExamCards(source)) return true;
+
+    try {
+      return parseExamTimetable(source).isEmpty;
+    } on FormatException {
+      return false;
     }
   }
 

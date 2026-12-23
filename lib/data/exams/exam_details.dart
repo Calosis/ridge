@@ -14,7 +14,7 @@ bool isExamComplete(StudentEvent event, DateTime instant) =>
     !event.end!.isAfter(instant);
 
 String examDuration(int? minutes) {
-  if (minutes == null) return 'Not provided';
+  if (minutes == null) return 'Not listed';
   if (minutes == 0) return 'None';
 
   return [
