@@ -1,24 +1,38 @@
 import 'package:flutter/foundation.dart';
 
 import '../../api/portal/student_portal.dart';
+import '../../api/transport/reading.dart';
+import '../freshness.dart';
 import '../portal/student_models.dart';
+import 'student_timetable.dart';
 
 /// Session-only week cache, independent of Today's current fortnight.
 class ScheduleCalendar extends ChangeNotifier {
-  ScheduleCalendar(this.portal)
+  ScheduleCalendar(this.portal, {this.classes})
     : _generation = portal.generation,
       _authenticated = portal.authenticated {
     portal.addListener(_sessionChanged);
+    Connection.instance.addListener(_connection);
+    classes?.addListener(_venues);
   }
 
   final StudentPortal portal;
+
+  /// Keeps what is loaded here for the next start.
+  final StudentTimetable? classes;
   final _cache = <DateTime, ({CalendarFeed feed, DateTime at})>{};
   final _pending = <DateTime, Future<CalendarFeed>>{};
   CalendarFeed? feed;
   DateTime? week;
   bool loading = false;
   bool _disposed = false;
+
+  /// What a page has to say about [week], in plain words. Null while what is
+  /// here, or saved from before, is good enough to rely on.
   String? error;
+
+  /// Why the last attempt brought nothing, for a student who asked for it.
+  Object? trouble;
   int _request = 0;
   int _generation;
   bool _authenticated;
@@ -42,9 +56,29 @@ class ScheduleCalendar extends ChangeNotifier {
     _pending.clear();
     feed = null;
     error = null;
+    trouble = null;
     loading = false;
     notifyListeners();
     if (_authenticated && week != null) showWeek(week!);
+  }
+
+  /// The student wrote down where a class is, or took that back.
+  void _venues() {
+    final before = feed;
+    if (before == null) return;
+
+    feed = _placed(before);
+    if (!identical(feed, before)) notifyListeners();
+  }
+
+  CalendarFeed? _placed(CalendarFeed? feed) =>
+      feed == null ? null : classes?.placedFeed(feed) ?? feed;
+
+  /// The connection is back, and this week still waits for its answer.
+  void _connection() {
+    if (!Connection.instance.lost && trouble != null && week != null) {
+      showWeek(week!);
+    }
   }
 
   Future<void> showWeek(DateTime date, {bool force = false}) async {
@@ -56,8 +90,9 @@ class ScheduleCalendar extends ChangeNotifier {
     final request = ++_request, generation = portal.generation;
     week = target;
     final cached = _cache[target];
-    feed = cached?.feed;
+    feed = _placed(cached?.feed);
     error = null;
+    trouble = null;
     loading = false;
     if (!portal.authenticated) {
       notifyListeners();
@@ -80,13 +115,20 @@ class ScheduleCalendar extends ChangeNotifier {
           !portal.authenticated) {
         return;
       }
-      feed = result;
-      error = result.errors.isEmpty ? null : result.errors.join(' ');
-    } catch (_) {
+      feed = _placed(result);
+      error = gapWords(result);
+    } catch (reason) {
       if (!_disposed &&
           request == _request &&
           generation == portal.generation) {
-        error = 'This week couldn’t load. Check your connection and retry.';
+        trouble = reason;
+        final at = cached?.at.toUtc() ?? classes?.week(target)?.savedAt;
+        final now = DateTime.now().toUtc();
+        error = at == null
+            ? troubleWords(reason)
+            : isOld(at, now, StudentTimetable.goodFor)
+            ? oldWords(uctTime(at), uctTime(now))
+            : null;
       }
     } finally {
       if (!_disposed && request == _request) {
@@ -100,13 +142,19 @@ class ScheduleCalendar extends ChangeNotifier {
     final existing = _pending[target];
     if (existing != null) return existing;
 
-    // Date labels represent SAST; the service expects actual UTC instants.
-    final start = target.subtract(const Duration(hours: 2));
     late final Future<CalendarFeed> pending;
     pending =
-        Future.sync(
-              () => portal.timetable(start, start.add(const Duration(days: 7))),
-            )
+        Future.sync(() {
+              if (classes case final classes?) return classes.fetch(target);
+
+              // Date labels represent SAST; the service expects actual UTC
+              // instants.
+              final start = target.subtract(const Duration(hours: 2));
+              return portal.timetable(
+                start,
+                start.add(const Duration(days: 7)),
+              );
+            })
             .then((result) {
               if (!_disposed &&
                   identical(_pending[target], pending) &&
@@ -133,6 +181,8 @@ class ScheduleCalendar extends ChangeNotifier {
     _pending.clear();
     feed = null;
     portal.removeListener(_sessionChanged);
+    Connection.instance.removeListener(_connection);
+    classes?.removeListener(_venues);
     super.dispose();
   }
 }

@@ -1,13 +1,26 @@
+import 'dart:math' as math;
+
 import 'package:material_ui/material_ui.dart';
+import 'package:phosphor_icons/phosphor_icons.dart';
 
 import '../../app/campus_store.dart';
-import '../../data/exams/exam_details.dart';
+import '../../core/calendar_reminders.dart';
 import '../../data/portal/student_models.dart';
 import '../../theme/ridge_theme.dart';
-import '../../ui/common.dart';
 import '../../ui/ridge_components.dart';
 import '../exams/exam_widgets.dart';
+import '../personal/personal_look.dart';
+import 'event_paint.dart';
+import 'find_venue.dart';
+import 'schedule_agenda.dart';
+import 'schedule_event_sheet.dart';
 
+/// A day in the order it happens: every event on a sheet of its own that starts
+/// with its time, and the free time between them.
+///
+/// What is on now is the only one painted. On a phone it is a card with the way
+/// to the venue, and so is the next one. Beside a panel that already shows that
+/// class, every event is a row and [selected] marks the one in the panel.
 class ScheduleTimeline extends StatelessWidget {
   const ScheduleTimeline({
     super.key,
@@ -15,256 +28,633 @@ class ScheduleTimeline extends StatelessWidget {
     required this.date,
     required this.now,
     this.store,
+    this.reminders,
+    this.onOpen,
+    this.cards = true,
+    this.selected,
+    this.complete = true,
+    this.onAdd,
   });
 
+  /// Whether [events] is everything there is on this day. Time between them is
+  /// called free only then.
+  final bool complete;
+
+  /// Puts something in the free time between these campus times.
+  final void Function(DateTime start, DateTime end)? onAdd;
+
   final List<StudentEvent> events;
+
+  /// Opens the event's sheet when omitted.
+  final ValueChanged<StudentEvent>? onOpen;
+
+  /// Makes a card of the class that matters most now, and of exams.
+  final bool cards;
+
+  /// The [eventId] of the event shown beside the agenda.
+  final String? selected;
+
+  /// The campus date on show.
   final DateTime date;
+
+  /// Campus time.
   final DateTime now;
   final CampusStore? store;
+  final CalendarReminders? reminders;
 
-  static String? eventKind(StudentEvent event) {
-    final code = RegExp(
-      r'/([A-Z]+)\s*$',
-      caseSensitive: false,
-    ).firstMatch(event.title)?.group(1)?.toUpperCase();
-    return switch (code ?? event.details.trim().toUpperCase()) {
-      'LEC' => 'Lecture',
-      'WKS' => 'Workshop',
-      'TUT' => 'Tutorial',
-      'PRA' || 'PRAC' => 'Practical',
-      'LAB' => 'Lab',
-      'SEM' => 'Seminar',
-      'EXAM' => 'Exam',
-      'TEST' => 'Test',
-      _ => null,
-    };
-  }
+  bool _isNow(StudentEvent event) =>
+      _phase(event) == RidgeClassPhase.now && dateOnly(now) == date;
 
-  static String? duration(StudentEvent event) {
-    if (event.start == null || event.end == null) return null;
-
-    final minutes = event.end!.difference(event.start!).inMinutes;
-    if (minutes <= 0) return null;
-
-    final hours = minutes ~/ 60, rest = minutes % 60;
-    return [if (hours > 0) '$hours hr', if (rest > 0) '$rest min'].join(' ');
-  }
+  RidgeClassPhase _phase(StudentEvent event) => ridgeClassPhase(
+    uctTime(event.start!),
+    eventLength(event) == null ? null : uctTime(event.end!),
+    now,
+  );
 
   @override
-  Widget build(BuildContext context) {
-    final sorted = events.where((e) => e.start != null).toList()
-      ..sort((a, b) => a.start!.compareTo(b.start!));
-    final railWidth = MediaQuery.textScalerOf(context)
-        .scale(58)
-        .clamp(58.0, 82.0);
-    return Column(
-      children: [
-        for (var i = 0; i < sorted.length; i++) ...[
-          RidgeEntrance(
-            replay: date,
-            order: i,
-            child: _agendaRow(context, sorted[i], railWidth),
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, box) => _build(context, _Columns.of(context, box)),
+  );
+
+  Widget _build(BuildContext context, _Columns columns) {
+    final agenda = DayAgenda(events);
+    final today = dateOnly(now) == date;
+    final live = agenda.stops.any((stop) => stop.events.any(_isNow));
+    final next = today && !live
+        ? agenda.stops
+              .where(
+                (stop) => stop.events.any(
+                  (e) => _phase(e) == RidgeClassPhase.upcoming,
+                ),
+              )
+              .firstOrNull
+        : null;
+    final children = <Widget>[
+      if (agenda.allDay.isNotEmpty)
+        Padding(
+          padding: const EdgeInsets.only(bottom: RidgeSpace.l),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            spacing: RidgeSpace.s,
+            children: [
+              for (final event in agenda.allDay) _row(context, event, columns),
+            ],
           ),
-          if (i < sorted.length - 1)
-            Divider(height: 1, color: context.rc.line.withValues(alpha: .65)),
-        ],
+        ),
+    ];
+    for (var i = 0; i < agenda.stops.length; i++) {
+      final stop = agenda.stops[i];
+      if (i == 0) {
+        if (today && now.isBefore(stop.start)) {
+          children.add(
+            const Padding(
+              padding: EdgeInsets.only(bottom: RidgeSpace.m),
+              child: _NowLine(),
+            ),
+          );
+        }
+      } else {
+        final from = agenda.stops[i - 1].end;
+        final present =
+            today && !now.isBefore(from) && now.isBefore(stop.start);
+        final add = onAdd;
+        children.add(
+          _Gap(
+            inset: columns.words,
+            gap: stop.start.difference(from),
+            known: complete,
+            present: present,
+            until: stop.start,
+            onAdd: add == null || !now.isBefore(from)
+                ? null
+                : () => add(from, stop.start),
+          ),
+        );
+      }
+      children.add(_stop(context, stop, columns, next: stop == next));
+    }
+    if (today &&
+        agenda.stops.isNotEmpty &&
+        !now.isBefore(agenda.stops.last.end) &&
+        !live) {
+      children.add(
+        const Padding(
+          padding: EdgeInsets.only(top: RidgeSpace.m),
+          child: _NowLine(),
+        ),
+      );
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        for (final (order, child) in children.indexed)
+          RidgeEntrance(replay: date, order: order, child: child),
       ],
     );
   }
 
-  Widget _agendaRow(
+  /// One event, or several that overlap.
+  Widget _stop(
     BuildContext context,
-    StudentEvent event,
-    double railWidth,
-  ) {
-    final c = context.rc;
-    final kind = eventKind(event), length = duration(event);
-    final title = kind != null && event.courseCode.isNotEmpty
-        ? event.courseCode
-        : event.title;
-    final sameDate =
-        date.year == now.year && date.month == now.month && date.day == now.day;
-    final instant = now.subtract(const Duration(hours: 2));
-    final happening =
-        sameDate &&
-        !instant.isBefore(event.start!) &&
-        event.end != null &&
-        instant.isBefore(event.end!);
-    if (isExamEvent(event)) {
-      return Padding(
-        padding: const EdgeInsets.symmetric(vertical: 10),
-        child: ExamAgendaCard(
-          event: event,
-          onTap: () => _detail(context, event),
-          past: !(event.end ?? event.start)!.isAfter(instant),
-          instant: instant,
-        ),
-      );
+    AgendaStop stop,
+    _Columns columns, {
+    required bool next,
+  }) {
+    if (stop.events.length == 1) {
+      return _event(context, stop.events.single, columns, next: next);
     }
 
-    return Material(
-      key: ValueKey('schedule-row-${event.title}-${event.start}'),
-      type: MaterialType.transparency,
-      child: InkWell(
-        onTap: () => _detail(context, event),
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(minHeight: 76),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(vertical: 10),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                SizedBox(
-                  width: railWidth,
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        hhmm(event.start!),
-                        style: TextStyle(
-                          fontSize: 15,
-                          fontWeight: FontWeight.w600,
-                          color: c.ink,
-                        ),
-                      ),
-                      if (event.end != null &&
-                          event.end!.isAfter(event.start!)) ...[
-                        const SizedBox(height: 5),
-                        Text(
-                          hhmm(event.end!),
-                          style: TextStyle(fontSize: 11, color: c.ink2),
-                        ),
-                      ],
-                    ],
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        crossAxisAlignment: CrossAxisAlignment.center,
-                        children: [
-                          Container(
-                            width: 6,
-                            height: 6,
-                            decoration: BoxDecoration(
-                              color: c.course(event.courseCode),
-                              shape: BoxShape.circle,
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: Text(
-                              title.isEmpty ? 'Calendar event' : title,
-                              style: TextStyle(
-                                fontSize: 16,
-                                fontWeight: FontWeight.w600,
-                                letterSpacing: -.2,
-                                color: c.ink,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                      if (kind != null || length != null || happening) ...[
-                        const SizedBox(height: 5),
-                        Padding(
-                          padding: const EdgeInsets.only(left: 14),
-                          child: Text(
-                            [if (happening) 'Now', ?kind, ?length].join(' · '),
-                            style: TextStyle(
-                              fontSize: 12,
-                              color: happening ? c.fynbos : c.ink2,
-                            ),
-                          ),
-                        ),
-                      ],
-                      if (event.location.isNotEmpty) ...[
-                        const SizedBox(height: 6),
-                        Padding(
-                          padding: const EdgeInsets.only(left: 14),
-                          child: Text(
-                            event.location,
-                            style: TextStyle(
-                              fontSize: 12,
-                              height: 1.35,
-                              color: c.ink2,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ],
-                  ),
-                ),
-              ],
-            ),
+    DateTime end(StudentEvent event) =>
+        uctTime(eventLength(event) == null ? event.start! : event.end!);
+    var until = end(stop.events.first);
+    final children = <Widget>[];
+    for (final (index, event) in stop.events.indexed) {
+      if (index > 0) {
+        final own = end(event), start = uctTime(event.start!);
+        final shared = (own.isBefore(until) ? own : until).difference(start);
+        if (own.isAfter(until)) until = own;
+        children.add(
+          _Overlap(
+            inset: columns.words,
+            span: shared.inMinutes > 0 ? shared : null,
           ),
-        ),
-      ),
+        );
+      }
+      children.add(_event(context, event, columns, next: next));
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: children,
     );
   }
 
-  void _detail(BuildContext context, StudentEvent e) {
-    if (isExamEvent(e)) {
-      showExamDetail(context, e, store: store);
-      return;
+  Widget _event(
+    BuildContext context,
+    StudentEvent event,
+    _Columns columns, {
+    required bool next,
+  }) {
+    if (!cards) return _row(context, event, columns);
+    if (isExam(event)) {
+      return ExamCard(
+        event: event,
+        store: store,
+        dated: false,
+        note: store == null ? null : examNote(store!.examSync, event, now),
+        onTap: () => _open(context, event),
+      );
     }
+    return _isNow(event) || next
+        ? _card(context, event)
+        : _row(context, event, columns);
+  }
 
-    showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      builder: (context) => SafeArea(
-        child: SingleChildScrollView(
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(24, 0, 24, 32),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
+  Widget _card(BuildContext context, StudentEvent event) {
+    final campus = store;
+    final own = event is OwnEvent;
+    final venue = eventVenue(event);
+    return RidgeClassCard(
+      key: _keyOf(event),
+      title: eventTitle(event),
+      detail: _detail(event),
+      start: uctTime(event.start!),
+      end: eventLength(event) == null ? null : uctTime(event.end!),
+      now: now,
+      paint: eventPaint(context, event),
+      mark: _Mark(event, size: 40),
+      drawn: own,
+      venue: venue,
+      // The student knows where their own things are; UCT has to say.
+      venueFallback: own ? null : 'No venue listed',
+      onVenue: campus == null || own
+          ? null
+          : () => findVenue(context, campus, event.location),
+      onTap: () => _open(context, event),
+    );
+  }
+
+  Widget _row(BuildContext context, StudentEvent event, _Columns columns) =>
+      _Row(
+        key: _keyOf(event),
+        event: event,
+        detail: _detail(event),
+        columns: columns,
+        now: now,
+        phase: event.allDay || event.start == null
+            ? RidgeClassPhase.upcoming
+            : _phase(event),
+        selected: selected == eventId(event),
+        onTap: () => _open(context, event),
+      );
+
+  static ValueKey<String> _keyOf(StudentEvent event) =>
+      ValueKey('schedule-row-${eventId(event)}');
+
+  static String? _detail(StudentEvent event) {
+    final parts = [
+      ?eventReference(event),
+      if (!event.allDay) ?eventLength(event),
+      if (event is OwnEvent && event.item.repeats) 'every week',
+    ];
+    return parts.isEmpty ? null : parts.join(' · ');
+  }
+
+  void _open(BuildContext context, StudentEvent event) {
+    if (onOpen case final open?) {
+      open(event);
+    } else if (isExam(event)) {
+      showExamDetail(context, event, store: store);
+    } else {
+      showEventDetail(context, event, store: store, reminders: reminders);
+    }
+  }
+}
+
+/// Where the times and the words sit on every sheet.
+class _Columns {
+  const _Columns({required this.time, required this.stacked});
+
+  factory _Columns.of(BuildContext context, BoxConstraints box) {
+    final scaler = MediaQuery.textScalerOf(context);
+    return _Columns(
+      time: math.max(54, 54 * scaler.scale(19) / 19),
+      // Large text or a narrow column: beside the times, whole words would not
+      // fit, so the times go above them.
+      stacked: box.maxWidth / (scaler.scale(16) / 16) < 268,
+    );
+  }
+
+  static const _edge = 16.0;
+  static const _between = RidgeSpace.m;
+
+  final double time;
+  final bool stacked;
+
+  /// Where the words start.
+  double get words => stacked ? _edge : _edge + time + _between;
+}
+
+/// One event on its sheet: when, what and where, and whose it is.
+class _Row extends StatelessWidget {
+  const _Row({
+    super.key,
+    required this.event,
+    required this.detail,
+    required this.columns,
+    required this.now,
+    required this.phase,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final StudentEvent event;
+  final String? detail;
+  final _Columns columns;
+
+  /// Campus time.
+  final DateTime now;
+  final RidgeClassPhase phase;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.rc;
+    final event = this.event;
+    final own = event is OwnEvent;
+    final paint = eventPaint(context, event);
+    final past = phase == RidgeClassPhase.past;
+    final live = phase == RidgeClassPhase.now;
+    final painted = live && !own;
+    final ink = painted
+        ? paint.onSolid
+        : past
+        ? c.ink2
+        : c.ink;
+    final quiet = painted
+        ? paint.onSolid2
+        : past
+        ? c.ink3
+        : c.ink2;
+    final venue = eventVenue(event);
+    final start = event.allDay || event.start == null
+        ? null
+        : uctTime(event.start!);
+    final end = start == null || eventLength(event) == null
+        ? null
+        : uctTime(event.end!);
+    final words = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (live && start != null)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 2),
+            child: Row(
               children: [
-                Text(
-                  e.courseCode,
-                  style: RidgeType.mono(color: context.rc.course(e.courseCode)),
-                ),
-                const SizedBox(height: 8),
-                Text(e.title, style: RidgeType.display(28)),
-                const SizedBox(height: 20),
-                Text(
-                  [
-                    '${hhmm(e.start!)} – ${hhmm(e.end ?? e.start!)}',
-                    if (e.location.isNotEmpty) e.location,
-                  ].join(' · '),
-                ),
-                if (e.teacher.isNotEmpty) ...[
-                  const SizedBox(height: 12),
-                  Text(e.teacher),
-                ],
-                if (e.details.isNotEmpty) ...[
-                  const SizedBox(height: 12),
-                  Text(e.details),
-                ],
-                if (Uri.tryParse(e.meeting)?.scheme == 'https') ...[
-                  const SizedBox(height: 20),
-                  RidgeButton(
-                    label: 'Join online',
-                    onPressed: () => openLink(context, e.meeting),
+                const RidgeNowDot(),
+                const SizedBox(width: 7),
+                Expanded(
+                  child: Text(
+                    end == null
+                        ? 'Now'
+                        : 'Now · ${ridgeCountdown(start, end, now)}',
+                    style: context.type.label.copyWith(color: quiet),
                   ),
-                ],
-                if (Uri.tryParse(e.locationUrl)?.scheme == 'https') ...[
-                  const SizedBox(height: 12),
-                  RidgeButton(
-                    label: 'Find this venue',
-                    onPressed: () => openLink(context, e.locationUrl),
-                  ),
-                ],
+                ),
               ],
             ),
           ),
-        ),
+        Text(eventTitle(event), style: context.type.lead.copyWith(color: ink)),
+        if (detail case final detail?)
+          Text(detail, style: context.type.meta.copyWith(color: quiet)),
+        // The student knows where their own things are; UCT has to say.
+        if (venue.isNotEmpty || !own && !event.allDay) ...[
+          const SizedBox(height: 4),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              FirstLineIcon(
+                venue.isEmpty
+                    ? PhosphorIconsRegular.mapPin
+                    : PhosphorIconsFill.mapPin,
+                size: 14,
+                color: quiet,
+              ),
+              const SizedBox(width: 5),
+              Expanded(
+                child: Text(
+                  venue.isEmpty ? 'No venue listed' : venue,
+                  style: venue.isEmpty
+                      ? context.type.meta.copyWith(color: quiet)
+                      : context.type.label.copyWith(color: ink),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ],
+    );
+    final times = start == null
+        ? Text(
+            wholeDayLabel(event),
+            style: context.type.label.copyWith(color: quiet),
+          )
+        : columns.stacked
+        ? RidgeDayTimes(
+            start: start,
+            end: end,
+            now: now,
+            ink: ink,
+            quiet: quiet,
+            size: 21,
+          )
+        : Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                clockTime(start),
+                maxLines: 1,
+                softWrap: false,
+                style: context.type
+                    .figure(19, tabular: true)
+                    .copyWith(color: ink),
+              ),
+              if (end != null)
+                Text(
+                  clockTime(end),
+                  style: context.type.code.copyWith(color: quiet),
+                ),
+            ],
+          );
+    final mark = painted ? null : _Mark(event);
+    return RidgeDaySheet(
+      paint: painted ? paint : null,
+      seed: eventPigment(event),
+      drawn: own,
+      selected: selected,
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(_Columns._edge, 13, 14, 14),
+        child: columns.stacked
+            ? Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                spacing: RidgeSpace.s,
+                children: [
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    spacing: RidgeSpace.s,
+                    children: [
+                      Expanded(child: times),
+                      ?mark,
+                    ],
+                  ),
+                  words,
+                ],
+              )
+            : Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  SizedBox(width: columns.time, child: times),
+                  const SizedBox(width: _Columns._between),
+                  Expanded(child: words),
+                  if (mark != null) ...[
+                    const SizedBox(width: RidgeSpace.s),
+                    mark,
+                  ],
+                ],
+              ),
       ),
     );
   }
 }
 
-/// Compact date controls with native focus, ink, and tactile press feedback.
+/// Whose an event is: the department's letters for a class, and for what the
+/// student added, what kind of thing it is.
+class _Mark extends StatelessWidget {
+  const _Mark(this.event, {this.size = 36});
+
+  final StudentEvent event;
+  final double size;
+
+  @override
+  Widget build(BuildContext context) {
+    final event = this.event;
+    if (event is OwnEvent) {
+      final tone = eventPaint(context, event).tone;
+      return Container(
+        width: size,
+        height: size,
+        decoration: ShapeDecoration(
+          shape: ridgeShape(
+            size * .3,
+            side: BorderSide(color: tone, width: 1.3),
+          ),
+        ),
+        child: Icon(
+          personalIcon(event.item.kind),
+          size: size * .5,
+          color: tone,
+          semanticLabel: 'Added by you',
+        ),
+      );
+    }
+    return event.courseCode.isEmpty
+        ? RidgeGlyph(
+            PhosphorIconsRegular.calendarBlank,
+            color: eventPaint(context, event).tone,
+            size: size,
+          )
+        : RidgeCourseMark(event.courseCode, size: size);
+  }
+}
+
+/// Between two events that are on at the same time.
+class _Overlap extends StatelessWidget {
+  const _Overlap({required this.inset, required this.span});
+
+  final double inset;
+
+  /// How long both are on, when their ends are known.
+  final Duration? span;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: EdgeInsets.fromLTRB(inset, 6, 0, 6),
+    child: Row(
+      children: [
+        Icon(PhosphorIconsFill.warning, size: 14, color: context.rc.amber),
+        const SizedBox(width: 6),
+        Expanded(
+          child: Text(
+            span == null ? 'Overlaps' : 'Overlaps for ${spanLabel(span!)}',
+            style: context.type.meta,
+          ),
+        ),
+      ],
+    ),
+  );
+}
+
+/// The time between two classes. Quiet when it is free, silent when it is only
+/// the walk between venues.
+class _Gap extends StatelessWidget {
+  const _Gap({
+    required this.inset,
+    required this.gap,
+    required this.present,
+    required this.until,
+    required this.known,
+    required this.onAdd,
+  });
+
+  final double inset;
+  final Duration gap;
+
+  /// Whether this is now.
+  final bool present;
+  final DateTime until;
+
+  /// Known to be free, rather than only empty as far as Ridge could load.
+  final bool known;
+  final VoidCallback? onAdd;
+
+  @override
+  Widget build(BuildContext context) {
+    if (present) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: RidgeSpace.m),
+        child: _NowLine(until: known ? until : null),
+      );
+    }
+    if (!known || gap < DayAgenda.shortestFree) {
+      return const SizedBox(height: RidgeSpace.s);
+    }
+
+    final c = context.rc;
+    final free = ConstrainedBox(
+      constraints: const BoxConstraints(minHeight: 44),
+      child: Padding(
+        // The plus stands under the marks.
+        padding: EdgeInsets.fromLTRB(inset, 6, 24, 6),
+        child: Row(
+          children: [
+            Expanded(
+              child: Text(
+                '${spanLabel(gap)} free',
+                style: context.type.meta.copyWith(color: c.ink3),
+              ),
+            ),
+            if (onAdd != null)
+              Icon(PhosphorIconsRegular.plus, size: 16, color: c.ink3),
+          ],
+        ),
+      ),
+    );
+    if (onAdd == null) return free;
+
+    return RidgePress(
+      depth: .985,
+      label:
+          '${spanLabel(gap)} free until ${clockTime(until)}. Add something here',
+      onTap: onAdd,
+      child: free,
+    );
+  }
+}
+
+/// The present, between classes.
+class _NowLine extends StatelessWidget {
+  const _NowLine({this.until});
+
+  /// When the free time ends.
+  final DateTime? until;
+
+  @override
+  Widget build(BuildContext context) => Row(
+    children: [
+      const RidgeNowDot(),
+      const SizedBox(width: 8),
+      Text(
+        until == null ? 'Now' : 'Free until ${clockTime(until!)}',
+        style: context.type.label,
+      ),
+      const SizedBox(width: 10),
+      Expanded(
+        child: Container(
+          height: 2,
+          decoration: BoxDecoration(
+            color: context.rc.sun,
+            borderRadius: BorderRadius.circular(RidgeRadius.tag),
+          ),
+        ),
+      ),
+    ],
+  );
+}
+
+/// An icon level with the first line of a label beside it, however large the
+/// text is.
+class FirstLineIcon extends StatelessWidget {
+  const FirstLineIcon(
+    this.icon, {
+    super.key,
+    required this.size,
+    required this.color,
+  });
+
+  final IconData icon;
+  final double size;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    final style = context.type.label;
+    final line =
+        MediaQuery.textScalerOf(context).scale(style.fontSize!) *
+        (style.height ?? 1.2);
+    return SizedBox(
+      height: line,
+      child: Icon(icon, size: size, color: color),
+    );
+  }
+}

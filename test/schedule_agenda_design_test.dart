@@ -1,27 +1,12 @@
-import 'dart:io';
-import 'dart:ui' as ui;
-
 import 'package:material_ui/material_ui.dart';
-import 'package:flutter/rendering.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ridge/data/portal/student_models.dart';
 import 'package:ridge/features/schedule/schedule_page.dart';
 import 'package:ridge/theme/ridge_theme.dart';
+import 'package:ridge/ui/ridge_components.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
-  setUpAll(() async {
-    if (!const bool.fromEnvironment('RIDGE_SCREENSHOTS')) return;
-    for (final font in ['Geist', 'GeistMono', 'Fraunces']) {
-      await (FontLoader(
-        font,
-      )..addFont(rootBundle.load('assets/fonts/$font.ttf'))).load();
-    }
-    await (FontLoader(
-      'MaterialIcons',
-    )..addFont(rootBundle.load('fonts/MaterialIcons-Regular.otf'))).load();
-  });
   final events = [
     for (final row in [
       ('CSC2002S/LEC', 9, 10, ''),
@@ -47,7 +32,6 @@ void main() {
         tester.view.devicePixelRatio = 1;
         addTearDown(tester.view.resetPhysicalSize);
         addTearDown(tester.view.resetDevicePixelRatio);
-        final boundaryKey = GlobalKey();
         await tester.pumpWidget(
           MaterialApp(
             theme: ridgeTheme(variant.$4),
@@ -57,20 +41,12 @@ void main() {
                 textScaler: TextScaler.linear(variant.$3),
               ),
               child: Scaffold(
-                body: RepaintBoundary(
-                  key: boundaryKey,
-                  child: ColoredBox(
-                    color: variant.$4 == Brightness.light
-                        ? RidgeColors.day.canvas
-                        : RidgeColors.night.canvas,
-                    child: SingleChildScrollView(
-                      padding: const EdgeInsets.all(16),
-                      child: ScheduleTimeline(
-                        events: events,
-                        date: DateTime.utc(2026, 10, 23),
-                        now: DateTime.utc(2026, 11, 15),
-                      ),
-                    ),
+                body: SingleChildScrollView(
+                  padding: const EdgeInsets.all(16),
+                  child: ScheduleTimeline(
+                    events: events,
+                    date: DateTime.utc(2026, 10, 23),
+                    now: DateTime.utc(2026, 11, 15),
                   ),
                 ),
               ),
@@ -79,35 +55,52 @@ void main() {
         );
         await tester.pumpAndSettle();
         expect(find.text('CSC2002S'), findsOneWidget);
+        expect(find.text('Lecture · 1 hr'), findsNWidgets(2));
         expect(find.text('Workshop · 2 hr'), findsOneWidget);
-        expect(find.textContaining('2 hr'), findsOneWidget);
-        expect(find.text('09:00'), findsOneWidget);
-        expect(find.textContaining('09:00 ·'), findsNothing);
-        final agenda = find.byType(ScheduleTimeline);
-        if (variant.$3 == 1) {
-          expect(tester.getSize(agenda).height, lessThan(280));
-        }
-        final row = find.byKey(
-          ValueKey('schedule-row-${events.first.title}-${events.first.start}'),
+        // Its time comes first: beside the words, or above them.
+        expect(find.textContaining('09:00'), findsOneWidget);
+        expect(
+          tester.getTopLeft(find.textContaining('09:00')).dx,
+          lessThanOrEqualTo(tester.getTopLeft(find.text('CSC2002S')).dx),
         );
-        expect(tester.widget<Material>(row).type, MaterialType.transparency);
-        expect(find.byIcon(Icons.chevron_right_rounded), findsNothing);
-        if (const bool.fromEnvironment('RIDGE_SCREENSHOTS')) {
-          await tester.runAsync(() async {
-            final image =
-                await (boundaryKey.currentContext!.findRenderObject()!
-                        as RenderRepaintBoundary)
-                    .toImage(pixelRatio: 2);
-            final data = await image.toByteData(format: ui.ImageByteFormat.png);
-            await File('/tmp/schedule-agenda-${variant.$1}.png')
-                .writeAsBytes(data!.buffer.asUint8List());
-            image.dispose();
-          });
+        expect(find.text('Leslie Social Sciences, room 2A'), findsOneWidget);
+        expect(find.text('No venue listed'), findsNWidgets(2));
+        // Back to back needs no word; the three hours after it are free.
+        expect(find.text('3 hr free'), findsOneWidget);
+
+        Rect row(StudentEvent event) => tester.getRect(
+          find.byKey(ValueKey('schedule-row-${event.title}-${event.start}')),
+        );
+        for (final (before, after) in [(0, 1), (1, 2)]) {
+          expect(
+            row(events[before]).bottom,
+            lessThanOrEqualTo(row(events[after]).top),
+          );
         }
+        // Every class stands on a sheet of its own. Back to back they follow
+        // each other closely, and free time takes more room.
+        expect(find.byType(RidgeDaySheet), findsNWidgets(3));
+        double between(int index) =>
+            row(events[index + 1]).top - row(events[index]).bottom;
+        expect(between(1), greaterThan(between(0)));
+        if (variant.$3 == 1) {
+          expect(
+            tester.getSize(find.byType(ScheduleTimeline)).height,
+            lessThan(480),
+          );
+        }
+
         await tester.tap(find.text('CSC2002S'));
         await tester.pumpAndSettle();
-        expect(find.text('CSC2002S/LEC'), findsOneWidget);
-        expect(find.text('09:00 – 10:00'), findsOneWidget);
+        Finder inSheet(Finder finder) =>
+            find.descendant(of: find.byType(RidgeSheet), matching: finder);
+        expect(inSheet(find.text('CSC2002S')), findsOneWidget);
+        expect(inSheet(find.text('Lecture')), findsOneWidget);
+        expect(inSheet(find.text('09:00')), findsOneWidget);
+        expect(inSheet(find.text('10:00')), findsOneWidget);
+        // The code and the kind are all that UCT's own title says.
+        expect(inSheet(find.textContaining('/LEC')), findsNothing);
+        expect(inSheet(find.textContaining('CSC2042S')), findsNothing);
         expect(tester.takeException(), isNull);
         await tester.pumpWidget(const SizedBox());
       },

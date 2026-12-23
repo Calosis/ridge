@@ -121,7 +121,7 @@ void main() {
   });
 
   test(
-    'failed refresh keeps the cached week and exposes retryable error',
+    'failed refresh keeps the saved week, and says nothing while it is good',
     () async {
       var request = calendar.showWeek(DateTime.utc(2026, 10, 23));
       portal.calls.last.result.complete(feed([lecture]));
@@ -130,7 +130,8 @@ void main() {
       portal.calls.last.result.completeError(Exception('offline'));
       await request;
       expect(calendar.feed!.events, [lecture]);
-      expect(calendar.error, isNotNull);
+      expect(calendar.trouble, isNotNull, reason: 'for a student who asked');
+      expect(calendar.error, isNull);
       expect(calendar.loading, isFalse);
     },
   );
