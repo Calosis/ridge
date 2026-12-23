@@ -1,430 +1,286 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:phosphor_icons/phosphor_icons.dart';
 
 import '../../app/campus_store.dart';
+import '../../core/campus_clock.dart';
+import '../../data/campus_info/campus_today.dart';
 import '../../theme/ridge_theme.dart';
-import '../../ui/common.dart';
+import '../../ui/campus_landscape.dart';
 import '../../ui/ridge_components.dart';
 import '../../ui/ridge_navigation.dart';
-import '../amathuba/amathuba_page.dart';
-import '../mail/outlook_page.dart';
+import '../campus_info/campus_info_page.dart';
+import '../practical/practical_page.dart';
+import '../practical/practical_topics.dart';
 import '../services/service_pages.dart';
-import '../student/student_service_page.dart';
+import '../today/pins/pin_button.dart';
+import '../today/pins/today_pins.dart';
+import '../today/pins/today_shelf.dart';
+import 'hub_directory.dart';
+import 'hub_doors.dart';
+import 'hub_services.dart';
 
-class HubPage extends StatelessWidget {
+/// Where is that UCT service? The student's own first, then the rest by name.
+class HubPage extends StatefulWidget {
   const HubPage({
     super.key,
     required this.store,
     required this.scrollController,
-    required this.onCampus,
     required this.onShuttle,
     required this.onSafety,
-    required this.onWelcome,
-    required this.onSaved,
+    this.onAmathuba,
   });
 
   final CampusStore store;
   final ScrollController scrollController;
-  final VoidCallback onCampus;
   final VoidCallback onShuttle;
   final VoidCallback onSafety;
-  final VoidCallback onWelcome;
-  final VoidCallback onSaved;
 
-  void service(BuildContext context, StudentArea area) => ridgePush(
+  /// Selects the Amathuba tab. Without it the pin opens Amathuba as a page.
+  final VoidCallback? onAmathuba;
+
+  @override
+  State<HubPage> createState() => _HubPageState();
+}
+
+class _HubPageState extends State<HubPage> {
+  CampusStore get store => widget.store;
+
+  late final _today = store.live.campusLineChanges;
+  bool _shown = false;
+
+  /// The shell builds every tab at the start and lets only the chosen one tick.
+  /// UCT is asked about today once the Hub is on the screen.
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final shown = TickerMode.valuesOf(context).enabled;
+    if (shown && !_shown) unawaited(store.live.openCampusLine());
+    _shown = shown;
+  }
+
+  void open(HubService service) => openHubService(
     context,
-    StudentServicePage(portal: store.studentPortal, area: area),
+    store,
+    service,
+    onShuttle: widget.onShuttle,
+    onAmathuba: widget.onAmathuba,
   );
 
-  void editPins(BuildContext context) => showModalBottomSheet<void>(
-    context: context,
-    builder: (context) => SafeArea(
-      child: ListenableBuilder(
-        listenable: store,
-        builder: (context, _) => Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Padding(
-              padding: const EdgeInsets.all(16),
-              child: Text('Arrange your pins', style: RidgeType.display(24)),
-            ),
-            SizedBox(
-              height: 270,
-              child: ReorderableListView.builder(
-                buildDefaultDragHandles: false,
-                itemCount: store.hubPins.length,
-                onReorderItem: (old, next) {
-                  final pins = store.hubPins.toList();
-                  final item = pins.removeAt(old);
-                  pins.insert(next, item);
-                  store.setHubPins(pins);
-                },
-                itemBuilder: (context, i) => ListTile(
-                  key: ValueKey(store.hubPins[i]),
-                  title: Text(store.hubPins[i]),
-                  trailing: ReorderableDragStartListener(
-                    index: i,
-                    child: const Padding(
-                      padding: EdgeInsets.all(12),
-                      child: Icon(PhosphorIconsRegular.dotsSixVertical),
-                    ),
+  void pin(HubService service) => toggleTodayPin(
+    context,
+    store,
+    TodayPin.page(service.id, title: service.title),
+  );
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: Listenable.merge([
+      store,
+      store.content,
+      store.personal,
+      TodayShelf.of(store),
+      _today,
+    ]),
+    builder: (context, _) => RidgePage.tab(
+      title: 'Hub',
+      view: LandscapeView.hub,
+      maxWidth: RidgeSpace.maxWide,
+      controller: widget.scrollController,
+      actions: [
+        RidgeRoundButton(
+          icon: PhosphorIconsRegular.pushPin,
+          label: 'Pin services to Home',
+          glass: true,
+          onTap: () => showEditPins(context, store),
+        ),
+      ],
+      slivers: [
+        SliverPadding(
+          padding: ridgeGutters(
+            context,
+            max: RidgeSpace.maxWide,
+          ).copyWith(top: RidgeSpace.s),
+          sliver: SliverToBoxAdapter(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                RidgeEntrance(
+                  child: _AtHand(
+                    visitor: store.personal.isVisitor,
+                    onCard: () =>
+                        open(hubServices.firstWhere((s) => s.id == 'card')),
+                    onSafety: widget.onSafety,
                   ),
                 ),
-              ),
+                const SizedBox(height: RidgeSpace.m),
+                _services(),
+              ],
             ),
-          ],
+          ),
         ),
-      ),
+      ],
     ),
   );
+
+  Widget _services() {
+    final content = store.content;
+    // A session that lapsed is still a student's, so it says nothing here.
+    final visitor = store.personal.isVisitor;
+    final shelf = TodayShelf.of(store);
+    final groups = [
+      for (final group in HubGroup.values)
+        (
+          group: group,
+          entries: [
+            for (final service in hubServices)
+              if (service.group == group &&
+                  service.listed &&
+                  service.available(content))
+                (
+                  service: service,
+                  external: service.external(content),
+                  signIn: visitor && service.needsUct,
+                  pinned: shelf.contains(TodayPin.page(service.id)),
+                ),
+          ],
+        ),
+    ].where((group) => group.entries.isNotEmpty);
+    final columns = RidgeColumns(
+      flow: true,
+      gap: RidgeSpace.xl,
+      runGap: 20,
+      children: [
+        for (final (index, (:group, :entries)) in groups.indexed)
+          RidgeEntrance(
+            order: index + 2,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                RidgeSection(group.title, first: true),
+                if (group == HubGroup.study)
+                  HubTiles(entries: entries, onOpen: open, onPin: pin)
+                else
+                  HubDirectory(entries: entries, onOpen: open, onPin: pin),
+              ],
+            ),
+          ),
+        Padding(
+          padding: const EdgeInsets.only(top: RidgeSpace.m),
+          child: RidgeSearchField(
+            hint: 'All UCT services',
+            trailing: Padding(
+              padding: const EdgeInsetsDirectional.only(start: RidgeSpace.s),
+              child: Icon(
+                PhosphorIconsRegular.caretRight,
+                size: 16,
+                color: context.rc.ink3,
+              ),
+            ),
+            onTap: () => ridgePush(context, ServiceDirectoryPage(store: store)),
+          ),
+        ),
+      ],
+    );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        RidgeEntrance(order: 1, child: HubDoors(_doors())),
+        const SizedBox(height: 20),
+        columns,
+      ],
+    );
+  }
+
+  List<HubDoor> _doors() => [
+    (
+      title: 'What’s on',
+      line:
+          store.live.campusLine(ClockScope.now(context))?.text ??
+          'Library hours, events and dates',
+      icon: PhosphorIconsDuotone.calendarStar,
+      hue: RidgeHue.atlantic,
+      onTap: () => ridgePush(context, CampusInfoPage(store: store)),
+    ),
+    (
+      title: 'How do I',
+      // Reads on from the title.
+      line: [
+        for (final topic in practicalDoorTopics)
+          topic[0].toLowerCase() + topic.substring(1),
+      ].join(', '),
+      icon: PhosphorIconsDuotone.signpost,
+      hue: RidgeHue.restio,
+      onTap: () => ridgePush(context, PracticalPage(store: store)),
+    ),
+  ];
+}
+
+/// What has to be found in a hurry, always in the same place: the student card
+/// and Campus Protection, the one red thing on the page. The number and "all
+/// hours": https://www.uct.ac.za/dsa/health-and-wellbeing/emergencies, checked
+/// 22 December 2026.
+class _AtHand extends StatelessWidget {
+  const _AtHand({
+    required this.visitor,
+    required this.onCard,
+    required this.onSafety,
+  });
+
+  final bool visitor;
+  final VoidCallback onCard;
+  final VoidCallback onSafety;
 
   @override
   Widget build(BuildContext context) {
     final c = context.rc;
-    Widget external(
-      String title,
-      String sub,
-      IconData icon,
-      Color color,
-      String url,
-    ) => RidgeRow(
-      title: title,
-      subtitle: sub,
-      icon: icon,
-      color: color,
-      external: true,
-      onTap: () {
-        const ids = {
-          'Book a room or device': '59214',
-          'Writing Centre': '82666',
-          'Radio UCT': '3601',
-          'Clubs & societies': '71130',
-          'Financial aid': '79608',
-          'Careers Service': '50688',
-          'Report discrimination or harassment': '25830',
-        };
-        final f = store.content.feature(ids[title] ?? '');
-        if (f != null) {
-          openFeature(context, store, f);
-        } else {
-          openLink(context, url);
-        }
-      },
-    );
-    final pinIcons = {
-      'Amathuba': PhosphorIconsDuotone.graduationCap,
-      'Results': PhosphorIconsDuotone.exam,
-      'Mail': PhosphorIconsDuotone.envelopeSimple,
-      'Jammie': PhosphorIconsDuotone.bus,
-    };
-    final pinColors = {
-      'Amathuba': c.erica,
-      'Results': c.kelp,
-      'Mail': c.atlantic,
-      'Jammie': c.fynbos,
-    };
-    void pin(String title) {
-      switch (title) {
-        case 'Amathuba':
-          ridgePush(context, const AmathubaPage());
-        case 'Results':
-          service(context, StudentArea.results);
-        case 'Mail':
-          ridgePush(context, OutlookPage(portal: store.studentPortal));
-        case 'Jammie':
-          onShuttle();
-      }
-    }
-
-    return ListenableBuilder(
-      listenable: Listenable.merge([store, store.content]),
-      builder: (context, _) => CustomScrollView(
-        controller: scrollController,
-        key: const PageStorageKey('hub'),
-        slivers: [
-          SliverToBoxAdapter(
-            child: SafeArea(
-              bottom: false,
-              child: RidgeEntrance(
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(20, 26, 20, 0),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text('Hub', style: RidgeType.display(34)),
-                      const SizedBox(height: 8),
-                      Text(
-                        'Everything else, in its place.',
-                        style: TextStyle(fontSize: 14, color: c.ink2),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-          ),
-          SliverPadding(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 130),
-            sliver: SliverList.list(
-              children: ridgeCascade([
-                RidgeSection(
-                  'Your pins',
-                  action: 'Edit',
-                  onAction: () => editPins(context),
-                ),
-                Row(
-                  children: store.hubPins
-                      .map(
-                        (p) => Expanded(
-                          child: RidgePress(
-                            onTap: () => pin(p),
-                            child: Column(
-                              children: [
-                                RidgeGlyph(
-                                  pinIcons[p]!,
-                                  color: pinColors[p]!,
-                                  size: 54,
-                                ),
-                                const SizedBox(height: 9),
-                                Text(
-                                  p,
-                                  style: const TextStyle(
-                                    fontSize: 12.5,
-                                    fontWeight: FontWeight.w500,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
-                      )
-                      .toList(),
-                ),
-                const SizedBox(height: 26),
-                RidgeEntrance(
-                  child: RidgeCard(
-                    onTap: onSafety,
-                    child: Row(
-                      children: [
-                        RidgeGlyph(
-                          PhosphorIconsDuotone.shieldCheck,
-                          color: c.signal,
-                          size: 42,
-                        ),
-                        const SizedBox(width: 14),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              const Text(
-                                'Here if you need us.',
-                                style: TextStyle(
-                                  fontSize: 16,
-                                  fontWeight: FontWeight.w600,
-                                ),
-                              ),
-                              const SizedBox(height: 4),
-                              Text(
-                                'Campus Protection · 24/7',
-                                style: TextStyle(fontSize: 12.5, color: c.ink2),
-                              ),
-                            ],
-                          ),
-                        ),
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 12,
-                            vertical: 8,
-                          ),
-                          decoration: BoxDecoration(
-                            color: c.signal,
-                            borderRadius: BorderRadius.circular(20),
-                          ),
-                          child: const Text(
-                            'SOS',
-                            style: TextStyle(
-                              fontSize: 12,
-                              fontWeight: FontWeight.w600,
-                              color: Colors.white,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-                const RidgeSection('Study'),
-                RidgeGroup(
-                  children: [
-                    RidgeRow(
-                      title: 'Course results',
-                      subtitle: 'Your academic progress',
-                      icon: PhosphorIconsDuotone.exam,
-                      color: c.erica,
-                      onTap: () => service(context, StudentArea.results),
-                    ),
-                    RidgeRow(
-                      title: 'Libraries',
-                      subtitle: 'Books, journals and study spaces',
-                      icon: PhosphorIconsDuotone.books,
-                      color: c.kelp,
-                      onTap: () {
-                        final f = store.content.feature('34909');
-                        if (f != null) openFeature(context, store, f);
-                      },
-                    ),
-                    external(
-                      'Book a room or device',
-                      'University resources',
-                      PhosphorIconsDuotone.calendarCheck,
-                      c.atlantic,
-                      'https://bookmyresource.uct.ac.za',
-                    ),
-                    external(
-                      'Writing Centre',
-                      '1:1 consultations',
-                      PhosphorIconsDuotone.penNib,
-                      c.restio,
-                      'https://humanities.uct.ac.za/writing-centre',
-                    ),
-                  ],
-                ),
-                const RidgeSection('Get around'),
-                RidgeGroup(
-                  children: [
-                    RidgeRow(
-                      title: 'Campus map',
-                      subtitle: 'Buildings, departments and offices',
-                      icon: PhosphorIconsDuotone.mapTrifold,
-                      color: c.protea,
-                      onTap: onCampus,
-                    ),
-                    RidgeRow(
-                      title: 'Jammie Shuttle',
-                      subtitle: 'Routes & published timetables',
-                      icon: PhosphorIconsDuotone.bus,
-                      color: c.fynbos,
-                      onTap: onShuttle,
-                    ),
-                    RidgeRow(
-                      title: 'Saved places & routes',
-                      icon: PhosphorIconsDuotone.bookmarkSimple,
-                      color: c.amber,
-                      onTap: onSaved,
-                    ),
-                  ],
-                ),
-                const RidgeSection('Campus life'),
-                RidgeGroup(
-                  children: [
-                    external(
-                      'Radio UCT',
-                      'Tune in online',
-                      PhosphorIconsDuotone.radio,
-                      c.disa,
-                      'https://radio.uct.ac.za',
-                    ),
-                    external(
-                      'Clubs & societies',
-                      'Find your people',
-                      PhosphorIconsDuotone.usersThree,
-                      c.fynbos,
-                      'https://uct.ac.za/students/student-life-sports-societies',
-                    ),
-                  ],
-                ),
-                const RidgeSection('Money & careers'),
-                RidgeGroup(
-                  children: [
-                    RidgeRow(
-                      title: 'Fee account',
-                      subtitle: 'Your UCT account balance',
-                      icon: PhosphorIconsDuotone.handCoins,
-                      color: c.fynbos,
-                      onTap: () => service(context, StudentArea.fees),
-                    ),
-                    external(
-                      'Financial aid',
-                      'Funding and fee queries',
-                      PhosphorIconsDuotone.wallet,
-                      c.kelp,
-                      'https://uct.ac.za/students/fees-funding',
-                    ),
-                    external(
-                      'Careers Service',
-                      'Jobs, opportunities & appointments',
-                      PhosphorIconsDuotone.briefcase,
-                      c.atlantic,
-                      'https://mycareer.uct.ac.za/students',
-                    ),
-                  ],
-                ),
-                const RidgeSection('More from UCT'),
-                RidgeGroup(
-                  children: [
-                    for (final id in [
-                      '76762',
-                      '71131',
-                      '15966',
-                      '25056',
-                      '23631',
-                      '5129',
-                      '78240',
-                      '54153',
-                      '4119',
-                    ])
-                      if (store.content.feature(id) case final f?)
-                        RidgeRow(
-                          title: f.title,
-                          icon: PhosphorIconsDuotone.squaresFour,
-                          color: context.rc.course(id),
-                          onTap: () => openFeature(context, store, f),
-                        ),
-                    RidgeRow(
-                      title: 'All UCT services',
-                      subtitle: 'Live catalogue · includes new services automatically',
-                      icon: PhosphorIconsDuotone.list,
-                      color: context.rc.atlantic,
-                      onTap: () => ridgePush(
-                        context,
-                        ServiceDirectoryPage(store: store),
-                      ),
-                    ),
-                  ],
-                ),
-                const RidgeSection('Help'),
-                RidgeGroup(
-                  children: [
-                    RidgeRow(
-                      title: 'Campus notices',
-                      icon: PhosphorIconsDuotone.megaphone,
-                      color: c.amber,
-                      onTap: () => service(context, StudentArea.alerts),
-                    ),
-                    external(
-                      'Report discrimination or harassment',
-                      'Office for Inclusivity & Change',
-                      PhosphorIconsDuotone.handHeart,
-                      c.protea,
-                      'https://oic.uct.ac.za',
-                    ),
-                    RidgeRow(
-                      title: 'New to UCT',
-                      subtitle: 'A place to start',
-                      icon: PhosphorIconsDuotone.compass,
-                      color: c.restio,
-                      onTap: () {
-                        final f = store.content.feature('3609');
-                        if (f != null) openFeature(context, store, f);
-                      },
-                    ),
-                  ],
-                ),
-              ]),
-            ),
-          ),
-        ],
+    final navy = c.paint(RidgeHue.atlantic);
+    final rows = [
+      RidgeRow(
+        leading: RidgeGlyph(
+          PhosphorIconsFill.identificationCard,
+          color: navy.tone,
+          size: 42,
+          solid: navy,
+        ),
+        title: 'Student card',
+        subtitle: visitor ? 'UCT sign-in' : 'Your student number',
+        onTap: onCard,
       ),
+      RidgeRow(
+        leading: RidgeGlyph(
+          PhosphorIconsFill.shieldCheck,
+          color: c.signal,
+          size: 42,
+          solid: RidgePaint(
+            solid: RidgeColors.safetyRed,
+            tone: c.signal,
+            wash: c.washOf(c.signal),
+          ),
+        ),
+        title: 'Campus Protection',
+        subtitle: '021 650 2222, 24/7',
+        onTap: onSafety,
+      ),
+    ];
+    // Side by side over the two doors where those stand side by side too.
+    return LayoutBuilder(
+      builder: (context, box) {
+        final scale = MediaQuery.textScalerOf(context).scale(16) / 16;
+        return box.maxWidth >= 260 * scale.clamp(1, 1.8) * 2 + RidgeSpace.m
+            ? RidgeColumns(
+                minWidth: 260,
+                children: [
+                  for (final row in rows)
+                    RidgeCard(
+                      padding: EdgeInsets.zero,
+                      child: Align(heightFactor: 1, child: row),
+                    ),
+                ],
+              )
+            : RidgeGroup(inset: 72, children: rows);
+      },
     );
   }
 }

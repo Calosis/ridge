@@ -1,7 +1,7 @@
 import 'dart:async';
-import 'dart:convert';
 
-import 'package:flutter/foundation.dart' show ValueListenable;
+import 'package:flutter/foundation.dart'
+    show ValueListenable, visibleForTesting;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
@@ -12,17 +12,21 @@ import '../api/exams/exam_web_session.dart';
 import '../api/portal/student_portal.dart';
 import '../core/device_security.dart';
 import '../core/exam_celebrations.dart';
-import '../data/bundled_campus_data.dart';
 import '../data/campus/building.dart';
+import '../data/campus/building_source.dart';
 import '../data/campus/uct_content.dart';
+import '../data/clubs/followed_clubs.dart';
 import '../data/exams/exam_sync.dart';
+import '../data/exams/exam_watch.dart';
+import '../data/live/live_data.dart';
+import '../data/personal/personal_calendar.dart';
+import '../data/schedule/student_timetable.dart';
+import '../data/shuttles/shuttle_advice.dart' show JammieSheet, jammieAdvice;
 import '../data/shuttles/shuttle_repository.dart';
 import '../data/shuttles/shuttle_timetable.dart';
-
-const shuttleWebsite =
-    'https://uct.ac.za/students/services-transport-parking-uct-shuttle/route-maps-timetables';
-const mapsWebsite = 'https://uct.ac.za/contacts-maps/campus-maps';
-const portalWebsite = 'https://uct.ombiel.co.uk/campusm/home';
+import '../data/student_card/student_card.dart';
+import '../data/study/study_desk.dart';
+import '../features/notices/notices_feed.dart';
 
 class CampusStore extends ChangeNotifier {
   CampusStore(
@@ -30,7 +34,14 @@ class CampusStore extends ChangeNotifier {
     http.Client? client,
     StudentPortal? portal,
     Future<void> Function()? secondarySignOut,
-  }) : studentPortal = portal ?? StudentPortal(),
+    this._notices,
+    this._study,
+    this._card,
+    this._live,
+    DateTime Function()? now,
+  }) : _now = now ?? DateTime.now,
+       studentPortal = portal ?? StudentPortal(),
+       _client = client,
        _secondarySignOut =
            secondarySignOut ?? AmathubaClient.instance.disconnect {
     _shuttles = ShuttleRepository(
@@ -38,39 +49,108 @@ class CampusStore extends ChangeNotifier {
       content: content,
       favoriteIds: () => favorites,
       client: client,
+      page: () => live.feed(jammieAdvice),
+      now: _now,
     )..addListener(notifyListeners);
   }
 
   final SharedPreferences preferences;
   final StudentPortal studentPortal;
   final Future<void> Function() _secondarySignOut;
+  final DateTime Function() _now;
 
   late final security = DeviceSecurity(preferences);
   late final examCelebrations = ExamCelebrations(preferences, studentPortal);
   late final examSync = ExamSync(studentPortal, WebExamSession.new);
   late final content = UctContent(studentPortal, preferences);
+
+  /// The student's own entries and tasks, or a visitor's.
+  late final personal = PersonalCalendar(preferences, studentPortal, now: _now);
   late final ShuttleRepository _shuttles;
+
+  final http.Client? _client;
+
+  // These start work of their own, so closing the store must not create them.
+  NoticesFeed? _notices;
+  StudyDesk? _study;
+  StudentCard? _card;
+  LiveData? _live;
+  StudentTimetable? _classes;
+  FollowedClubs? _followedClubs;
+  ExamWatch? _examWatch;
+
+  /// Everything addressed to the student, for the bell, Today and the page.
+  NoticesFeed get notices => _notices ??= NoticesFeed(
+    portal: studentPortal,
+    preferences: preferences,
+    routes: () => routes,
+    savedRoutes: () => favorites,
+  );
+
+  /// The student's classes, kept on this phone for a start without a network.
+  StudentTimetable get classes => _classes ??= StudentTimetable(
+    studentPortal,
+    personal: personal,
+    now: _now,
+  );
+
+  /// Mark plans and the study timer.
+  StudyDesk get study => _study ??= StudyDesk(preferences, studentPortal);
+
+  /// The student's name and UCT numbers, saved on this phone.
+  StudentCard get card => _card ??= StudentCard(preferences, studentPortal);
+
+  /// The clubs and societies this student keeps at the top.
+  FollowedClubs get followedClubs =>
+      _followedClubs ??= FollowedClubs(preferences, personal);
+
+  /// Waits for the next exam timetable and says when it is here.
+  ExamWatch get examWatch => _examWatch ??= ExamWatch(
+    sync: examSync,
+    live: live,
+    preferences: preferences,
+    personal: personal,
+  );
+
+  /// What official pages say right now. Public, so signing out leaves it alone.
+  LiveData get live => _live ??= LiveData(client: _client);
 
   late final _theme = ValueNotifier(_savedTheme);
   DateTime? _catalogueVersion;
   bool _disposed = false;
 
-  List<Building> buildings = [];
   VoidCallback? onSignedOut;
+
+  LiveFeed<List<Building>>? _buildingFeed;
+  List<Building>? _testBuildings;
+
+  /// UCT's buildings, departments and offices, as last read. This only looks:
+  /// a page that shows them opens the feed.
+  List<Building> get buildings {
+    if (_testBuildings case final fixed?) return fixed;
+
+    final feed = _buildingFeed ??= live.feed(buildingDirectory)
+      ..addListener(notifyListeners);
+    return feed.value.valueOrNull ?? const [];
+  }
+
+  @visibleForTesting
+  set buildings(List<Building> value) => _testBuildings = value;
 
   // Shuttle screens and the shell share the same repository state.
   List<ShuttleRoute> get routes => _shuttles.routes;
 
   set routes(List<ShuttleRoute> value) => _shuttles.routes = value;
 
+  /// The timetables that UCT publishes as PDFs, with or without their times.
+  List<JammieSheet> get jammieSheets => _shuttles.sheets;
+
   String? get shuttleError => _shuttles.shuttleError;
+
+  Object? get shuttleTrouble => _shuttles.shuttleTrouble;
 
   ValueListenable<({int completed, int total})> get shuttleProgress =>
       _shuttles.shuttleProgress;
-
-  int get shuttleSyncCompleted => shuttleProgress.value.completed;
-
-  int get shuttleSyncTotal => shuttleProgress.value.total;
 
   Future<void> refreshShuttleCatalogue() => _shuttles.refreshShuttleCatalogue();
 
@@ -89,7 +169,8 @@ class CampusStore extends ChangeNotifier {
   Future<ShuttleRoute> refreshRoute(
     ShuttleRoute route, {
     bool discoverTabs = false,
-  }) => _shuttles.refreshRoute(route, discoverTabs: discoverTabs);
+    bool asked = false,
+  }) => _shuttles.refreshRoute(route, discoverTabs: discoverTabs, asked: asked);
 
   bool shouldDiscoverShuttleTabs(ShuttleRoute route) =>
       _shuttles.shouldDiscoverShuttleTabs(route);
@@ -117,10 +198,6 @@ class CampusStore extends ChangeNotifier {
 
   bool get miles => preferences.getBool('distanceMiles') ?? false;
 
-  List<String> get hubPins =>
-      preferences.getStringList('hubPins') ??
-      ['Amathuba', 'Results', 'Mail', 'Jammie'];
-
   Future<void> setCampusLight(bool value) async {
     await preferences.setBool('campusLight', value);
     notifyListeners();
@@ -136,41 +213,64 @@ class CampusStore extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> setHubPins(List<String> value) async {
-    await preferences.setStringList('hubPins', value);
-    notifyListeners();
-  }
-
   bool isFavorite(String id) => favorites.contains(id);
 
+  /// How long signing out waits for one step before it goes on without it.
+  static const _cleanUpLimit = Duration(seconds: 3);
+
+  /// Ends the UCT session, whatever goes wrong on the way there.
+  ///
+  /// When Amathuba could not be disconnected this throws after everything else
+  /// is done, because its sign-in may still be stored on the phone.
   Future<void> signOut() async {
+    (Object, StackTrace)? connected;
     try {
-      await _secondarySignOut();
+      await _secondarySignOut().timeout(_cleanUpLimit);
     } on MissingPluginException {
-      // Platforms without secure storage can still close the portal session.
-    } finally {
+      // Platforms without secure storage have no sign-in to remove.
+    } catch (error, stack) {
+      connected = (error, stack);
+    }
+    await _cleanUp(() => notices.signedOut());
+
+    // These hide what they show at once and tidy up afterwards. Nothing may
+    // wait between them and the portal: while it still has a session, any
+    // change in it opens the student's own entries again.
+    final hidden = [
+      _cleanUp(() => personal.signedOut()),
+      _cleanUp(() => study.signedOut()),
+      _cleanUp(() => card.signedOut()),
+      _cleanUp(() => classes.signedOut()),
+    ];
+    try {
       await studentPortal.signOut();
+    } finally {
       onSignedOut?.call();
+    }
+    await Future.wait(hidden);
+    if (connected case (final error, final stack)) {
+      Error.throwWithStackTrace(error, stack);
+    }
+  }
+
+  /// Starts [step] at once. It can neither fail nor hold up the sign-out.
+  static Future<void> _cleanUp(FutureOr<void> Function() step) async {
+    try {
+      final rest = step();
+      if (rest is Future<void>) await rest.timeout(_cleanUpLimit);
+    } catch (_) {
+      // The next step matters more than this one.
     }
   }
 
   Future<void> load() async {
-    await Future.wait([content.load(), _shuttles.load(), _loadBuildings()]);
+    await Future.wait([
+      content.load(),
+      _shuttles.load(),
+      // Who was signed in here. Reads the phone and asks nobody.
+      studentPortal.recall().then((_) => classes.open()),
+    ]);
     content.addListener(_contentChanged);
-  }
-
-  Future<void> _loadBuildings() async {
-    final source = await loadCampusSnapshot(
-      rootBundle,
-      'assets/data/buildings.json',
-    );
-    if (source == null) return;
-
-    buildings = (jsonDecode(source) as List)
-        .map(
-          (value) => Building.fromJson(Map<String, dynamic>.from(value as Map)),
-        )
-        .toList();
   }
 
   void _contentChanged() {
@@ -207,7 +307,15 @@ class CampusStore extends ChangeNotifier {
     content.removeListener(_contentChanged);
     _shuttles.dispose();
     content.dispose();
+    _examWatch?.dispose();
     examSync.dispose();
+    _followedClubs?.dispose();
+    personal.dispose();
+    _notices?.dispose();
+    _study?.dispose();
+    _card?.dispose();
+    _live?.dispose();
+    _classes?.dispose();
     studentPortal.dispose();
     security.dispose();
     _theme.dispose();

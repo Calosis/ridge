@@ -1,8 +1,10 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../api/portal/student_portal.dart';
 import '../theme/ridge_theme.dart';
 import '../ui/campus_landscape.dart';
+import '../ui/ridge_components.dart';
 import 'campus_store.dart';
 import 'ridge_app.dart';
 
@@ -20,9 +22,14 @@ class _CampusBootstrapState extends State<CampusBootstrap> {
     final store = CampusStore(await SharedPreferences.getInstance());
     await store.load();
 
-    // The shell restores the portal session while showing local content.
-    // Welcome and biometric unlock still depend on the initial session check.
-    if (store.welcomed && !store.security.enabled) return store;
+    // The shell asks UCT about the session while it shows what is saved, and
+    // the lock already knows from the saved account that there is something to
+    // hide. Only Welcome, and a lock without a saved account, wait for UCT.
+    if (store.welcomed &&
+        (!store.security.enabled ||
+            store.studentPortal.session != StudentSession.visitor)) {
+      return store;
+    }
 
     try {
       await store.studentPortal.restore().timeout(const Duration(seconds: 6));
@@ -38,21 +45,19 @@ class _CampusBootstrapState extends State<CampusBootstrap> {
     builder: (context, snapshot) {
       if (snapshot.hasData) return RidgeApp(store: snapshot.data!);
       return MaterialApp(
-        debugShowCheckedModeBanner: true,
-        theme: ridgeTheme(Brightness.dark),
+        debugShowCheckedModeBanner: false,
+        theme: ridgeTheme(Brightness.light),
+        darkTheme: ridgeTheme(Brightness.dark),
         home: Scaffold(
           body: Center(
             child: snapshot.hasError
-                ? Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      const Text('Could not load campus data.'),
-                      const SizedBox(height: 12),
-                      FilledButton(
-                        onPressed: () => setState(() => loading = load()),
-                        child: const Text('Try again'),
-                      ),
-                    ],
+                ? RidgeEmpty(
+                    title: 'Ridge couldn’t open',
+                    message: 'Your campus information didn’t load. Try again.',
+                    action: RidgeButton(
+                      label: 'Try again',
+                      onPressed: () => setState(() => loading = load()),
+                    ),
                   )
                 : const RidgeLoader(),
           ),
