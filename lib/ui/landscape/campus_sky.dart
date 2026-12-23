@@ -1,75 +1,158 @@
-import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:material_ui/material_ui.dart';
 
 import '../../data/campus/campus_weather.dart';
-import '../../theme/ridge_theme.dart';
+import 'celestial.dart';
 
-/// Locally calculated solar times for Cape Town. No location permission needed.
-({double rise, double set}) capeTownSun(DateTime date) {
-  final n = date.difference(DateTime.utc(date.year)).inDays + 1;
-  final gamma = 2 * math.pi / 365 * (n - 1);
-  final eq =
-      229.18 *
-      (.000075 +
-          .001868 * math.cos(gamma) -
-          .032077 * math.sin(gamma) -
-          .014615 * math.cos(2 * gamma) -
-          .040849 * math.sin(2 * gamma));
-  final dec =
-      .006918 -
-      .399912 * math.cos(gamma) +
-      .070257 * math.sin(gamma) -
-      .006758 * math.cos(2 * gamma) +
-      .000907 * math.sin(2 * gamma) -
-      .002697 * math.cos(3 * gamma) +
-      .00148 * math.sin(3 * gamma);
-  const lat = -33.957 * math.pi / 180;
-  final ha =
-      math.acos(
-        (math.cos(90.833 * math.pi / 180) / (math.cos(lat) * math.cos(dec)) -
-                math.tan(lat) * math.tan(dec))
-            .clamp(-1.0, 1.0),
-      ) *
-      180 /
-      math.pi;
-  final noon = (720 - 4 * 18.46 - eq + 120) / 60;
-  return (rise: noon - ha / 15, set: noon + ha / 15);
-}
+export 'celestial.dart' show capeTownSun;
 
+/// The colours of the campus landscape at one moment.
 @immutable
 class CampusSky {
-  const CampusSky(
-    this.top,
-    this.mid,
-    this.bottom,
-    this.back,
-    this.ridge,
-    this.text,
-    this.sun,
-    this.stars,
-  );
+  const CampusSky({
+    required this.top,
+    required this.mid,
+    required this.bottom,
+    required this.back,
+    required this.ridge,
+    required this.light,
+    required this.shade,
+    required this.cloud,
+    required this.sun,
+    required this.text,
+    required this.stars,
+    this._afterDark,
+  });
 
+  /// The same hour in the dark theme. Null where the two are the same.
+  final CampusSky? _afterDark;
+
+  /// The sky from the zenith to the horizon. Text sits between [top] and
+  /// [mid], which stay readable against [text] at every hour.
   final Color top;
   final Color mid;
   final Color bottom;
+
+  /// The Twelve Apostles, furthest away, and the nearer mountain.
   final Color back;
   final Color ridge;
-  final Color text;
+
+  /// Rock that faces the sun or the moon, and rock that faces away.
+  final Color light;
+  final Color shade;
+  final Color cloud;
+
+  /// The disc of the sun or the moon.
   final Color sun;
+  final Color text;
   final double stars;
 
+  bool get isDark => text.computeLuminance() > .5;
+
+  /// A little above the 4.5:1 that text needs.
+  static const _contrast = 4.6;
+
   static CampusSky mix(CampusSky a, CampusSky b, double t) => CampusSky(
-    Color.lerp(a.top, b.top, t)!,
-    Color.lerp(a.mid, b.mid, t)!,
-    Color.lerp(a.bottom, b.bottom, t)!,
-    Color.lerp(a.back, b.back, t)!,
-    Color.lerp(a.ridge, b.ridge, t)!,
-    t < .5 ? a.text : b.text,
-    Color.lerp(a.sun, b.sun, t)!,
-    ui.lerpDouble(a.stars, b.stars, t)!,
+    top: Color.lerp(a.top, b.top, t)!,
+    mid: Color.lerp(a.mid, b.mid, t)!,
+    bottom: Color.lerp(a.bottom, b.bottom, t)!,
+    back: Color.lerp(a.back, b.back, t)!,
+    ridge: Color.lerp(a.ridge, b.ridge, t)!,
+    light: Color.lerp(a.light, b.light, t)!,
+    shade: Color.lerp(a.shade, b.shade, t)!,
+    cloud: Color.lerp(a.cloud, b.cloud, t)!,
+    sun: Color.lerp(a.sun, b.sun, t)!,
+    // A single text polarity avoids low-contrast grey halfway through twilight.
+    text: t < .5 ? a.text : b.text,
+    stars: ui.lerpDouble(a.stars, b.stars, t)!,
+    afterDark: a._afterDark == null && b._afterDark == null
+        ? null
+        : mix(a._afterDark ?? a, b._afterDark ?? b, t),
   );
+
+  CampusSky _map(
+    Color Function(Color) sky, {
+    Color Function(Color)? horizon,
+    Color Function(Color)? land,
+    Color Function(Color)? glow,
+    double? stars,
+  }) => CampusSky(
+    top: sky(top),
+    mid: sky(mid),
+    bottom: (horizon ?? sky)(bottom),
+    back: (land ?? sky)(back),
+    ridge: (land ?? sky)(ridge),
+    light: (glow ?? sky)(light),
+    shade: (land ?? sky)(shade),
+    cloud: (glow ?? sky)(cloud),
+    sun: sun,
+    text: text,
+    stars: stars ?? this.stars,
+  );
+
+  /// Nudges the sky behind the greeting until the text on it is readable.
+  CampusSky _readable() => CampusSky(
+    top: behindText(top),
+    mid: behindText(mid),
+    bottom: bottom,
+    back: back,
+    ridge: ridge,
+    light: light,
+    shade: shade,
+    cloud: cloud,
+    sun: sun,
+    text: text,
+    stars: stars,
+    afterDark: _afterDark,
+  );
+
+  /// The nearest colour to [color] on which [text] is still readable, on the
+  /// way to [towards] (by default black or white).
+  Color behindText(Color color, {Color? towards}) {
+    final ink = text.computeLuminance();
+    final away = towards ?? (ink > .5 ? const Color(0xFF05080F) : Colors.white);
+    for (var i = 0; i < 24; i++) {
+      final paper = color.computeLuminance();
+      final contrast = ink > paper
+          ? (ink + .05) / (paper + .05)
+          : (paper + .05) / (ink + .05);
+      if (contrast >= _contrast) break;
+      color = Color.lerp(color, away, .05)!;
+    }
+    return color;
+  }
+
+  /// The same hour for the theme underneath. In the dark theme the day is
+  /// painted in navy, so that the header belongs to the page it stands on.
+  CampusSky forAppearance(Brightness brightness) =>
+      brightness == Brightness.light ? this : (_afterDark ?? this)._readable();
+
+  CampusSky forWeather(CampusWeatherKind? weather) {
+    final cover = weather?.cloudCover ?? 0;
+    if (cover == 0) return this;
+
+    final dark = isDark;
+    final storm = weather == CampusWeatherKind.thunderstorm;
+    final day = shade.computeLuminance() > .04 || !dark;
+    final grey = !dark
+        ? (storm ? const Color(0xFF93A1B2) : const Color(0xFFB9C4CE))
+        : day
+        ? (storm ? const Color(0xFF26364C) : const Color(0xFF37495F))
+        : const Color(0xFF1B283B);
+    // A few clouds leave a blue sky; only full cover turns it grey.
+    final strength =
+        (cover < .5 ? cover * .45 : cover * .72) + (storm ? .1 : 0);
+    Color Function(Color) mute(double amount) =>
+        (c) => Color.lerp(c, grey, amount)!;
+    return _map(
+      mute(strength),
+      horizon: mute(strength * .8),
+      land: mute(strength * .24),
+      glow: mute(strength * (storm ? .7 : .45)),
+      stars: stars * (1 - cover).clamp(0.0, 1.0),
+    )._readable();
+  }
 
   @override
   bool operator ==(Object other) =>
@@ -79,211 +162,254 @@ class CampusSky {
       bottom == other.bottom &&
       back == other.back &&
       ridge == other.ridge &&
-      text == other.text &&
+      light == other.light &&
+      shade == other.shade &&
+      cloud == other.cloud &&
       sun == other.sun &&
+      text == other.text &&
       stars == other.stars;
 
   @override
-  int get hashCode =>
-      Object.hash(top, mid, bottom, back, ridge, text, sun, stars);
+  int get hashCode => Object.hash(
+    top,
+    mid,
+    bottom,
+    back,
+    ridge,
+    light,
+    shade,
+    cloud,
+    sun,
+    text,
+    stars,
+  );
 
-  /// Keep the solar time and weather, but lower the daytime sky's brightness
-  /// so the illustrated header belongs to the dark surfaces underneath it.
-  CampusSky forAppearance(Brightness brightness) {
-    if (brightness == Brightness.light) return this;
-
-    final day = text.computeLuminance() < .5;
-    if (!day) {
-      return CampusSky(
-        Color.lerp(top, RidgeColors.night.canvas, .3)!,
-        Color.lerp(mid, RidgeColors.night.canvas, .25)!,
-        Color.lerp(bottom, RidgeColors.night.surface, .2)!,
-        back,
-        ridge,
-        RidgeColors.night.ink,
-        sun,
-        stars,
-      );
-    }
-
-    return CampusSky(
-      Color.lerp(top, const Color(0xff1c2e39), .78)!,
-      Color.lerp(mid, const Color(0xff30434d), .76)!,
-      Color.lerp(bottom, const Color(0xff56666c), .73)!,
-      Color.lerp(back, const Color(0xff4a5f68), .72)!,
-      Color.lerp(ridge, const Color(0xff344c58), .68)!,
-      RidgeColors.night.ink,
-      Color.lerp(sun, const Color(0xffe4cfaa), .3)!,
-      stars,
-    );
-  }
-
-  CampusSky forWeather(CampusWeatherKind? weather) {
-    final cover = weather?.cloudCover ?? 0;
-    if (cover == 0) return this;
-
-    final light = text.computeLuminance() < .5;
-    final storm = weather == CampusWeatherKind.thunderstorm;
-    final grey = light
-        ? (storm ? const Color(0xff91a3b6) : const Color(0xffb0c0cf))
-        : const Color(0xff253449);
-    final strength = cover * (storm ? .85 : .65);
-    Color mute(Color c, double amount) => Color.lerp(c, grey, amount)!;
-    return CampusSky(
-      mute(top, strength),
-      mute(mid, strength),
-      mute(bottom, strength * .85),
-      mute(back, strength * .65),
-      mute(ridge, strength * .4),
-      text,
-      sun,
-      stars * (1 - cover),
-    );
-  }
-
+  /// A fixed navy sky, for students who turn the campus light off.
   static const brand = CampusSky(
-    Color(0xFF0B2A4A),
-    Color(0xFF15406B),
-    Color(0xFF2B5D8F),
-    Color(0xFF3A6896),
-    Color(0xFF24507E),
-    RidgeColors.cream,
-    Color(0xFFFFF1CF),
-    0,
+    top: Color(0xFF0B2A4A),
+    mid: Color(0xFF15406B),
+    bottom: Color(0xFF3E719F),
+    back: Color(0xFF3A6896),
+    ridge: Color(0xFF24507E),
+    light: Color(0xFF7FA3C4),
+    shade: Color(0xFF143658),
+    cloud: Color(0xFF9DB9D2),
+    sun: Color(0xFFFFF1CF),
+    text: Color(0xFFF4EFE7),
+    stars: 0,
+  );
+
+  static const _night = CampusSky(
+    top: Color(0xFF070C1A),
+    mid: Color(0xFF14223F),
+    bottom: Color(0xFF41507F),
+    back: Color(0xFF2C3963),
+    ridge: Color(0xFF101A31),
+    light: Color(0xFF86A2D6),
+    shade: Color(0xFF080E1C),
+    cloud: Color(0xFF56688F),
+    sun: Color(0xFFF3EBD8),
+    text: Color(0xFFEEF1F5),
+    stars: 1,
+  );
+  static const _firstLight = CampusSky(
+    top: Color(0xFF0A1022),
+    mid: Color(0xFF18244A),
+    bottom: Color(0xFF4A4877),
+    back: Color(0xFF3A4270),
+    ridge: Color(0xFF1A2447),
+    light: Color(0xFF7C84B8),
+    shade: Color(0xFF10172D),
+    cloud: Color(0xFF68709C),
+    sun: Color(0xFFF3EBD8),
+    text: Color(0xFFEEF1F5),
+    stars: .8,
+  );
+  static const _dawn = CampusSky(
+    top: Color(0xFF2B3566),
+    mid: Color(0xFF75518A),
+    bottom: Color(0xFFEFA58E),
+    back: Color(0xFF82658F),
+    ridge: Color(0xFF4B3D6A),
+    light: Color(0xFFF7AC96),
+    shade: Color(0xFF2B2549),
+    cloud: Color(0xFFD69AA6),
+    sun: Color(0xFFFFF0D8),
+    text: Color(0xFFF6EEF0),
+    stars: .3,
+  );
+  static const _sunrise = CampusSky(
+    top: Color(0xFF7F88BE),
+    mid: Color(0xFFD29DB0),
+    bottom: Color(0xFFFACBA4),
+    back: Color(0xFFA48FAF),
+    ridge: Color(0xFF75668E),
+    light: Color(0xFFFFC2A0),
+    shade: Color(0xFF4E4670),
+    cloud: Color(0xFFFFDCCB),
+    sun: Color(0xFFFFF1D6),
+    text: Color(0xFF1D1A33),
+    stars: 0.06,
+    afterDark: CampusSky(
+      top: Color(0xFF262C58),
+      mid: Color(0xFF5B4169),
+      bottom: Color(0xFFD58F78),
+      back: Color(0xFF735876),
+      ridge: Color(0xFF3E3459),
+      light: Color(0xFFF0A284),
+      shade: Color(0xFF231E3E),
+      cloud: Color(0xFFCF97A0),
+      sun: Color(0xFFFFE9C8),
+      text: Color(0xFFF5EEE2),
+      stars: 0.1,
+    ),
+  );
+  static const _morning = CampusSky(
+    top: Color(0xFF8FBBE6),
+    mid: Color(0xFFBCD7EF),
+    bottom: Color(0xFFF3E6D6),
+    back: Color(0xFFA6BACF),
+    ridge: Color(0xFF7C96B4),
+    light: Color(0xFFF6DFC4),
+    shade: Color(0xFF506C90),
+    cloud: Color(0xFFFFF8EE),
+    sun: Color(0xFFFFF6DF),
+    text: Color(0xFF0F1C2E),
+    stars: 0,
+    afterDark: CampusSky(
+      top: Color(0xFF15345A),
+      mid: Color(0xFF2C5681),
+      bottom: Color(0xFF8FAACB),
+      back: Color(0xFF56779C),
+      ridge: Color(0xFF2A4A6F),
+      light: Color(0xFFB4BECC),
+      shade: Color(0xFF15304F),
+      cloud: Color(0xFFC3CEDA),
+      sun: Color(0xFFFFF3DA),
+      text: Color(0xFFF5EEE2),
+      stars: 0,
+    ),
+  );
+  static const _noon = CampusSky(
+    top: Color(0xFF5C9AD6),
+    mid: Color(0xFF9CC4EA),
+    bottom: Color(0xFFE3EDF3),
+    back: Color(0xFF9CB8D3),
+    ridge: Color(0xFF7090B2),
+    light: Color(0xFFE6E6DE),
+    shade: Color(0xFF45658C),
+    cloud: Color(0xFFFFFFFF),
+    sun: Color(0xFFFFFFFF),
+    text: Color(0xFF0F1C2E),
+    stars: 0,
+    afterDark: CampusSky(
+      top: Color(0xFF0F2E54),
+      mid: Color(0xFF215283),
+      bottom: Color(0xFF77A3C6),
+      back: Color(0xFF507DA5),
+      ridge: Color(0xFF264E80),
+      light: Color(0xFF9DBDD8),
+      shade: Color(0xFF102F56),
+      cloud: Color(0xFFB7CEE1),
+      sun: Color(0xFFF6FAFF),
+      text: Color(0xFFF5EEE2),
+      stars: 0,
+    ),
+  );
+  static const _afternoon = CampusSky(
+    top: Color(0xFF6D9FD2),
+    mid: Color(0xFFB5CDE4),
+    bottom: Color(0xFFF2DFC4),
+    back: Color(0xFFA9B3C3),
+    ridge: Color(0xFF7F8AA3),
+    light: Color(0xFFFBDDB0),
+    shade: Color(0xFF515F82),
+    cloud: Color(0xFFFFF4E2),
+    sun: Color(0xFFFFF1CF),
+    text: Color(0xFF0F1C2E),
+    stars: 0,
+    afterDark: CampusSky(
+      top: Color(0xFF15325D),
+      mid: Color(0xFF2F5480),
+      bottom: Color(0xFFA3A4C6),
+      back: Color(0xFF66789E),
+      ridge: Color(0xFF314C78),
+      light: Color(0xFFCDB6B4),
+      shade: Color(0xFF182F57),
+      cloud: Color(0xFFD2C5B9),
+      sun: Color(0xFFFFEDC6),
+      text: Color(0xFFF5EEE2),
+      stars: 0,
+    ),
+  );
+  static const _golden = CampusSky(
+    top: Color(0xFF8E78B2),
+    mid: Color(0xFFEF9A7C),
+    bottom: Color(0xFFFFD08A),
+    back: Color(0xFFBC8890),
+    ridge: Color(0xFF80597C),
+    light: Color(0xFFFFB077),
+    shade: Color(0xFF543A62),
+    cloud: Color(0xFFFFD9B4),
+    sun: Color(0xFFFFF0C2),
+    text: Color(0xFF2A1530),
+    stars: 0,
+    afterDark: CampusSky(
+      top: Color(0xFF2B2B5E),
+      mid: Color(0xFF6E3F62),
+      bottom: Color(0xFFE89C60),
+      back: Color(0xFF87566B),
+      ridge: Color(0xFF49325D),
+      light: Color(0xFFF49C62),
+      shade: Color(0xFF2A2047),
+      cloud: Color(0xFFE2A384),
+      sun: Color(0xFFFFE3AC),
+      text: Color(0xFFF5EEE2),
+      stars: 0,
+    ),
+  );
+  static const _dusk = CampusSky(
+    top: Color(0xFF232C5C),
+    mid: Color(0xFF6B4A82),
+    bottom: Color(0xFFDD8870),
+    back: Color(0xFF6A5380),
+    ridge: Color(0xFF433460),
+    light: Color(0xFFE88A74),
+    shade: Color(0xFF2A2146),
+    cloud: Color(0xFFC98795),
+    sun: Color(0xFFFFD9A8),
+    text: Color(0xFFF6EEF0),
+    stars: .35,
   );
 
   static CampusSky at(DateTime date) {
     final solar = capeTownSun(date);
     final h = date.hour + date.minute / 60;
-    // Remap the reference's dawn/dusk stops to this day's sunrise and sunset.
+    // The painted hours, moved to this day's sunrise and sunset.
     final keys = [
-      0.0,
-      solar.rise - 1.4,
-      solar.rise,
-      solar.rise + 1.6,
-      12.5,
-      solar.set - 2.7,
-      solar.set - .95,
-      solar.set + .3,
-      solar.set + 1.55,
-      24.0,
+      (0.0, _night),
+      (solar.rise - 1.6, _night),
+      (solar.rise - 1, _firstLight),
+      (solar.rise - .4, _dawn),
+      (solar.rise + .1, _sunrise),
+      (solar.rise + 1.6, _morning),
+      (12.5, _noon),
+      (solar.set - 2.7, _afternoon),
+      (solar.set - .9, _golden),
+      (solar.set - .35, _golden),
+      (solar.set + .15, _dusk),
+      (solar.set + .5, _dusk),
+      (solar.set + 1.1, _firstLight),
+      (solar.set + 1.7, _night),
+      (24.0, _night),
     ];
-    const colors = [
-      [
-        0xFF070C18,
-        0xFF0E1830,
-        0xFF1B2A4A,
-        0xFF24365A,
-        0xFF172644,
-        0xFFEEF1F5,
-        0xFFE9EEF7,
-      ],
-      [
-        0xFF0A1022,
-        0xFF152145,
-        0xFF2A3563,
-        0xFF323F6C,
-        0xFF1F2B52,
-        0xFFEEF1F5,
-        0xFFE9EEF7,
-      ],
-      [
-        0xFF5F6AA8,
-        0xFFC98FA6,
-        0xFFF6C4A2,
-        0xFF9A86A8,
-        0xFF6E5F86,
-        0xFF1D1A33,
-        0xFFFFF1D6,
-      ],
-      [
-        0xFF8FBBE6,
-        0xFFBCD7EF,
-        0xFFF3E6D6,
-        0xFF9FB6CF,
-        0xFF7C96B4,
-        0xFF0F1C2E,
-        0xFFFFF6DF,
-      ],
-      [
-        0xFF5C9AD6,
-        0xFF9CC4EA,
-        0xFFDCEBF7,
-        0xFF8EAED0,
-        0xFF6B8DB3,
-        0xFF0F1C2E,
-        0xFFFFFFFF,
-      ],
-      [
-        0xFF6D9FD2,
-        0xFFB5CDE4,
-        0xFFF2DFC4,
-        0xFFA3AEC0,
-        0xFF7F8AA3,
-        0xFF0F1C2E,
-        0xFFFFF1CF,
-      ],
-      [
-        0xFF7A5C9C,
-        0xFFEF8D6F,
-        0xFFFFD08A,
-        0xFFB07A88,
-        0xFF7C5578,
-        0xFF2A1530,
-        0xFFFFF0C2,
-      ],
-      [
-        0xFF232C5C,
-        0xFF6B4A82,
-        0xFFD9806E,
-        0xFF5B4A77,
-        0xFF3A2F58,
-        0xFFF6EEF0,
-        0xFFFFD9A8,
-      ],
-      [
-        0xFF070C18,
-        0xFF0E1830,
-        0xFF1B2A4A,
-        0xFF24365A,
-        0xFF172644,
-        0xFFEEF1F5,
-        0xFFE9EEF7,
-      ],
-      [
-        0xFF070C18,
-        0xFF0E1830,
-        0xFF1B2A4A,
-        0xFF24365A,
-        0xFF172644,
-        0xFFEEF1F5,
-        0xFFE9EEF7,
-      ],
-    ];
-    const stars = [1.0, .8, .1, 0.0, 0.0, 0.0, 0.0, .35, 1.0, 1.0];
     var i = 0;
-    while (i < keys.length - 2 && h >= keys[i + 1]) {
+    while (i < keys.length - 2 && h >= keys[i + 1].$1) {
       i++;
     }
-    final t = ((h - keys[i]) / (keys[i + 1] - keys[i])).clamp(0.0, 1.0);
-    final s = t * t * (3 - 2 * t);
-    Color c(int n) =>
-        Color.lerp(Color(colors[i][n]), Color(colors[i + 1][n]), s)!;
-    // A single text polarity avoids low-contrast grey halfway through twilight.
-    final text = Color(colors[s < .5 ? i : i + 1][5]);
-    return CampusSky(
-      c(0),
-      c(1),
-      c(2),
-      c(3),
-      c(4),
-      text,
-      c(6),
-      ui.lerpDouble(stars[i], stars[i + 1], s)!,
-    );
+    final (from, a) = keys[i];
+    final (to, b) = keys[i + 1];
+    final t = ((h - from) / (to - from)).clamp(0.0, 1.0);
+    return mix(a, b, t * t * (3 - 2 * t))._readable();
   }
 }
-
-/// A continuous eastern profile: Devil's Peak, the saddle and the long table.
-/// Broad curves retain the geology without turning the skyline into a sawtooth.
-/// Shared by the landscape, loader and empty state.
