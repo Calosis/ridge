@@ -7,8 +7,11 @@ import 'package:webview_flutter/webview_flutter.dart';
 
 import '../../api/mail/outlook_client.dart';
 import '../../api/portal/student_portal.dart';
+import '../../core/screen_privacy.dart';
 import '../../core/uct_sso.dart';
-import '../../ui/common.dart';
+import '../../theme/ridge_theme.dart';
+import '../../ui/common.dart' show openLink;
+import '../../ui/ridge_components.dart';
 
 /// Uses the same platform cookie store as UCT sign-in. No credentials or form
 /// contents are read; OAuth callback tokens remain in memory.
@@ -39,8 +42,13 @@ class _OutlookWebPageState extends State<OutlookWebPage> {
   bool checking = false;
   bool complete = false;
   int progress = 0;
-  String host = 'uct.ombiel.co.uk';
+  String host = _portalHost;
+
+  /// The site whose page has finished loading. Null while one is on its way.
+  String? loadedHost;
   String? error;
+
+  static const _portalHost = 'uct.ombiel.co.uk';
 
   bool get connecting => widget.connection != null;
 
@@ -125,10 +133,21 @@ class _OutlookWebPageState extends State<OutlookWebPage> {
             if (!connecting && r.isMainFrame) openLink(context, r.url);
             return NavigationDecision.prevent;
           },
-          onPageFinished: (_) => verify(),
+          onPageStarted: (_) {
+            if (mounted) setState(() => loadedHost = null);
+          },
+          onPageFinished: (url) {
+            if (mounted && error == null) {
+              setState(() => loadedHost = Uri.tryParse(url)?.host);
+            }
+            verify();
+          },
           onWebResourceError: (e) {
             if (e.isForMainFrame == true && mounted) {
-              setState(() => error = 'The page could not load. Please retry.');
+              setState(
+                () => error =
+                    'Outlook didn’t load. Check your connection and try again.',
+              );
             }
           },
         ),
@@ -145,8 +164,7 @@ class _OutlookWebPageState extends State<OutlookWebPage> {
       controller.loadRequest(Uri.parse('about:blank'));
       if (mounted) {
         setState(
-          () => error =
-              'Your UCT session changed. Close this page and sign in again.',
+          () => error = 'Your UCT sign-in ended or changed. Close this and sign in again.',
         );
       }
     }
@@ -161,11 +179,7 @@ class _OutlookWebPageState extends State<OutlookWebPage> {
   }
 
   Future<void> verify({bool manual = false}) async {
-    if (!connecting ||
-        !valid ||
-        checking ||
-        complete ||
-        host != 'uct.ombiel.co.uk') {
+    if (!connecting || !valid || checking || complete || host != _portalHost) {
       return;
     }
 
@@ -179,7 +193,9 @@ class _OutlookWebPageState extends State<OutlookWebPage> {
     } catch (_) {
       if (manual && valid) {
         setState(
-          () => error = 'Complete Microsoft sign-in and any requested mailbox permission, then retry. Outlook web is also available.',
+          () => error =
+              'Finish signing in and allow Ridge to read your mail, then try '
+              'again.',
         );
       }
     } finally {
@@ -194,44 +210,65 @@ class _OutlookWebPageState extends State<OutlookWebPage> {
     super.dispose();
   }
 
+  void reload() {
+    setState(() => error = null);
+    controller.reload();
+  }
+
   @override
-  Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(
-      title: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(connecting ? 'Connect Outlook' : 'Outlook web'),
-          Text(host, style: Theme.of(context).textTheme.bodySmall),
-        ],
-      ),
-      actions: [
-        IconButton(
-          tooltip: 'Reload',
-          onPressed: () => controller.reload(),
-          icon: const Icon(Icons.refresh),
-        ),
-      ],
+  Widget build(BuildContext context) => PrivateScreen(
+    // Only while a password can be typed. Reading mail can be captured.
+    active: connecting || isPasswordAddress(host),
+    child: SignInHelp(
+      account: RidgeAccount.outlook,
+      host: connecting ? loadedHost : null,
+      builder: _frame,
     ),
-    body: Column(
-      children: [
-        if (progress < 100) LinearProgressIndicator(value: progress / 100),
-        if (error != null)
-          Padding(padding: const EdgeInsets.all(12), child: Text(error!)),
-        Expanded(
-          child: valid
-              ? WebViewWidget(controller: controller)
-              : const Center(child: Text('Sign in to UCT again to continue.')),
-        ),
-        if (connecting)
-          SafeArea(
-            top: false,
-            child: TextButton(
-              onPressed: () => verify(manual: true),
-              child: const Text('Done connecting'),
+  );
+
+  Widget _frame(BuildContext context, Widget? help) => RidgeWebPage(
+    title: connecting ? 'Sign in to Outlook' : 'Outlook',
+    host: valid ? host : null,
+    progress: valid && progress < 100 ? progress / 100 : null,
+    onReload: valid ? reload : null,
+    bottom: !connecting || !valid
+        ? null
+        // Anywhere else there is nothing to continue with yet.
+        : loadedHost == _portalHost
+        ? RidgeButton(
+            label: 'Continue',
+            expand: true,
+            onPressed: () => verify(manual: true),
+          )
+        : help,
+    child: !valid
+        ? RidgeEmpty(
+            title: 'Sign in again',
+            message: error ?? 'Sign in to UCT again to continue.',
+            action: RidgeButton(
+              label: 'Close this page',
+              variant: RidgeButtonStyle.tonal,
+              onPressed: () => Navigator.maybePop(context),
             ),
+          )
+        : Column(
+            children: [
+              if (error case final message?)
+                Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: RidgeSpace.gutter,
+                    vertical: RidgeSpace.m,
+                  ),
+                  child: RidgeNote(
+                    message,
+                    tone: RidgeTone.caution,
+                    action: 'Try again',
+                    onAction: reload,
+                  ),
+                ),
+              Expanded(child: WebViewWidget(controller: controller)),
+            ],
           ),
-      ],
-    ),
   );
 }
 

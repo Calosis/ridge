@@ -1,17 +1,14 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
-import 'dart:ui' as ui;
 
 import 'package:ridge/api/mail/outlook_client.dart';
 import 'package:ridge/api/portal/student_portal.dart';
 import 'package:ridge/features/mail/mail_widgets.dart';
 import 'package:ridge/features/mail/outlook_page.dart';
 import 'package:ridge/theme/ridge_theme.dart';
+import 'package:ridge/ui/ridge_components.dart';
 import 'package:ridge/ui/ridge_skeleton.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:flutter/rendering.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -174,39 +171,7 @@ Future<void> settleIO(WidgetTester tester) async {
   await tester.pumpAndSettle();
 }
 
-Future<void> capture(WidgetTester tester, String name) async {
-  if (!const bool.fromEnvironment('RIDGE_SCREENSHOTS')) return;
-
-  await tester.runAsync(() async {
-    final boundary = tester.firstRenderObject<RenderRepaintBoundary>(
-      find.byType(RepaintBoundary),
-    );
-    final image = await boundary.toImage(pixelRatio: 2);
-    final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
-    await File('/tmp/ridge-inbox-$name.png')
-        .writeAsBytes(bytes!.buffer.asUint8List());
-    image.dispose();
-  });
-}
-
 void main() {
-  setUpAll(() async {
-    if (!const bool.fromEnvironment('RIDGE_SCREENSHOTS')) return;
-    for (final font in ['Geist', 'GeistMono', 'Fraunces']) {
-      final loader = FontLoader(font)
-        ..addFont(rootBundle.load('assets/fonts/$font.ttf'));
-      await loader.load();
-    }
-    for (final style in ['Regular', 'Fill', 'Duotone']) {
-      final loader = FontLoader('packages/phosphor_icons/Phosphor$style')
-        ..addFont(
-          rootBundle.load(
-            'packages/phosphor_icons/lib/fonts/${style == 'Regular' ? 'Phosphor' : 'Phosphor-$style'}.ttf',
-          ),
-        );
-      await loader.load();
-    }
-  });
   testWidgets(
     'Inbox matches the reference layout, filters real mail and saves flags',
     (tester) async {
@@ -226,7 +191,6 @@ void main() {
       expect(find.text('student@myuct.ac.za'), findsOneWidget);
       expect(find.byType(RidgeMailRow), findsWidgets);
       expect(find.byType(DropdownButton<String>), findsNothing);
-      await capture(tester, 'day');
       await tester.tap(find.text('Unread'));
       await settleIO(tester);
       expect(
@@ -242,15 +206,22 @@ void main() {
       expect(find.text('CSC2042S · Assignment feedback'), findsOneWidget);
       expect(find.text('Survey on support services at UCT'), findsNothing);
       final row = find.byType(RidgeMailRow).first;
+      // Letting go past the threshold is the action. There is no second tap.
       await tester.drag(row, const Offset(-240, 0));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Unflag'));
       await settleIO(tester);
       expect(
         fixture.requests.where((r) => r.method == 'PATCH').single.body,
         contains('notFlagged'),
       );
       expect(find.text('CSC2042S · Assignment feedback'), findsNothing);
+
+      await tester.tap(find.text('Undo'));
+      await settleIO(tester);
+      expect(
+        fixture.requests.where((r) => r.method == 'PATCH').last.body,
+        isNot(contains('notFlagged')),
+      );
+      expect(find.text('CSC2042S · Assignment feedback'), findsOneWidget);
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox());
       await fixture.dispose();
@@ -284,13 +255,11 @@ void main() {
         .opacity
         .value;
     expect(shown(), 0);
-    await capture(tester, 'entrance-000');
     var elapsed = 0;
     for (final step in [35, 35, 50, 80, 200, 200]) {
       await tester.pump(Duration(milliseconds: step));
       elapsed += step;
       if (elapsed == 35) expect(shown(), inExclusiveRange(0, 1));
-      await capture(tester, 'entrance-${elapsed.toString().padLeft(3, '0')}');
     }
     expect(shown(), 1);
     await tester.pumpAndSettle();
@@ -312,8 +281,7 @@ void main() {
       );
       await tester.pump(const Duration(milliseconds: 320));
       expect(find.byType(RidgeSkeleton), findsOneWidget);
-      await capture(tester, 'loading');
-      expect(find.text('Your UCT inbox'), findsOneWidget);
+      expect(find.text('Your UCT mail'), findsOneWidget);
       await tester.runAsync(() async {
         fixture.pendingIdentity!.complete(
           json({'mail': 'student@myuct.ac.za'}),
@@ -322,7 +290,8 @@ void main() {
       });
       await tester.pump();
       expect(find.text('student@myuct.ac.za'), findsOneWidget);
-      expect(find.text('Your UCT inbox'), findsOneWidget);
+      // The address says more, so it takes the place of the description.
+      expect(find.text('Your UCT mail'), findsNothing);
       await tester.runAsync(() async {
         fixture.pending!.complete(json({'value': fixture.rows}));
       });
@@ -355,7 +324,9 @@ void main() {
       await tester.tap(find.text('Refresh mail'));
       await settleIO(tester);
       expect(find.text('Survey on support services at UCT'), findsOneWidget);
-      expect(find.byType(MailSyncNote), findsOneWidget);
+      // The student asked, so there is an answer. The mail needs no warning.
+      expect(find.textContaining('Not updated.'), findsOneWidget);
+      expect(find.byType(RidgeNote), findsNothing);
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox());
       await fixture.dispose();
@@ -377,7 +348,6 @@ void main() {
       ),
     );
     await settleIO(tester);
-    await capture(tester, 'night');
     expect(tester.takeException(), isNull);
     tester.view.physicalSize = const Size(320, 700);
     await tester.pumpWidget(

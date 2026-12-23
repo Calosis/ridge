@@ -218,7 +218,7 @@ void main() {
         (await client.message('mail-1')).body,
         'A < B\n\nSecond paragraph',
       );
-      await client.markRead('mail-1');
+      await client.setRead('mail-1', true);
       expect(methods, ['GET', 'PATCH']);
       client.close();
       portal.dispose();
@@ -329,6 +329,9 @@ void main() {
   testWidgets('Native inbox opens mail, marks read and updates row on return', (
     tester,
   ) async {
+    tester.view.physicalSize = const Size(400, 860);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
     final portal = (await tester.runAsync(() async {
       final portal = makePortal();
       await portal.restore();
@@ -375,7 +378,8 @@ void main() {
       () => Future<void>.delayed(const Duration(milliseconds: 30)),
     );
     await tester.pumpAndSettle();
-    expect(find.text('A < B\n\nSecond paragraph'), findsOneWidget);
+    expect(find.text('A < B'), findsOneWidget);
+    expect(find.text('Second paragraph'), findsOneWidget);
     expect(patches, 1);
     await tester.pageBack();
     await tester.pumpAndSettle();

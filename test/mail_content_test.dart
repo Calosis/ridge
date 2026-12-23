@@ -13,6 +13,14 @@ import 'package:http/testing.dart';
 
 import 'outlook_test.dart' show makePortal, json, item;
 
+Future<RenderedMail> render(
+  String source, {
+  required Future<String?> Function(String) loadImage,
+  Map<String, String> inlineImages = const {},
+}) =>
+    prepareMailHtml(source)
+        .render(loadImage: loadImage, inlineImages: inlineImages);
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   final png = Uint8List.fromList([137, 80, 78, 71, 13, 10, 26, 10]);
@@ -81,7 +89,7 @@ void main() {
     'Word conditional images, VML and missing content IDs resolve',
     () async {
       final data = mailImageData('application/octet-stream', png)!;
-      final result = await renderMailHtml(
+      final result = await render(
         '<p>Signature</p><!--[if !vml]><img src="cid:Photo.png@exchange"><![endif]--><v:shape style="width:100pt"><v:imagedata src="cid:logo"></v:imagedata></v:shape>',
         loadImage: (_) async => null,
         inlineImages: {'photo.png': data, 'logo': data},
@@ -101,7 +109,7 @@ void main() {
     () async {
       final data = mailImageData('image/png', png)!;
       final loaded = <String>[];
-      final result = await renderMailHtml(
+      final result = await render(
         '<html><head><style>.hero{background-image:url(https://example.test/banner.png)}</style></head><body><table cellpadding="8"><tr><td style="color:red">Hello <b>student</b><img src="cid:logo%40uct" alt="Logo"><img src="https://example.test/photo.png"></td></tr></table><a href="https://uct.ac.za">UCT</a></body></html>',
         inlineImages: {'logo@uct': data},
         loadImage: (url) async {
@@ -127,7 +135,7 @@ void main() {
   test(
     'Email active content cannot execute or fetch resources in the WebView',
     () async {
-      final result = await renderMailHtml(
+      final result = await render(
         '''<head><base href="https://evil.test"><meta http-equiv="refresh" content="0;url=https://evil.test"><style>@import "https://evil.test/a.css";p{background:url(https://evil.test/a.png)}</style></head><body onload="alert(1)"><script>alert(1)</script><iframe src="https://evil.test"></iframe><form action="https://evil.test"><input></form><a href="javascript:alert(1)">Bad</a><img src="file:///etc/passwd" onerror="alert(1)" srcset="https://evil.test/a.png 2x"><p>Readable</p></body>''',
         loadImage: (_) async => null,
       );

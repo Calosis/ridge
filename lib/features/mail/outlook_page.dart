@@ -5,19 +5,35 @@ import 'package:phosphor_icons/phosphor_icons.dart';
 
 import '../../api/mail/outlook_client.dart';
 import '../../api/portal/student_portal.dart';
+import '../../core/campus_clock.dart';
+import '../../data/mail/mail_actions.dart';
+import '../../data/mail/mail_writing.dart';
 import '../../theme/ridge_theme.dart';
 import '../../ui/campus_landscape.dart';
 import '../../ui/ridge_components.dart';
 import '../../ui/ridge_navigation.dart';
 import '../../ui/ridge_select.dart';
 import '../student/student_login_page.dart';
+import 'compose/mail_compose.dart';
 import 'mail_date.dart';
+import 'mail_deeds.dart';
 import 'mail_detail_page.dart';
+import 'mail_folders.dart';
+import 'mail_glance.dart';
+import 'mail_list.dart';
+import 'mail_open_route.dart';
+import 'mail_reader.dart';
+import 'mail_search.dart';
+import 'mail_selection.dart';
+import 'mail_swipe.dart';
 import 'mail_widgets.dart';
 import 'outlook_web_page.dart';
 
 export 'mail_date.dart';
 export 'mail_detail_page.dart';
+
+/// One list the student can look at.
+typedef _View = ({String folder, MailFilter filter, String query});
 
 class OutlookPage extends StatefulWidget {
   const OutlookPage({super.key, required this.portal, this.client});
@@ -31,32 +47,91 @@ class OutlookPage extends StatefulWidget {
 
 class _OutlookPageState extends State<OutlookPage>
     with SingleTickerProviderStateMixin {
+  static const _gives = [
+    RidgeBenefit(
+      PhosphorIconsDuotone.envelopeOpen,
+      'Read and search all your mail',
+      RidgeHue.atlantic,
+    ),
+    RidgeBenefit(
+      PhosphorIconsDuotone.paperclip,
+      'Open the files people send you',
+      RidgeHue.kelp,
+    ),
+    RidgeBenefit(
+      PhosphorIconsDuotone.houseSimple,
+      'See on Home how much is unread',
+      RidgeHue.fynbos,
+    ),
+  ];
+
   late final AnimationController inboxReveal;
   late final inboxOpacity = inboxReveal.drive(
     CurveTween(curve: Curves.easeOutCubic),
   );
   late final OutlookClient client;
+  late final MailActions actions;
   late int generation;
   final search = TextEditingController();
   final searchFocus = FocusNode();
   final scroll = ScrollController();
-  Timer? focusTimer;
+  final folders = ValueNotifier(const MailFolders());
+
+  /// Lists already loaded in this session, so that going back to one is
+  /// instant. Each is still checked again when it is shown.
+  final kept = <_View, MailPage>{};
+
   List<MailMessage> messages = [];
-  List<MailFolder> folders = [];
-  final updating = <String>{};
-  String folder = 'inbox';
-  String query = '';
-  String address = '';
   String? next;
-  String? error;
-  String? folderError;
+  String folder = inboxFolder;
   MailFilter filter = MailFilter.all;
+  String query = '';
+
+  String? error;
+  String? moreError;
+  bool needsConnection = false;
+
+  /// Still finding out whether there is a UCT session.
+  bool starting = true;
   bool loading = true;
   bool more = false;
-  bool needsConnection = false;
+
+  /// The student asked for this refresh, so it says that it is happening.
+  bool refreshing = false;
+
+  /// [messages] are the ones Ridge already had that match, not yet the whole
+  /// answer from Outlook.
+  bool partial = false;
   bool searching = false;
   int request = 0;
-  int revision = 0;
+  int folderRequest = 0;
+
+  /// The two halves of an unread count that can be trusted: a loaded inbox and
+  /// a folder list that came back since. See [MailGlance].
+  List<MailMessage>? inboxMessages;
+  ({MailFolder? inbox})? freshInbox;
+
+  /// The messages being chosen, or null when none are.
+  Set<String>? chosen;
+
+  /// Where the student was before searching all mail.
+  String? searchedFrom;
+
+  /// Inside the list, where the pane next to it can be found.
+  final listKey = GlobalKey();
+
+  /// The open message, in the pane beside the list or on a page over it.
+  MailReader? reader;
+
+  /// Changes when the pane must start again with nothing in it.
+  int panes = 0;
+
+  _View get view => (folder: folder, filter: filter, query: query);
+
+  /// What is in the search field but has not been searched for yet.
+  String get typed => search.text.trim();
+
+  bool get narrowing => searching && typed.isNotEmpty && typed != query;
 
   @override
   void initState() {
@@ -64,44 +139,111 @@ class _OutlookPageState extends State<OutlookPage>
     inboxReveal = AnimationController(vsync: this, value: 1);
     client = widget.client ?? OutlookClient(portal: widget.portal);
     generation = widget.portal.generation;
-    widget.portal.addListener(sessionChanged);
+    final portal = widget.portal;
+    actions = MailActions(
+      client,
+      sync: sync,
+      onInboxUnread: (by) =>
+          MailGlance.writer(portal).changed(by, generation: portal.generation),
+    )..addListener(actionsChanged);
+    client.access.addListener(accessChanged);
+    portal.addListener(sessionChanged);
     scroll.addListener(onScroll);
     start();
   }
 
   void onScroll() {
-    if (scroll.hasClients &&
-        scroll.position.extentAfter < 280 &&
+    if (scroll.positions.length == 1 &&
+        scroll.position.extentAfter < 480 &&
         next != null &&
         !loading &&
         !more &&
-        error == null) {
+        !narrowing &&
+        error == null &&
+        moreError == null) {
       load(append: true);
     }
   }
 
+  void accessChanged() {
+    if (mounted) setState(() {});
+  }
+
+  /// Something was changed, or put back.
+  void actionsChanged() {
+    if (!mounted) return;
+    setState(
+      () => folders.value = folders.value.copyWith(all: actions.folders),
+    );
+  }
+
+  /// Not known yet whether there is a session. Once UCT has been asked and did
+  /// not answer, the page says that instead.
+  bool get waiting =>
+      !widget.portal.authenticated &&
+      !widget.portal.offline &&
+      (starting || widget.portal.session == StudentSession.unconfirmed);
+
   void sessionChanged() {
-    if (generation == widget.portal.generation) return;
+    if (generation == widget.portal.generation) {
+      // UCT did not answer, or has said that the session is over.
+      if (mounted) setState(() {});
+      return;
+    }
 
     generation = widget.portal.generation;
     request++;
+    folderRequest++;
     if (mounted) {
       setState(() {
         messages = [];
-        folders = [];
+        kept.clear();
+        chosen = null;
+        searchedFrom = null;
         next = null;
-        address = '';
         loading = false;
         more = false;
+        refreshing = false;
+        partial = false;
         error = null;
-        folderError = null;
-        updating.clear();
+        moreError = null;
+        needsConnection = false;
+        inboxMessages = null;
+        freshInbox = null;
         search.clear();
+        searching = false;
         query = '';
-        folder = 'inbox';
+        folder = inboxFolder;
         filter = MailFilter.all;
+        folders.value = const MailFolders();
+        // Beside the list it goes with the list. A page over the list stays,
+        // empty, to say what happened and offer the way back.
+        if (context.window.splits) {
+          dropReader();
+          panes++;
+        }
       });
+      // Signed in, or UCT has answered after all.
+      if (widget.portal.authenticated && !starting) load();
     }
+  }
+
+  /// Asks UCT again who is signed in. Mail follows by itself once it answers.
+  Future<void> reconnect() async {
+    setState(() => refreshing = true);
+    try {
+      await widget.portal.restore();
+    } catch (_) {
+      /* The page still says that there is no connection. */
+    }
+    if (mounted && !widget.portal.authenticated) {
+      setState(() => refreshing = false);
+    }
+  }
+
+  void dropReader() {
+    reader?.dispose();
+    reader = null;
   }
 
   Future<void> start() async {
@@ -111,6 +253,7 @@ class _OutlookPageState extends State<OutlookPage>
       /* Sign-in stays available. */
     }
     if (!mounted) return;
+    starting = false;
     if (widget.portal.authenticated) {
       await load();
     } else {
@@ -118,60 +261,81 @@ class _OutlookPageState extends State<OutlookPage>
     }
   }
 
-  Future<void> metadata() async {
-    final gen = generation;
-    Future<void> loadFolders() async {
-      try {
-        final result = await client.folders();
-        if (mounted && gen == generation) {
-          setState(() {
-            folders = result;
-            folderError = null;
-          });
-        }
-      } catch (_) {
-        if (mounted && gen == generation) {
-          setState(
-            () => folderError =
-                'Folders didn’t sync. You can still read this inbox.',
-          );
-        }
-      }
+  Future<void> loadFolders() async {
+    final gen = generation, serial = ++folderRequest;
+    bool current() => mounted && gen == generation && serial == folderRequest;
+    try {
+      final result = await actions.loadFolders();
+      if (!current()) return;
+      setState(
+        () => folders.value = folders.value.copyWith(
+          all: result,
+          error: () => null,
+        ),
+      );
+      // A change on its way is counted when Outlook accepts it. Counting it
+      // here as well would count it twice.
+      await actions.idle;
+      if (!current()) return;
+      freshInbox = (inbox: folders.value.inbox);
+      shareUnread(gen);
+    } catch (_) {
+      if (!current()) return;
+      setState(
+        () => folders.value = folders.value.copyWith(
+          error: () => 'Your folders didn’t load. You can still read this one.',
+        ),
+      );
     }
-
-    Future<void> loadIdentity() async {
-      try {
-        final identity = await client.identity();
-        if (mounted && gen == generation) {
-          setState(() => address = identity.address);
-        }
-      } catch (_) {
-        /* The mailbox address is optional. */
-      }
-    }
-
-    await Future.wait([loadFolders(), loadIdentity()]);
   }
 
-  Future<void> load({bool append = false, bool clear = false}) async {
+  Future<void> loadIdentity() async {
+    final gen = generation;
+    try {
+      final identity = await client.identity();
+      if (mounted && gen == generation) {
+        setState(
+          () =>
+              folders.value = folders.value.copyWith(address: identity.address),
+        );
+      }
+    } catch (_) {
+      /* The mailbox address is optional. */
+    }
+  }
+
+  void shareUnread(int gen) {
+    final fresh = freshInbox, loaded = inboxMessages;
+    if (fresh == null || loaded == null) return;
+
+    freshInbox = null;
+    MailGlance.writer(widget.portal)
+        .inboxLoaded(generation: gen, inbox: fresh.inbox, messages: loaded);
+  }
+
+  /// [asked] when the student is waiting for something newer. Only then is a
+  /// failure worth a word while there is mail to read.
+  Future<void> load({bool append = false, bool asked = false}) async {
     if (append && (more || loading || next == null)) return;
 
-    final serial = ++request, gen = generation;
+    final serial = ++request, gen = generation, shown = view;
     setState(() {
-      error = null;
-      needsConnection = false;
-      if (append) {
-        more = true;
-      } else {
+      moreError = null;
+      more = append;
+      if (!append) {
+        error = null;
+        needsConnection = false;
         loading = true;
-        if (clear) messages = [];
-        next = null;
+        freshInbox = null;
       }
     });
-    if (!append) metadata();
+    if (!append) {
+      loadFolders();
+      if (folders.value.address.isEmpty) loadIdentity();
+    }
     try {
       final result = await client.messages(
-        folder: folder == '*' ? null : folder,
+        folder: folder == allMail ? null : folder,
         search: query,
         nextLink: append ? next : null,
         filter: filter,
@@ -184,575 +348,913 @@ class _OutlookPageState extends State<OutlookPage>
         inboxReveal.forward(from: 0);
       }
       setState(() {
+        actions.settle(result.messages);
+        for (final fresh in result.messages) {
+          sync(fresh.id, read: fresh.isRead, flagged: fresh.isFlagged);
+        }
+        final known = {for (final m in messages) m.id};
         messages = append
             ? [
                 ...messages,
-                ...result.messages.where(
-                  (m) => !messages.any((old) => old.id == m.id),
-                ),
+                ...result.messages.where((m) => !known.contains(m.id)),
               ]
             : result.messages;
         next = result.nextLink;
-        if (!append) revision++;
+        partial = false;
+        kept[shown] = MailPage(messages, next);
       });
+      if (!append && shown.folder == inboxFolder) {
+        inboxMessages = result.messages;
+        shareUnread(gen);
+      }
     } catch (e) {
       if (mounted && serial == request && gen == generation) {
+        final message = troubleWords(e, who: 'Outlook');
         setState(() {
-          error = e is PortalException
-              ? e.message
-              : 'Your inbox didn’t sync. Try again when you’re connected.';
+          if (append) {
+            moreError = message;
+          } else {
+            error = message;
+          }
           needsConnection = e is MailConnectionRequired;
         });
+        if (asked && !needsConnection && !partial && visible.isNotEmpty) {
+          showRidgeTrouble(context, e, who: 'Outlook', onRetry: refresh);
+        }
       }
     } finally {
       if (mounted && serial == request && gen == generation) {
         setState(() {
           loading = false;
           more = false;
+          refreshing = false;
         });
       }
     }
   }
 
+  Future<void> refresh() {
+    setState(() => refreshing = true);
+    return load(asked: true);
+  }
+
+  /// Shows another list. What Ridge already has of it appears at once.
+  void show({String? folder, MailFilter? filter, String? query}) {
+    setState(() {
+      chosen = null;
+      this.folder = folder ?? this.folder;
+      this.filter = filter ?? this.filter;
+      this.query = query ?? this.query;
+      final page = kept[view];
+      partial = page == null;
+      messages =
+          page?.messages ??
+          kept[(folder: this.folder, filter: MailFilter.all, query: this.query)]
+              ?.messages ??
+          [];
+      next = page?.nextLink;
+    });
+    if (scroll.positions.length == 1 && scroll.offset > 0) scroll.jumpTo(0);
+    load();
+  }
+
   Future<void> connect() async {
     if (!widget.portal.authenticated) {
       await ridgePush<bool>(context, StudentLoginPage(portal: widget.portal));
-    } else {
-      await ridgePush<bool>(
+      return;
+    }
+    await ridgePush<bool>(
+      context,
+      OutlookWebPage(portal: widget.portal, connection: client),
+    );
+    if (mounted && widget.portal.authenticated) load();
+  }
+
+  /// Every copy of a message agrees on whether it is read and flagged.
+  void sync(String id, {bool? read, bool? flagged}) {
+    for (final message in [
+      ...messages,
+      for (final page in kept.values) ...page.messages,
+      ?reader?.row,
+    ]) {
+      if (message.id != id) continue;
+      message
+        ..isRead = read ?? message.isRead
+        ..isFlagged = flagged ?? message.isFlagged;
+    }
+    if (reader?.row.id == id) reader!.sync(read: read, flagged: flagged);
+  }
+
+  MailFolderKind get kind => folders.value.kind(folder);
+
+  /// Whether a row names who the message is for.
+  bool isOutgoing(MailMessage message) =>
+      kind == MailFolderKind.sent ||
+      kind == MailFolderKind.drafts ||
+      message.isDraft ||
+      folder == allMail &&
+          folders.value.address.isNotEmpty &&
+          message.senderAddress.toLowerCase() ==
+              folders.value.address.toLowerCase();
+
+  List<MailDeed> deeds(
+    Iterable<MailMessage> messages, {
+    MailFolderKind? kind,
+  }) =>
+      mailDeeds(messages, access: client.access.value, kind: kind ?? this.kind);
+
+  /// [context] is inside the list, where the pane next to it can be found.
+  Future<void> open(
+    BuildContext context,
+    MailMessage message,
+    Offset from,
+  ) async {
+    if (message.isDraft) return write(MailIntent.draft(message));
+    if (reader?.row.id == message.id) return;
+
+    final gen = generation, place = folder, kind = this.kind;
+    final outgoing = isOutgoing(message);
+    setState(() {
+      dropReader();
+      reader = MailReader(
+        client: client,
+        row: message,
+        outgoing: outgoing,
+        onLoaded: (loaded) {
+          if (!mounted || gen != generation) return;
+          final fresh = loaded.isRead && !message.isRead;
+          actions.settle([loaded]);
+          setState(
+            () => sync(
+              message.id,
+              read: loaded.isRead,
+              flagged: loaded.isFlagged,
+            ),
+          );
+          if (fresh) loadFolders();
+        },
+        onRead: () => actions.setRead([message], true, from: place).done,
+        deedsFor: () => deeds([message], kind: kind),
+        onDeed: (deed) => act(deed, [message], from: place),
+        onWrite: (kind, loaded) => write(switch (kind) {
+          MailReplyKind.reply => MailIntent.reply(loaded),
+          MailReplyKind.replyAll => MailIntent.replyAll(loaded),
+          MailReplyKind.forward => MailIntent.forward(loaded),
+        }),
+        onWeb: (url) => web(url: url),
+        hasOthers:
+            message.conversationId.isNotEmpty &&
+            messages.any(
+              (other) =>
+                  other.id != message.id &&
+                  other.conversationId == message.conversationId,
+            ),
+      );
+    });
+    final opened = reader!;
+    await RidgeListDetail.open(
+      context,
+      MailDetailPage(reader: opened),
+      id: message.id,
+      route: context.reduceMotion
+          ? null
+          : (builder) => MailRoute(
+              builder: builder,
+              center: from,
+              pigment: mailPersonPaint(
+                context,
+                mailPerson(message, outgoing: outgoing),
+              ).solid,
+            ),
+    );
+    if (mounted && reader == opened) setState(dropReader);
+  }
+
+  /// Does [deed] to [messages], which were listed in the folder [from].
+  Future<void> act(
+    MailDeed deed,
+    List<MailMessage> messages, {
+    required String from,
+  }) async {
+    final gen = generation;
+    if (messages.isEmpty) return;
+
+    MailFolder? to;
+    if (deed == MailDeed.move) {
+      to = await showMailMove(
         context,
-        OutlookWebPage(portal: widget.portal, connection: client),
+        count: messages.length,
+        from: from,
+        load: moveTargets,
+      );
+      if (to == null || !mounted || gen != generation) return;
+    }
+    final change = switch (deed) {
+      MailDeed.read => actions.setRead(messages, true, from: from),
+      MailDeed.unread => actions.setRead(messages, false, from: from),
+      MailDeed.flag => actions.setFlagged(messages, true, from: from),
+      MailDeed.unflag => actions.setFlagged(messages, false, from: from),
+      MailDeed.archive => actions.archive(messages, from: from),
+      MailDeed.delete => actions.delete(messages, from: from),
+      MailDeed.inbox => actions.move(
+        messages,
+        const MailFolder(id: inboxFolder, name: 'Inbox'),
+        from: from,
+      ),
+      MailDeed.move => actions.move(messages, to!, from: from),
+    };
+    setState(() => chosen = null);
+    // What left the folder is not read on. Unread again means "later".
+    final open = reader?.row.id;
+    final inside = listKey.currentContext;
+    if (open != null &&
+        inside != null &&
+        inside.mounted &&
+        change.count > 0 &&
+        (deed.moves || deed == MailDeed.unread) &&
+        messages.any((message) => message.id == open)) {
+      RidgeListDetail.close(inside, id: open);
+    }
+    follow(change, icon: deed.icon);
+  }
+
+  Future<List<MailFolder>> moveTargets() async {
+    final kinds = {for (final f in actions.folders) f.id: f.kind};
+    return [
+      for (final folder in await client.folderTree())
+        folder.copyWith(kind: kinds[folder.id]),
+    ];
+  }
+
+  /// Says what was done and offers to take it back. Says so too when Outlook
+  /// refuses, by when the messages are already back as they were.
+  void follow(MailChange change, {IconData? icon, bool quiet = false}) {
+    final gen = generation;
+    bool current() => mounted && gen == generation;
+    if (!quiet && change.count > 0) {
+      showRidgeToast(
+        context,
+        change.label,
+        icon: icon,
+        action: 'Undo',
+        onAction: () {
+          if (current()) follow(change.undo(), quiet: true);
+        },
       );
     }
-    if (mounted && widget.portal.authenticated) load(clear: true);
+    change.done.then((outcome) {
+      if (!mounted || !current()) return;
+      if (outcome.ok || outcome.message.isEmpty) return;
+      final retry = outcome.unsure ? null : outcome.retry;
+      showRidgeToast(
+        context,
+        outcome.message,
+        icon: PhosphorIconsFill.warningCircle,
+        action: outcome.notAllowed
+            ? 'Open in Outlook'
+            : retry != null
+            ? 'Try again'
+            : 'Refresh',
+        onAction: () {
+          if (!current()) return;
+          if (outcome.notAllowed) {
+            web();
+          } else if (retry != null) {
+            follow(retry(), quiet: true);
+          } else {
+            refresh();
+          }
+        },
+      );
+    });
   }
 
-  Future<void> open(MailMessage message) async {
+  /// Starts choosing with [message], or adds or removes it. Taking the last
+  /// one away ends it.
+  void pick(MailMessage message) => setState(() {
+    final next = {...?chosen};
+    if (!next.remove(message.id)) next.add(message.id);
+    chosen = next.isEmpty ? null : next;
+  });
+
+  void stopChoosing() => setState(() => chosen = null);
+
+  /// Always over the whole window: Outlook needs the room to write in.
+  void web({String? url}) =>
+      ridgePush<void>(context, OutlookWebPage(portal: widget.portal, url: url));
+
+  /// Writes in Ridge where the mailbox allows it, and in Outlook web where it
+  /// does not.
+  Future<void> write(MailIntent intent) async {
     final gen = generation;
-    final read = await ridgePush<bool>(
+    final result = await openMailCompose(
       context,
-      MailDetailPage(client: client, message: message),
+      client: client,
+      intent: intent,
+      onWeb: (url) => web(url: url),
+      loaded: {
+        for (final m in [
+          ...messages,
+          for (final page in kept.values) ...page.messages,
+        ])
+          m.id: m,
+      }.values.toList(),
+      me: folders.value.address,
     );
-    if (mounted && generation == gen && read == true) {
-      setState(() => message.isRead = true);
-      metadata();
-    }
+    if (result != null && mounted && gen == generation) load();
   }
 
-  Future<void> updateMessage(MailMessage message, {bool flag = false}) async {
-    if (updating.contains(message.id)) return;
-
-    final gen = generation;
-    setState(() => updating.add(message.id));
-    try {
-      if (flag) {
-        await client.setFlagged(message.id, !message.isFlagged);
-      } else {
-        await client.markRead(message.id);
-      }
-      if (!mounted || gen != generation) return;
-      setState(() {
-        if (flag) {
-          message.isFlagged = !message.isFlagged;
-        } else {
-          message.isRead = true;
-        }
-      });
-      if (!flag) {
-        metadata();
-      }
-    } catch (_) {
-      if (mounted && gen == generation) {
-        setState(
-          () => error = flag
-              ? 'That flag didn’t save. Please try again.'
-              : 'The message couldn’t be marked as read. Please try again.',
-        );
-      }
-    } finally {
-      if (mounted && gen == generation) {
-        setState(() => updating.remove(message.id));
-      }
-    }
+  void openSearch() {
+    setState(() => searching = true);
+    searchFocus.requestFocus();
   }
 
-  void web({bool compose = false}) => ridgePush(
-    context,
-    OutlookWebPage(
-      portal: widget.portal,
-      url: compose ? 'https://outlook.office.com/mail/deeplink/compose' : null,
-    ),
-  );
+  void closeSearch() {
+    searchFocus.unfocus();
+    search.clear();
+    setState(() => searching = false);
+    final back = searchedFrom;
+    searchedFrom = null;
+    if (query.isNotEmpty || back != null) show(query: '', folder: back);
+  }
 
-  void toggleSearch() {
-    focusTimer?.cancel();
-    setState(() => searching = !searching);
-    if (searching) {
-      focusTimer = Timer(const Duration(milliseconds: 320), () {
-        if (mounted) searchFocus.requestFocus();
-      });
+  void searchChanged(String value) {
+    if (value.trim().isEmpty && query.isNotEmpty) {
+      show(query: '');
     } else {
-      searchFocus.unfocus();
-      search.clear();
-      if (query.isNotEmpty) {
-        query = '';
-        load(clear: true);
-      }
+      setState(() {});
     }
   }
 
   void submitSearch() {
     searchFocus.unfocus();
-    query = search.text.trim();
-    load(clear: true);
-  }
-
-  String get folderLabel {
-    if (folder == 'inbox') return 'Inbox';
-    if (folder == '*') return 'All mail';
-
-    return folders.where((f) => f.id == folder).firstOrNull?.name ??
-        'Mail folder';
+    if (typed != query) show(query: typed);
   }
 
   Future<void> chooseFolder() async {
-    final selected = await showModalBottomSheet<String>(
-      context: context,
-      isScrollControlled: true,
-      builder: (context) => SafeArea(
-        child: ConstrainedBox(
-          constraints: BoxConstraints(
-            maxHeight: MediaQuery.sizeOf(context).height * .7,
-          ),
-          child: SingleChildScrollView(
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(0, 0, 0, 20),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
-                    child: Align(
-                      alignment: Alignment.centerLeft,
-                      child: Text('Your folders', style: RidgeType.display(28)),
-                    ),
-                  ),
-                  for (final f in [
-                    const MailFolder(id: 'inbox', name: 'Inbox'),
-                    const MailFolder(id: '*', name: 'All mail'),
-                    ...folders.where((f) => f.id != 'inbox' && f.id != '*'),
-                  ])
-                    ListTile(
-                      leading: Icon(
-                        PhosphorIconsRegular.folder,
-                        color: context.rc.atlantic,
-                      ),
-                      title: Text(f.name),
-                      trailing: f.id == folder
-                          ? const Icon(PhosphorIconsRegular.check)
-                          : f.unread > 0
-                          ? Text(
-                              '${f.unread}',
-                              style: RidgeType.mono(color: context.rc.ink2),
-                            )
-                          : null,
-                      onTap: () => Navigator.pop(context, f.id),
-                    ),
-                ],
-              ),
-            ),
-          ),
-        ),
-      ),
+    final selected = await showMailFolders(
+      context,
+      folders: folders,
+      selected: folder,
+      onRetry: loadFolders,
     );
     if (!mounted || selected == null || selected == folder) return;
 
-    setState(() => folder = selected);
-    load(clear: true);
+    show(folder: selected);
+  }
+
+  List<MailMessage> get visible {
+    final words = narrowing
+        ? typed.toLowerCase().split(RegExp(r'\s+'))
+        : const <String>[];
+    return [
+      for (final m in messages)
+        // The open message keeps its row until it is closed.
+        if (actions.shows(m, folder) &&
+            (filter.matches(m) || m.id == reader?.row.id) &&
+            words.every(
+              '${m.sender} ${m.senderAddress} ${m.subject} ${m.preview}'
+                  .toLowerCase()
+                  .contains,
+            ))
+          m,
+    ];
   }
 
   @override
   void dispose() {
     request++;
-    focusTimer?.cancel();
     widget.portal.removeListener(sessionChanged);
+    client.access.removeListener(accessChanged);
+    // What was asked for still reaches Outlook after leaving Mail.
+    if (widget.client == null) actions.idle.whenComplete(client.close);
+    actions.dispose();
     search.dispose();
     searchFocus.dispose();
     scroll.dispose();
+    folders.dispose();
+    reader?.dispose();
     inboxReveal.dispose();
-    if (widget.client == null) client.close();
     super.dispose();
+  }
+
+  Widget box(
+    BuildContext context,
+    Widget child, {
+    double top = 0,
+    double bottom = 0,
+  }) => SliverPadding(
+    padding: ridgeGutters(context).copyWith(top: top, bottom: bottom),
+    sliver: SliverToBoxAdapter(child: child),
+  );
+
+  Widget empty({
+    required String title,
+    required String message,
+    Widget? action,
+  }) => SliverToBoxAdapter(
+    child: RidgeEntrance(
+      replay: (view, title),
+      child: RidgeEmpty(title: title, message: message, action: action),
+    ),
+  );
+
+  Widget webLink() => RidgeButton(
+    label: 'Open in Outlook',
+    variant: RidgeButtonStyle.quiet,
+    small: true,
+    onPressed: web,
+  );
+
+  Widget row(BuildContext context, MailMessage message) {
+    final can = deeds([message]);
+    final c = context.rc;
+    MailSwipeAction? swipe(List<MailDeed> wanted) {
+      final deed = wanted.where(can.contains).firstOrNull;
+      if (deed == null) return null;
+      return MailSwipeAction(
+        label: deed.short,
+        icon: deed.icon,
+        paint: switch (deed) {
+          MailDeed.flag || MailDeed.unflag => c.paint(RidgeHue.disa),
+          MailDeed.archive || MailDeed.inbox => c.paint(RidgeHue.fynbos),
+          MailDeed.delete => c.paint(RidgeHue.protea),
+          _ => c.paint(RidgeHue.atlantic),
+        },
+        onTrigger: () => act(deed, [message], from: folder),
+      );
+    }
+
+    final flag = can
+        .where((d) => d == MailDeed.flag || d == MailDeed.unflag)
+        .firstOrNull;
+    return RidgeMailRow(
+      key: ValueKey(message.id),
+      message: message,
+      when: mailRowTime(
+        message.received ?? message.sent,
+        ClockScope.now(context),
+      ),
+      selected: RidgeListDetail.selected(context) == message.id,
+      outgoing: isOutgoing(message),
+      picked: chosen?.contains(message.id),
+      onPick: can.isEmpty ? null : () => pick(message),
+      onOpen: (from) => open(context, message, from),
+      right: swipe(const [MailDeed.read, MailDeed.unread]),
+      left: swipe(
+        folder == allMail || kind == MailFolderKind.sent
+            ? const [MailDeed.flag, MailDeed.unflag]
+            : const [
+                MailDeed.archive,
+                MailDeed.inbox,
+                MailDeed.delete,
+                MailDeed.flag,
+                MailDeed.unflag,
+              ],
+      ),
+      onFlag: flag == null ? null : () => act(flag, [message], from: folder),
+    );
+  }
+
+  /// The list, or the honest reason there is none.
+  Widget content(BuildContext context, List<MailMessage> visible) {
+    final place = folders.value.label(folder);
+    if (visible.isNotEmpty) {
+      return SliverFadeTransition(
+        opacity: inboxOpacity,
+        sliver: MailList(
+          messages: visible,
+          now: ClockScope.now(context),
+          builder: row,
+        ),
+      );
+    }
+    if (loading) return const SliverToBoxAdapter(child: MailSkeleton());
+    if (narrowing) return const SliverToBoxAdapter();
+    if (error case final message?) {
+      return needsConnection
+          ? box(
+              context,
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  RidgeSignIn(
+                    account: RidgeAccount.outlook,
+                    signedIn: true,
+                    scene: DeskScene.mail,
+                    gives: _gives,
+                    title: 'One more step for your mail',
+                    message: 'Allow Ridge to open your UCT mailbox.',
+                    onSignIn: connect,
+                  ),
+                  webLink(),
+                ],
+              ),
+              top: RidgeSpace.l,
+            )
+          : empty(
+              title: '$place didn’t load',
+              message: message,
+              action: Column(
+                children: [
+                  RidgeButton(label: 'Try again', onPressed: load),
+                  const SizedBox(height: RidgeSpace.s),
+                  webLink(),
+                ],
+              ),
+            );
+    }
+    // Another page is waiting, so "none" would be a guess.
+    if (next != null) {
+      return empty(
+        title: 'Nothing in the newest mail',
+        message: 'Load more to check older mail.',
+        action: more
+            ? const RidgeLoader()
+            : RidgeButton(
+                label: 'Load more',
+                variant: RidgeButtonStyle.tonal,
+                onPressed: () => load(append: true),
+              ),
+      );
+    }
+    if (query.isNotEmpty) {
+      return empty(
+        title: 'No mail matches “$query”',
+        message: switch (filter) {
+          MailFilter.all => 'Try a sender, a subject or fewer words.',
+          MailFilter.unread => 'Only unread mail in $place was searched.',
+          MailFilter.flagged => 'Only flagged mail in $place was searched.',
+          MailFilter.attachments =>
+            'Only mail with files in $place was searched.',
+        },
+        action: filter != MailFilter.all
+            ? RidgeButton(
+                label: 'Search all of $place',
+                variant: RidgeButtonStyle.tonal,
+                onPressed: () => show(filter: MailFilter.all),
+              )
+            : folder != allMail
+            ? RidgeButton(
+                label: 'Search all mail',
+                variant: RidgeButtonStyle.tonal,
+                onPressed: () {
+                  searchedFrom ??= folder;
+                  show(folder: allMail);
+                },
+              )
+            : null,
+      );
+    }
+    return switch (filter) {
+      MailFilter.unread => empty(
+        title: 'Nothing unread',
+        message: 'You have read everything in $place.',
+      ),
+      MailFilter.flagged => empty(
+        title: 'No flagged mail',
+        message: 'Tap the flag on a message to find it here later.',
+      ),
+      MailFilter.attachments => empty(
+        title: 'No mail with files',
+        message: 'Messages with a file show up here.',
+      ),
+      MailFilter.all => empty(
+        title: 'Nothing in $place',
+        message: switch (kind) {
+          MailFolderKind.drafts =>
+            'Messages you haven’t sent yet are kept here.',
+          MailFolderKind.sent => 'Messages you send show up here.',
+          MailFolderKind.archive =>
+            'Archive a message to keep it out of your inbox.',
+          MailFolderKind.deleted => 'Messages you delete are kept here first.',
+          MailFolderKind.inbox =>
+            'New messages show up here. Pull down to check again.',
+          _ => 'Messages in this folder show up here.',
+        },
+      ),
+    };
   }
 
   @override
   Widget build(BuildContext context) {
-    final c = context.rc, signedIn = widget.portal.authenticated;
-    final visible = messages
-        .where(
-          (m) => switch (filter) {
-            MailFilter.all => true,
-            MailFilter.unread => !m.isRead,
-            MailFilter.flagged => m.isFlagged,
-          },
-        )
-        .toList();
-    return Scaffold(
-      body: RefreshIndicator.noSpinner(
-        onRefresh: () => load(),
-        child: CustomScrollView(
-          controller: scroll,
-          physics: const BouncingScrollPhysics(
-            parent: AlwaysScrollableScrollPhysics(),
-          ),
-          slivers: [
-            SliverAppBar(
-              pinned: true,
-              expandedHeight: 164,
-              automaticallyImplyLeading: false,
-              leading: Padding(
-                padding: const EdgeInsets.all(4),
-                child: RidgeRoundButton(
-                  icon: PhosphorIconsRegular.arrowLeft,
-                  label: 'Back',
-                  onTap: () => Navigator.maybePop(context),
-                  background: c.surface,
-                ),
-              ),
-              actions: [
-                RidgeRoundButton(
-                  icon: PhosphorIconsRegular.magnifyingGlass,
-                  label: searching ? 'Close mail search' : 'Search mail',
-                  onTap: toggleSearch,
-                  background: c.surface,
-                ),
-                const SizedBox(width: 6),
-                RidgeRoundButton(
-                  icon: PhosphorIconsRegular.notePencil,
-                  label: 'Compose',
-                  onTap: signedIn ? () => web(compose: true) : connect,
-                  background: c.surface,
-                ),
-                RidgeActionMenu<String>(
-                  label: 'Mail options',
-                  icon: PhosphorIconsRegular.dotsThree,
-                  onSelected: (v) {
-                    if (v == 'refresh') load();
-                    if (v == 'web') web();
-                  },
-                  options: [
-                    const RidgeOption(
-                      'refresh',
-                      'Refresh mail',
-                      icon: Icons.refresh_rounded,
-                    ),
-                    if (signedIn)
-                      const RidgeOption(
-                        'web',
-                        'Outlook web',
-                        icon: Icons.open_in_new_rounded,
-                      ),
-                  ],
-                ),
-                const SizedBox(width: 4),
-              ],
-              flexibleSpace: LayoutBuilder(
-                builder: (context, box) {
-                  final collapsed =
-                      box.maxHeight < MediaQuery.paddingOf(context).top + 94;
-                  return FlexibleSpaceBar(
-                    titlePadding: EdgeInsets.only(
-                      left: collapsed ? 60 : 20,
-                      bottom: collapsed ? 16 : 18,
-                      right: collapsed ? 174 : 20,
-                    ),
-                    expandedTitleScale: 1,
-                    title: RidgeEntrance(
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            'Mail',
-                            style: collapsed
-                                ? TextStyle(
-                                    fontSize: 17,
-                                    fontWeight: FontWeight.w600,
-                                    color: c.ink,
-                                  )
-                                : RidgeType.display(34, color: c.ink),
-                          ),
-                          if (!collapsed) ...[
-                            const SizedBox(height: 7),
-                            AnimatedSwitcher(
-                              key: ValueKey(generation),
-                              duration: context.reduceMotion
-                                  ? RidgeMotion.quick
-                                  : RidgeMotion.standard,
-                              switchInCurve: Curves.easeOutCubic,
-                              layoutBuilder: (current, previous) => Stack(
-                                alignment: AlignmentDirectional.centerStart,
-                                children: [...previous, ?current],
-                              ),
-                              child: Text(
-                                address.isEmpty ? 'Your UCT inbox' : address,
-                                key: ValueKey(address),
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  fontSize: 14,
-                                  fontWeight: FontWeight.w400,
-                                  color: c.ink2,
-                                ),
-                              ),
-                            ),
-                          ],
-                        ],
-                      ),
-                    ),
-                  );
-                },
-              ),
+    // Without mail there is nothing to open beside it.
+    final alone =
+        reader == null &&
+        (!widget.portal.authenticated && !waiting ||
+            needsConnection && messages.isEmpty);
+    final list = Builder(key: listKey, builder: inbox);
+    return PopScope(
+      canPop: !searching && chosen == null,
+      onPopInvokedWithResult: (didPop, _) {
+        if (didPop) {
+          // Undo needs this page.
+          ScaffoldMessenger.maybeOf(context)?.hideCurrentSnackBar();
+        } else if (reader == null) {
+          // One step at a time: an open message closes first, then choosing
+          // ends, then the search does.
+          chosen != null ? stopChoosing() : closeSearch();
+        }
+      },
+      child: alone
+          ? list
+          : RidgeListDetail(
+              // Nothing from one account stays open beside the next.
+              key: ValueKey(panes),
+              list: list,
+              placeholder: const _NothingOpen(),
             ),
-            SliverToBoxAdapter(
-              child: AnimatedSize(
-                duration: context.reduceMotion
-                    ? Duration.zero
-                    : RidgeMotion.standard,
-                curve: RidgeMotion.enter,
-                alignment: Alignment.topCenter,
-                child: searching
-                    ? Padding(
-                        padding: const EdgeInsets.fromLTRB(20, 8, 20, 12),
-                        child: TextField(
-                          controller: search,
-                          focusNode: searchFocus,
-                          textInputAction: TextInputAction.search,
-                          onSubmitted: (_) => submitSearch(),
-                          decoration: InputDecoration(
-                            hintText: 'Search your mail',
-                            prefixIcon: const Icon(
-                              PhosphorIconsRegular.magnifyingGlass,
-                            ),
-                            suffixIcon: IconButton(
-                              tooltip: 'Search',
-                              onPressed: submitSearch,
-                              icon: const Icon(
-                                PhosphorIconsRegular.arrowRight,
-                                size: 18,
-                              ),
-                            ),
-                          ),
-                        ),
-                      )
-                    : const SizedBox(width: double.infinity),
-              ),
-            ),
-            if (signedIn)
-              SliverToBoxAdapter(
-                child: RidgeEntrance(
-                  order: 1,
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Padding(
-                        padding: const EdgeInsets.fromLTRB(20, 8, 20, 0),
-                        child: SingleChildScrollView(
-                          scrollDirection: Axis.horizontal,
-                          child: Row(
-                            children: [
-                              for (final f in MailFilter.values)
-                                Padding(
-                                  padding: const EdgeInsets.only(right: 8),
-                                  child: RidgeChip(
-                                    switch (f) {
-                                      MailFilter.all => 'All',
-                                      MailFilter.unread => 'Unread',
-                                      MailFilter.flagged => 'Flagged',
-                                    },
-                                    selected: f == filter,
-                                    onSelected: () {
-                                      if (f == filter) return;
-                                      setState(() => filter = f);
-                                      load(clear: true);
-                                    },
-                                  ),
-                                ),
-                            ],
-                          ),
-                        ),
-                      ),
-                      Padding(
-                        padding: const EdgeInsets.fromLTRB(20, 12, 16, 2),
-                        child: Row(
-                          children: [
-                            RidgePress(
-                              label: 'Choose mail folder',
-                              onTap: chooseFolder,
-                              child: Padding(
-                                padding: const EdgeInsets.symmetric(
-                                  vertical: 8,
-                                ),
-                                child: Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    Icon(
-                                      PhosphorIconsRegular.tray,
-                                      size: 16,
-                                      color: c.ink2,
-                                    ),
-                                    const SizedBox(width: 6),
-                                    Text(
-                                      folderLabel,
-                                      style: TextStyle(
-                                        fontSize: 12.5,
-                                        color: c.ink2,
-                                      ),
-                                    ),
-                                    const SizedBox(width: 5),
-                                    Icon(
-                                      PhosphorIconsRegular.caretDown,
-                                      size: 12,
-                                      color: c.ink3,
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ),
-                            const Spacer(),
-                            if (query.isNotEmpty)
-                              Flexible(
-                                child: Text(
-                                  'Results for “$query”',
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(fontSize: 12, color: c.ink3),
-                                ),
-                              ),
-                          ],
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            if (loading && messages.isNotEmpty || more)
-              const SliverToBoxAdapter(
-                child: Padding(
-                  padding: EdgeInsets.symmetric(vertical: 8),
-                  child: Center(child: RidgeLoader()),
-                ),
-              ),
-            if (error != null || folderError != null)
-              SliverToBoxAdapter(
-                child: RidgeEntrance(
-                  child: MailSyncNote(
-                    message: error ?? folderError!,
-                    onRetry: needsConnection
-                        ? connect
-                        : error != null
-                        ? () {
-                            load(append: messages.isNotEmpty && next != null);
-                          }
-                        : metadata,
-                  ),
-                ),
-              ),
-            if (needsConnection)
-              SliverToBoxAdapter(
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(20, 12, 20, 0),
-                  child: Wrap(
-                    spacing: 12,
-                    children: [
-                      RidgeButton(label: 'Connect Outlook', onPressed: connect),
-                      TextButton(
-                        onPressed: () => web(),
-                        child: const Text('Use Outlook web'),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            if (!signedIn)
-              SliverToBoxAdapter(
-                child: RidgeEntrance(
-                  order: 1,
-                  child: RidgeEmpty(
-                    title: 'Your campus, connected.',
-                    message: 'Use your UCT Microsoft account to view mail.',
-                    action: RidgeButton(
-                      label: 'Sign in with UCT',
-                      icon: PhosphorIconsRegular.arrowRight,
-                      onPressed: connect,
-                    ),
-                  ),
-                ),
-              )
-            else if (loading && messages.isEmpty)
-              const SliverToBoxAdapter(child: MailSkeleton())
-            else if (visible.isEmpty)
-              SliverToBoxAdapter(
-                child: RidgeEntrance(
-                  replay: '$filter$query$revision',
-                  child: RidgeEmpty(
-                    title: error != null
-                        ? 'Let’s try that again.'
-                        : switch (filter) {
-                            MailFilter.unread => 'All caught up.',
-                            MailFilter.flagged =>
-                              'Keep the important ones close.',
-                            MailFilter.all =>
-                              query.isEmpty
-                                  ? 'A little quiet here.'
-                                  : 'No matching mail.',
-                          },
-                    message: error != null
-                        ? 'Your mailbox is not available yet. Retry or open Outlook web.'
-                        : switch (filter) {
-                            MailFilter.unread =>
-                              'No unread messages in this view.',
-                            MailFilter.flagged =>
-                              'Swipe left on a message to flag it for later.',
-                            MailFilter.all =>
-                              query.isEmpty
-                                  ? 'New messages will appear here. Pull down to check again.'
-                                  : 'Try a sender, subject, or a different search.',
-                          },
-                  ),
-                ),
-              )
-            else
-              SliverFadeTransition(
-                opacity: inboxOpacity,
-                sliver: SliverList.builder(
-                  itemCount: visible.length,
-                  itemBuilder: (context, i) {
-                    final message = visible[i];
-                    return RidgeMailRow(
-                      key: ValueKey(message.id),
-                      message: message,
-                      when: mailDate(message.received, compact: true),
-                      updating: updating.contains(message.id),
-                      onOpen: () => open(message),
-                      onRead: () => updateMessage(message),
-                      onFlag: () => updateMessage(message, flag: true),
-                    );
-                  },
-                ),
-              ),
-            if (next != null && !loading && !more)
-              SliverToBoxAdapter(
-                child: Padding(
-                  padding: const EdgeInsets.all(16),
-                  child: TextButton(
-                    onPressed: () => load(append: true),
-                    child: const Text('Load more'),
-                  ),
-                ),
-              ),
-            const SliverToBoxAdapter(child: SizedBox(height: 40)),
-          ],
-        ),
-      ),
     );
   }
+
+  /// Everything about the list. [context] is its pane, not the window.
+  Widget inbox(BuildContext context) {
+    final signedIn = widget.portal.authenticated;
+    final offline = widget.portal.offline;
+    final place = folders.value.label(folder);
+    final visible = this.visible;
+    final unread = query.isEmpty ? folders.value.byId(folder)?.unread ?? 0 : 0;
+    final choosing = chosen != null;
+    // Nothing to filter or search until Outlook is connected.
+    final connected = signedIn && !(needsConnection && messages.isEmpty);
+    final picked = [
+      for (final message in visible)
+        if (chosen?.contains(message.id) ?? false) message,
+    ];
+    return Stack(
+      children: [
+        RidgePage(
+          // Choosing changes the title, not where the list has scrolled to.
+          scrollKey: 'mail',
+          title: choosing
+              ? picked.isEmpty
+                    ? 'Select messages'
+                    : '${picked.length} selected'
+              : connected || waiting
+              ? place
+              : 'Mail',
+          close: choosing,
+          subtitle: context.window.short
+              ? null
+              // The same height, so the list stays where it is.
+              : choosing
+              ? 'Tap messages to add or remove them'
+              // The sign-in below says it already.
+              : !waiting && !offline && !signedIn
+              ? null
+              : folders.value.address.isEmpty
+              ? 'Your UCT mail'
+              : folders.value.address,
+          onTitleTap: connected && !choosing ? chooseFolder : null,
+          titleTapLabel: '$place, change folder',
+          controller: scroll,
+          // Leaves Mail, also when a message is open beside the list.
+          onBack: choosing
+              ? stopChoosing
+              : searching
+              ? closeSearch
+              : () => Navigator.pop(context),
+          bottomBar: MailBottomBar(
+            child: !choosing
+                ? null
+                : MailSelectionBar(
+                    actions: [
+                      for (final deed in deeds(picked))
+                        (
+                          icon: deed.icon,
+                          label: deed.short,
+                          onTap: picked.isEmpty
+                              ? null
+                              : () => act(deed, picked, from: folder),
+                        ),
+                    ],
+                  ),
+          ),
+          onRefresh: signedIn
+              ? () => load(asked: true)
+              : offline
+              ? reconnect
+              : null,
+          refreshing: refreshing,
+          refreshLabel: offline ? 'Trying to reach UCT' : 'Checking for mail',
+          pinned: connected || waiting
+              ? RidgeChipBar<MailFilter>(
+                  value: filter,
+                  values: const {
+                    MailFilter.all: 'All',
+                    MailFilter.unread: 'Unread',
+                    MailFilter.flagged: 'Flagged',
+                    MailFilter.attachments: 'With files',
+                  },
+                  counts: {if (unread > 0) MailFilter.unread: unread},
+                  onChanged: (value) {
+                    if (signedIn && value != filter) show(filter: value);
+                  },
+                )
+              : null,
+          actions: [
+            if (choosing)
+              RidgeRoundButton(
+                icon: PhosphorIconsRegular.checks,
+                label: 'Select all shown',
+                onTap: () => setState(
+                  () => chosen = {for (final message in visible) message.id},
+                ),
+              )
+            else if (signedIn)
+              for (final action in [
+                if (connected) ...[
+                  RidgeRoundButton(
+                    icon: PhosphorIconsRegular.magnifyingGlass,
+                    label: 'Search mail',
+                    onTap: openSearch,
+                  ),
+                  RidgeRoundButton(
+                    icon: PhosphorIconsRegular.notePencil,
+                    label: 'Compose',
+                    onTap: () => write(const MailIntent.write()),
+                  ),
+                ],
+                RidgeActionMenu<VoidCallback>(
+                  label: 'Mail options',
+                  onSelected: (run) => run(),
+                  options: [
+                    if (visible.isNotEmpty && deeds(const []).isNotEmpty)
+                      RidgeOption(
+                        () => setState(() => chosen = {}),
+                        'Select messages',
+                        icon: PhosphorIconsRegular.checkCircle,
+                      ),
+                    RidgeOption(
+                      refresh,
+                      'Refresh mail',
+                      icon: PhosphorIconsRegular.arrowClockwise,
+                    ),
+                    RidgeOption(
+                      web,
+                      'Open in Outlook',
+                      icon: PhosphorIconsRegular.globe,
+                    ),
+                    RidgeOption(
+                      () => showMailAccess(context, client),
+                      'What Ridge can do here',
+                      icon: PhosphorIconsRegular.info,
+                    ),
+                  ],
+                ),
+              ])
+                // The search field covers these.
+                ExcludeFocus(
+                  excluding: searching,
+                  child: ExcludeSemantics(excluding: searching, child: action),
+                ),
+          ],
+          slivers: [
+            if (waiting)
+              const SliverToBoxAdapter(child: MailSkeleton())
+            else if (offline)
+              box(
+                context,
+                RidgeOfflineNote(
+                  waiting: 'Your mail',
+                  onRetry: refreshing ? null : reconnect,
+                ),
+                top: RidgeSpace.l,
+              )
+            else if (!signedIn)
+              box(
+                context,
+                RidgeSignIn(
+                  title: 'Your UCT mail',
+                  scene: DeskScene.mail,
+                  gives: _gives,
+                  message: widget.portal.session == StudentSession.ended
+                      ? 'Sign in again to see your mail.'
+                      : null,
+                  ended: widget.portal.session == StudentSession.ended,
+                  onSignIn: connect,
+                ),
+                top: RidgeSpace.l,
+              )
+            else ...[
+              if (narrowing)
+                box(
+                  context,
+                  _SearchEverywhere(
+                    label: 'Search all of $place for “$typed”',
+                    onTap: submitSearch,
+                  ),
+                  top: RidgeSpace.s,
+                ),
+              // What Ridge had already may not be everything that belongs here.
+              if (error != null &&
+                  visible.isNotEmpty &&
+                  (partial || needsConnection))
+                box(
+                  context,
+                  RidgeNote(
+                    error!,
+                    title: partial ? 'There may be more' : null,
+                    action: needsConnection
+                        ? 'Sign in to Outlook'
+                        : 'Try again',
+                    onAction: needsConnection ? connect : load,
+                  ),
+                  top: RidgeSpace.s,
+                  bottom: RidgeSpace.s,
+                ),
+              content(context, visible),
+              if (visible.isNotEmpty && !narrowing) ...[
+                if (more || loading && partial)
+                  box(
+                    context,
+                    Semantics(
+                      label: 'Loading more mail',
+                      child: const Center(child: RidgeLoader()),
+                    ),
+                    top: RidgeSpace.xl,
+                    bottom: RidgeSpace.l,
+                  )
+                else if (moreError case final message?)
+                  box(
+                    context,
+                    RidgeNote(
+                      message,
+                      title: 'Older mail didn’t load',
+                      action: needsConnection
+                          ? 'Sign in to Outlook'
+                          : 'Try again',
+                      onAction: needsConnection
+                          ? connect
+                          : () => load(append: true),
+                    ),
+                    top: RidgeSpace.l,
+                  )
+                else if (next != null && !loading)
+                  box(
+                    context,
+                    Center(
+                      child: RidgeButton(
+                        label: 'Load more',
+                        variant: RidgeButtonStyle.quiet,
+                        onPressed: () => load(append: true),
+                      ),
+                    ),
+                    top: RidgeSpace.s,
+                  ),
+              ],
+            ],
+            if (!choosing) const MailBottomRoom(),
+          ],
+        ),
+        MailSearchBar(
+          open: searching && !choosing,
+          hint: 'Search ${place == 'All mail' ? 'all mail' : place}',
+          controller: search,
+          focusNode: searchFocus,
+          onChanged: searchChanged,
+          onSubmitted: (_) => submitSearch(),
+          onClose: closeSearch,
+        ),
+      ],
+    );
+  }
+}
+
+/// The empty side of a tablet.
+class _NothingOpen extends StatelessWidget {
+  const _NothingOpen();
+
+  @override
+  Widget build(BuildContext context) => const Scaffold(
+    body: Center(
+      child: SingleChildScrollView(
+        child: RidgeEmpty(
+          title: 'Choose a message',
+          message: 'It opens here, beside your mail.',
+        ),
+      ),
+    ),
+  );
+}
+
+/// While typing, the list narrows to what is loaded. This asks Outlook for the
+/// rest.
+class _SearchEverywhere extends StatelessWidget {
+  const _SearchEverywhere({required this.label, required this.onTap});
+
+  final String label;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) => RidgeGroup(
+    children: [
+      RidgeRow(
+        icon: PhosphorIconsRegular.magnifyingGlass,
+        color: context.rc.link,
+        title: label,
+        onTap: onTap,
+      ),
+    ],
+  );
 }

@@ -10,9 +10,20 @@ import '../../ui/common.dart';
 /// An inert email document: scripts are disabled and all images are embedded.
 /// It has no Graph credentials, JavaScript channel or access to the login DOM.
 class MailHtmlView extends StatefulWidget {
-  const MailHtmlView({super.key, required this.document});
+  const MailHtmlView({
+    super.key,
+    required this.document,
+    required this.paper,
+    this.onScroll,
+  });
 
   final String document;
+
+  /// Shows before the document does, and past its ends.
+  final Color paper;
+
+  /// How far down the message the reader is, in logical pixels.
+  final ValueChanged<double>? onScroll;
 
   @override
   State<MailHtmlView> createState() => _MailHtmlViewState();
@@ -33,8 +44,9 @@ class _MailHtmlViewState extends State<MailHtmlView> {
     super.initState();
     controller = WebViewController()
       ..setJavaScriptMode(JavaScriptMode.disabled)
-      ..setBackgroundColor(Colors.white)
+      ..setBackgroundColor(widget.paper)
       ..enableZoom(true)
+      ..setOnScrollPositionChange((change) => widget.onScroll?.call(change.y))
       ..setNavigationDelegate(
         NavigationDelegate(
           onPageFinished: (_) {
@@ -70,6 +82,9 @@ class _MailHtmlViewState extends State<MailHtmlView> {
   @override
   void didUpdateWidget(covariant MailHtmlView oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (widget.paper != oldWidget.paper) {
+      controller.setBackgroundColor(widget.paper);
+    }
     if (widget.document != oldWidget.document) {
       updateDocument();
     }

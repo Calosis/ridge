@@ -33,14 +33,6 @@ bool _imageData(String value) =>
     ).hasMatch(value) &&
     value.length < 12 * 1024 * 1024;
 
-Future<RenderedMail> renderMailHtml(
-  String source, {
-  required Future<String?> Function(String) loadImage,
-  Map<String, String> inlineImages = const {},
-}) =>
-    prepareMailHtml(source)
-        .render(loadImage: loadImage, inlineImages: inlineImages);
-
 /// Collects image references and removes active elements once per message.
 PreparedMail prepareMailHtml(String source) {
   // Word signatures often hide their browser fallback in !vml comments.
