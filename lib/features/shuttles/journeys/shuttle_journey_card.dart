@@ -1,261 +1,355 @@
-import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:phosphor_icons/phosphor_icons.dart';
 
+import '../../../data/portal/student_models.dart' show clockTime;
 import '../../../data/shuttles/shuttle_departures.dart';
 import '../../../data/shuttles/shuttle_journeys.dart';
 import '../../../data/shuttles/shuttle_places.dart';
 import '../../../theme/ridge_theme.dart';
-import '../../../ui/ridge_components.dart';
 import '../../../ui/common.dart';
+import '../../../ui/ridge_components.dart';
+import '../jammie_notes.dart';
+import '../next_jammie.dart' show jammieMinutes;
+import '../shuttle_components.dart';
 import 'journey_directions.dart';
+import 'journey_planner_components.dart';
 
-class ShuttleJourneyCard extends StatelessWidget {
+/// One way to get there. Closed, it answers when to leave and how long it
+/// takes. Open, it is the trip step by step.
+class ShuttleJourneyCard extends StatefulWidget {
   const ShuttleJourneyCard({
     super.key,
     required this.journey,
+    required this.onRoute,
     required this.stops,
     required this.origin,
     required this.destination,
     required this.now,
+    this.first = false,
   });
 
   final ShuttleJourney journey;
+
+  /// Opens the timetable of a route, at the departure in the journey.
+  final ValueChanged<JourneyLeg> onRoute;
   final List<JourneyStop> stops;
   final JourneyPlace origin;
   final JourneyPlace destination;
   final DateTime now;
 
-  JourneyStop? stop(String id) => stops.where((s) => s.id == id).firstOrNull;
+  /// The earliest to arrive, so it gets the countdown.
+  final bool first;
+
+  @override
+  State<ShuttleJourneyCard> createState() => _ShuttleJourneyCardState();
+}
+
+class _ShuttleJourneyCardState extends State<ShuttleJourneyCard> {
+  bool open = false;
+
+  ShuttleJourney get journey => widget.journey;
+
+  JourneyStop? stop(String id) =>
+      widget.stops.where((s) => s.id == id).firstOrNull;
+
+  Future<void> copy() async {
+    final lines = [
+      'Jammie trip: ${widget.origin.name} → ${widget.destination.name}',
+      shortDate(journey.departure),
+      for (final leg in journey.legs)
+        '${jammieRouteNames(leg.run.routes)}: ${shuttleStopName(leg.board.stop)} ${clockTime(leg.board.at)} → ${leg.to}'
+            '${switch (leg.alight) {
+              final alight? => ' ${shortDate(alight.at)} ${clockTime(alight.at)}',
+              null => ', no arrival time',
+            }}',
+      'These are UCT’s timetable times. Buses can run late.',
+      ...journey.legs.map((l) => l.run.route.sourceUrl).toSet(),
+    ];
+    await Clipboard.setData(ClipboardData(text: lines.join('\n')));
+    if (mounted) {
+      showRidgeToast(context, 'Trip copied', icon: PhosphorIconsRegular.copy);
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
-    final first = journey.legs.first, last = journey.legs.last;
-    final boarding = stop(first.board.stop), alighting = stop(last.alight.stop);
-    final duration = journey.arrival.difference(journey.departure).inMinutes;
+    final still = context.reduceMotion;
     return RidgeCard(
       padding: EdgeInsets.zero,
-      child: Material(
-        type: MaterialType.transparency,
-        child: ExpansionTile(
-          key: ValueKey(journey.signature),
-          shape: const Border(),
-          collapsedShape: const Border(),
-          tilePadding: const EdgeInsets.symmetric(horizontal: 18, vertical: 8),
-          title: Text(
-            '${shuttleTime(journey.departure)} → ${shuttleTime(journey.arrival)}',
-            style: RidgeType.mono(size: 21, color: context.rc.ink),
-          ),
-          subtitle: Padding(
-            padding: const EdgeInsets.only(top: 8),
-            child: Text(
-              '${journey.changes == 0 ? 'Direct' : '1 change'} · $duration min between stops\n${shuttleStopName(first.board.stop)} → ${shuttleStopName(last.alight.stop)}',
-              style: TextStyle(
-                fontSize: 12,
-                height: 1.6,
-                color: context.rc.ink2,
-              ),
-            ),
-          ),
-          childrenPadding: const EdgeInsets.fromLTRB(18, 0, 18, 18),
-          expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
+      child: RidgeResize(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            const Divider(height: 24),
-            Text(
-              'Route ${journey.legs.map((l) => l.run.route.number).join(' → ')} · ${shortDate(journey.departure)} · SAST',
-              style: TextStyle(
-                fontWeight: FontWeight.w600,
-                fontSize: 12.5,
-                color: context.rc.fynbos,
+            MergeSemantics(
+              child: Semantics(
+                container: true,
+                expanded: open,
+                child: RidgePress(
+                  onTap: () => setState(() => open = !open),
+                  haptic: true,
+                  depth: .985,
+                  child: _summary(context, still),
+                ),
               ),
             ),
-            const SizedBox(height: 14),
-            if (boarding?.point != null &&
-                origin.stopId == null &&
-                origin.point != null)
-              TextButton.icon(
-                onPressed: () => openLink(
-                  context,
-                  walkingUrl(origin.point!, boarding!.point!),
-                ),
-                icon: const Icon(Icons.directions_walk_rounded, size: 17),
-                label: const Text('Walk to the boarding area'),
-              ),
-            if (boarding?.locationNote != null)
-              Padding(
-                padding: const EdgeInsets.only(bottom: 12),
-                child: Text(
-                  boarding!.locationNote!,
-                  style: TextStyle(
-                    color: context.rc.ink2,
-                    fontSize: 12,
-                    height: 1.5,
-                  ),
-                ),
-              ),
-            for (final (index, leg) in journey.legs.indexed) ...[
-              if (index > 0)
-                Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 14),
-                  child: Text(
-                    'Change at ${shuttleStopName(leg.board.stop)} · ${leg.board.at.difference(journey.legs[index - 1].alight.at).inMinutes} min between buses',
-                    style: TextStyle(
-                      color: context.rc.fynbos,
-                      fontSize: 12.5,
-                      fontWeight: FontWeight.w600,
-                      height: 1.5,
-                    ),
-                  ),
-                ),
-              Text(
-                'Take route ${leg.run.route.number} · ${leg.run.route.name}',
-                style: const TextStyle(
-                  fontWeight: FontWeight.w600,
-                  fontSize: 14,
-                ),
-              ),
-              const SizedBox(height: 8),
-              _JourneyStep(
-                icon: Icons.directions_bus_outlined,
-                title: 'Board at ${shuttleStopName(leg.board.stop)}',
-                time: shuttleTime(leg.board.at),
-              ),
-              _JourneyStep(
-                icon: Icons.place_outlined,
-                title: 'Get off at ${shuttleStopName(leg.alight.stop)}',
-                time:
-                    '${shuttleTime(leg.alight.at)}${shuttleDay(leg.alight.at) != shuttleDay(journey.departure) ? ' next day' : ''}',
-              ),
-              Text(
-                'Via ${leg.run.calls.sublist(leg.boardIndex, leg.alightIndex + 1).map((c) => shuttleStopName(c.stop)).join(' → ')}',
-                style: TextStyle(
-                  fontSize: 12,
-                  height: 1.6,
-                  color: context.rc.ink2,
-                ),
-              ),
-              const SizedBox(height: 8),
-              Text(
-                '${shuttleFreshness(leg.run.route.checkedAt, now)} · ${leg.run.table.label}',
-                style: TextStyle(fontSize: 11.5, color: context.rc.ink2),
-              ),
-              if (leg.run.route.notice.isNotEmpty)
-                Padding(
-                  padding: const EdgeInsets.only(top: 8),
-                  child: Text(
-                    leg.run.route.notice,
-                    style: TextStyle(
-                      fontSize: 11.5,
-                      height: 1.5,
-                      color: context.rc.ink2,
-                    ),
-                  ),
-                ),
-              TextButton.icon(
-                onPressed: () => openLink(context, leg.run.route.sourceUrl),
-                icon: const Icon(Icons.open_in_new_rounded, size: 15),
-                label: Text('Route ${leg.run.route.number} timetable'),
-              ),
-            ],
-            if (destination.stopId == null &&
-                alighting?.point != null &&
-                destination.point != null) ...[
-              const Divider(height: 24),
-              Text(
-                'Continue to ${destination.name}',
-                style: const TextStyle(
-                  fontSize: 14,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-              const SizedBox(height: 6),
-              Text(
-                '${directDistance(alighting!.point!.distanceTo(destination.point!))} straight-line distance${alighting.landmark ? ' from a nearby landmark' : ' from the mapped stop'}. Check the walking route; this is not a walking-time estimate.',
-                style: TextStyle(
-                  fontSize: 12,
-                  height: 1.6,
-                  color: context.rc.ink2,
-                ),
-              ),
-              if (alighting.locationNote != null)
-                Padding(
-                  padding: const EdgeInsets.only(top: 6),
-                  child: Text(
-                    alighting.locationNote!,
-                    style: TextStyle(
-                      fontSize: 12,
-                      color: context.rc.ink2,
-                      height: 1.5,
-                    ),
-                  ),
-                ),
-              TextButton.icon(
-                onPressed: () => openLink(
-                  context,
-                  walkingUrl(alighting.point!, destination.point!),
-                ),
-                icon: const Icon(Icons.directions_walk_rounded, size: 17),
-                label: const Text('Walking directions to destination'),
-              ),
-            ],
-            const SizedBox(height: 8),
-            OutlinedButton.icon(
-              onPressed: () async {
-                final lines = [
-                  'Jammie trip: ${origin.name} → ${destination.name}',
-                  '${shortDate(journey.departure)} · SAST',
-                  for (final leg in journey.legs)
-                    'Route ${leg.run.route.number}: ${shuttleStopName(leg.board.stop)} ${shuttleTime(leg.board.at)} → ${shuttleStopName(leg.alight.stop)} ${shortDate(leg.alight.at)} ${shuttleTime(leg.alight.at)}',
-                  'Published schedule. Allow time to walk and board.',
-                  ...journey.legs.map((l) => l.run.route.sourceUrl).toSet(),
-                ];
-                await Clipboard.setData(ClipboardData(text: lines.join('\n')));
-                if (context.mounted) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(content: Text('Journey copied.')),
-                  );
-                }
-              },
-              icon: const Icon(Icons.copy_outlined, size: 17),
-              label: const Text('Copy journey'),
-            ),
+            if (open) ..._steps(context),
           ],
         ),
       ),
     );
   }
+
+  Widget _summary(BuildContext context, bool still) {
+    final c = context.rc;
+    final board = journey.legs.first.board;
+    final arrival = journey.arrival;
+    final today = shuttleDay(journey.departure) == shuttleDay(widget.now);
+    return Padding(
+      padding: const EdgeInsets.all(16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: AlignmentDirectional.centerStart,
+                  child: Text(
+                    [journey.departure, ?arrival].map(clockTime).join(' → '),
+                    style: context.type.figure(widget.first ? 30 : 23),
+                  ),
+                ),
+              ),
+              if (widget.first && today) ...[
+                const SizedBox(width: 12),
+                MediaQuery.withClampedTextScaling(
+                  maxScaleFactor: 1.3,
+                  child: JammieWaitTile(
+                    jammieWait(jammieMinutes(journey.departure, widget.now)),
+                    size: 17,
+                  ),
+                ),
+              ],
+              const SizedBox(width: 12),
+              AnimatedRotation(
+                turns: open ? .5 : 0,
+                duration: still ? Duration.zero : RidgeMotion.standard,
+                curve: RidgeMotion.curve,
+                child: Icon(
+                  PhosphorIconsBold.caretDown,
+                  size: 15,
+                  color: c.ink3,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 3),
+          Text(
+            '${journey.changes == 0 ? 'Direct' : '1 change'} · '
+            '${arrival == null ? 'no arrival time' : '${arrival.difference(journey.departure).inMinutes} min from stop to stop'}',
+            style: context.type.meta,
+          ),
+          const SizedBox(height: 12),
+          JourneyStrip(
+            journey: journey,
+            walkBefore: widget.origin.stopId == null,
+            walkAfter: widget.destination.stopId == null,
+          ),
+          const SizedBox(height: 11),
+          Text(
+            '${shuttleStopName(board.stop)} to ${journey.legs.last.to}',
+            style: context.type.lead,
+          ),
+          Text(
+            [
+              if (!today) shortDate(journey.departure),
+              jammieBeThere(
+                journey.departure,
+                widget.now,
+                early: JammieAdviceScope.early(context),
+              ),
+            ].join(' · '),
+            style: context.type.meta,
+          ),
+        ],
+      ),
+    );
+  }
+
+  List<Widget> _steps(BuildContext context) {
+    final boarding = stop(journey.legs.first.board.stop);
+    final alighting = switch (journey.legs.last.alightStop) {
+      final id? => stop(id),
+      null => null,
+    };
+    final walkTo =
+        boarding?.point != null &&
+        widget.origin.stopId == null &&
+        widget.origin.point != null;
+    final walkFrom =
+        alighting?.point != null &&
+        widget.destination.stopId == null &&
+        widget.destination.point != null;
+    return [
+      const JammieRule(),
+      Padding(
+        padding: const EdgeInsets.fromLTRB(8, 10, 16, 14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (walkTo || boarding?.locationNote != null)
+              TransitGap(
+                child: _Between(
+                  title: walkTo ? 'Walk to ${boarding!.name}' : null,
+                  detail: boarding?.locationNote,
+                  action: walkTo ? 'Walking directions' : null,
+                  onAction: walkTo
+                      ? () => openLink(
+                          context,
+                          walkingUrl(widget.origin.point!, boarding!.point!),
+                        )
+                      : null,
+                ),
+              ),
+            for (final (index, leg) in journey.legs.indexed) ...[
+              if (index > 0)
+                TransitGap(
+                  child: Text(
+                    'Change at ${shuttleStopName(leg.board.stop)} · '
+                    '${leg.board.at.difference(journey.legs[index - 1].alight!.at).inMinutes} '
+                    'min between buses',
+                    style: context.type.label.copyWith(color: context.rc.ink2),
+                  ),
+                ),
+              _line(context, leg),
+            ],
+            if (walkFrom)
+              TransitGap(
+                child: _Between(
+                  title: 'Walk to ${widget.destination.name}',
+                  detail: [
+                    '${directDistance(alighting!.point!.distanceTo(widget.destination.point!))} '
+                        'in a straight line from '
+                        '${alighting.landmark ? 'a landmark near the stop' : 'the stop'}. '
+                        'Walking is further.',
+                    ?alighting.locationNote,
+                  ].join('\n'),
+                  action: 'Walking directions',
+                  onAction: () => openLink(
+                    context,
+                    walkingUrl(alighting.point!, widget.destination.point!),
+                  ),
+                ),
+              ),
+            const SizedBox(height: 12),
+            for (final leg in journey.legs) _source(context, leg),
+            const SizedBox(height: 4),
+            Padding(
+              padding: const EdgeInsets.only(left: 8),
+              child: RidgeButton(
+                label: 'Copy trip',
+                icon: PhosphorIconsRegular.copy,
+                variant: RidgeButtonStyle.tonal,
+                expand: true,
+                onPressed: copy,
+              ),
+            ),
+          ],
+        ),
+      ),
+    ];
+  }
+
+  Widget _line(BuildContext context, JourneyLeg leg) {
+    final calls = leg.calls;
+    final alight = leg.alight;
+    final nextDay =
+        alight != null &&
+        shuttleDay(alight.at) != shuttleDay(journey.departure);
+    return TransitLine(
+      paint: jammiePaint(context, leg.run.numbers),
+      stops: [
+        for (final (index, call) in calls.indexed)
+          LineStop(
+            name: index == 0
+                ? 'Board at ${shuttleStopName(call.stop)}'
+                : call == alight
+                ? 'Get off at ${shuttleStopName(call.stop)}'
+                : shuttleStopName(call.stop),
+            time: clockTime(call.at),
+            mark: index == 0,
+            end: call == alight,
+            note: index == 0
+                ? [
+                    jammieRouteNames(leg.run.routes),
+                    if (leg.run.routes.length == 1) leg.run.route.name,
+                  ].join(', ')
+                : call == alight && nextDay
+                ? 'Next day'
+                : null,
+          ),
+        if (alight == null)
+          LineStop(
+            name: 'Get off at ${leg.to}',
+            end: true,
+            note: jammieUntimed(leg.stopIds, leg.next),
+          ),
+      ],
+    );
+  }
+
+  Widget _source(BuildContext context, JourneyLeg leg) {
+    final route = leg.run.route;
+    return Padding(
+      padding: const EdgeInsets.only(left: 8),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          // Or it is read before the trip that it belongs to.
+          Semantics(
+            container: true,
+            child: Text(
+              [
+                '${shuttleFreshness(route.checkedAt, widget.now)} · '
+                    '${leg.run.table.label}',
+                if (route.notice.isNotEmpty) route.notice,
+              ].join('\n'),
+              style: context.type.meta,
+            ),
+          ),
+          JammieLink(
+            'Route ${route.number.replaceAll(' ', '')} timetable',
+            icon: PhosphorIconsRegular.table,
+            onTap: () => widget.onRoute(leg),
+          ),
+        ],
+      ),
+    );
+  }
 }
 
-class _JourneyStep extends StatelessWidget {
-  const _JourneyStep({
-    required this.icon,
-    required this.title,
-    required this.time,
-  });
+class _Between extends StatelessWidget {
+  const _Between({this.title, this.detail, this.action, this.onAction});
 
-  final IconData icon;
-  final String title;
-  final String time;
+  final String? title;
+  final String? detail;
+  final String? action;
+  final VoidCallback? onAction;
 
   @override
-  Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.symmetric(vertical: 8),
-    child: Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Icon(icon, size: 18, color: context.rc.fynbos),
-        const SizedBox(width: 10),
-        Expanded(
-          child: Text(title, style: const TextStyle(fontSize: 13, height: 1.5)),
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      if (title != null) Text(title!, style: context.type.lead),
+      if (detail != null) Text(detail!, style: context.type.meta),
+      if (action != null)
+        JammieLink(
+          action!,
+          icon: PhosphorIconsRegular.personSimpleWalk,
+          onTap: onAction!,
         ),
-        const SizedBox(width: 10),
-        Flexible(
-          child: Text(
-            time,
-            textAlign: TextAlign.end,
-            style: RidgeType.mono(size: 13, color: context.rc.ink),
-          ),
-        ),
-      ],
-    ),
+    ],
   );
 }

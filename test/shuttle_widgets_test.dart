@@ -1,18 +1,24 @@
 import 'dart:async';
-import 'dart:io';
-import 'dart:ui' as ui;
+import 'dart:convert';
 
 import 'package:ridge/api/portal/student_portal.dart';
 import 'package:ridge/app/campus_store.dart';
 import 'package:ridge/core/campus_clock.dart';
+import 'package:ridge/data/live/live.dart';
 import 'package:ridge/data/shuttles/shuttle_timetable.dart';
+import 'package:ridge/features/shuttles/departure_board.dart';
+import 'package:ridge/features/shuttles/jammie_maps_page.dart';
 import 'package:ridge/features/shuttles/journeys/shuttle_journey_page.dart';
+import 'package:ridge/features/shuttles/next_jammie.dart';
+import 'package:ridge/features/shuttles/shuttle_components.dart';
 import 'package:ridge/features/shuttles/shuttles_page.dart';
+import 'package:ridge/features/shuttles/timetables/timetable_departures.dart';
 import 'package:ridge/theme/ridge_theme.dart';
 import 'package:ridge/ui/campus_landscape.dart';
 import 'package:ridge/ui/ridge_select.dart';
+import 'package:ridge/ui/ridge_viewer.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:flutter/rendering.dart';
+import 'package:phosphor_icons/phosphor_icons.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -23,14 +29,58 @@ import 'shuttle_departures_test.dart' show fixture;
 
 import 'support/campus_snapshots.dart';
 
+/// UCT's shuttle page, made up: be there ten minutes early.
+const shuttleNotes = '''
+<html><body><p><strong>Please note:</strong></p><ul>
+<li>The timetables below remain valid till <strong>4 December 2026</strong>.</li>
+<li>All shuttles after 21:00 on weekdays leave from the example gate next to the sample hall.</li>
+<li>Claremont<ul>
+<li>Evening shuttles on this route stop at the example gate, on request only, and passengers signal the driver to board.</li>
+<li>The sample corner is not a scheduled stop.</li>
+</ul></li>
+<li>Show your sample card before boarding the shuttle.</li>
+<li>Be at the boarding point at least 5–10 minutes before departure time.</li>
+</ul></body></html>''';
+
+/// A portal that says how the student is signed in. Nobody is, by default.
+class _Portal extends StudentPortal {
+  _Portal(this._session, {required super.cookieReader, required super.client});
+
+  final StudentSession? _session;
+
+  @override
+  StudentSession get session => _session ?? super.session;
+}
+
 class ShuttleTestStore extends CampusStore {
-  ShuttleTestStore(super.preferences)
-    : super(
-        portal: StudentPortal(
-          cookieReader: () async => '',
-          client: MockClient((_) async => http.Response('{}', 503)),
-        ),
-      );
+  /// [notes] is what UCT's shuttle page says. Null when it does not answer.
+  ShuttleTestStore(
+    super.preferences, {
+    String? notes = shuttleNotes,
+    DateTime? notesReadAt,
+    StudentSession? session,
+  }) : super(
+         client: MockClient((_) async => http.Response('', 503)),
+         now: () => notesReadAt ?? DateTime.utc(2026, 11, 16, 12),
+         live: LiveData(
+           client: MockClient(
+             (_) async => notes == null
+                 ? http.Response('', 503)
+                 : http.Response.bytes(
+                     utf8.encode(notes),
+                     200,
+                     headers: {'content-type': 'text/html; charset=utf-8'},
+                   ),
+           ),
+           storage: LiveStorage.memory(),
+           now: () => notesReadAt ?? DateTime.utc(2026, 11, 16, 12),
+         ),
+         portal: _Portal(
+           session,
+           cookieReader: () async => '',
+           client: MockClient((_) async => http.Response('{}', 503)),
+         ),
+       );
 
   int refreshes = 0;
   bool fail = false;
@@ -48,12 +98,20 @@ class ShuttleTestStore extends CampusStore {
   Future<void> syncShuttles({bool force = false}) async {
     refreshes++;
     await pendingRefresh?.future;
+    // The real one goes on past a route that fails and keeps the reason.
+    trouble = fail ? const FormatException('Offline') : null;
   }
+
+  Object? trouble;
+
+  @override
+  Object? get shuttleTrouble => trouble;
 
   @override
   Future<ShuttleRoute> refreshRoute(
     ShuttleRoute route, {
     bool discoverTabs = false,
+    bool asked = false,
   }) async {
     refreshes++;
     await pendingRefresh?.future;
@@ -63,22 +121,10 @@ class ShuttleTestStore extends CampusStore {
   }
 }
 
-const screenshot = bool.fromEnvironment('RIDGE_SCREENSHOTS');
-final captureKey = GlobalKey();
-
-Future<void> capture(WidgetTester tester, String name) async {
-  if (!screenshot) return;
-
-  await tester.runAsync(() async {
-    final image =
-        await (captureKey.currentContext!.findRenderObject()!
-                as RenderRepaintBoundary)
-            .toImage(pixelRatio: 2);
-    final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
-    await File('/tmp/jammie-$name.png')
-        .writeAsBytes(bytes!.buffer.asUint8List());
-    image.dispose();
-  });
+/// Scrolls [finder] to the middle, clear of a page's pinned header.
+Future<void> reveal(WidgetTester tester, Finder finder) async {
+  await Scrollable.ensureVisible(tester.element(finder), alignment: .5);
+  await tester.pumpAndSettle();
 }
 
 Future<({ShuttleTestStore store, CampusClock clock})> openBoard(
@@ -90,6 +136,11 @@ Future<({ShuttleTestStore store, CampusClock clock})> openBoard(
   bool bundledRoutes = false,
   DateTime? now,
   String notice = '',
+  List<ShuttleRoute>? routes,
+  Map<String, Object> saved = const {},
+  String? initialStop,
+  String? notes = shuttleNotes,
+  DateTime? notesReadAt,
 }) async {
   tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1;
@@ -101,10 +152,15 @@ Future<({ShuttleTestStore store, CampusClock clock})> openBoard(
       'shuttleStop:0': 'UC SOUTH',
       'shuttleStop:1': 'KRAMER',
     },
+    ...saved,
   });
-  final store = ShuttleTestStore(await SharedPreferences.getInstance());
+  final store = ShuttleTestStore(
+    await SharedPreferences.getInstance(),
+    notes: notes,
+    notesReadAt: notesReadAt,
+  );
   await tester.runAsync(store.load);
-  if (!bundledRoutes) store.routes = [fixture(notice: notice)];
+  if (!bundledRoutes) store.routes = routes ?? [fixture(notice: notice)];
   final clock = (await tester.runAsync(() async => CampusClock()))!
     ..value = now ?? DateTime.utc(2026, 11, 16, 18, 30);
   await tester.pumpWidget(
@@ -119,14 +175,11 @@ Future<({ShuttleTestStore store, CampusClock clock})> openBoard(
             textScaler: TextScaler.linear(scale),
             disableAnimations: true,
           ),
-          child: RepaintBoundary(key: captureKey, child: child!),
+          child: child!,
         ),
         home: overview
-            ? Scaffold(
-                appBar: AppBar(title: const Text('Jammie')),
-                body: ShuttlesPage(store: store),
-              )
-            : TimetablePage(route: store.routes.single, store: store),
+            ? ShuttlesPage(store: store, initialStop: initialStop)
+            : TimetablePage(route: store.routes.first, store: store),
       ),
     ),
   );
@@ -152,18 +205,6 @@ void main() {
           return null;
         });
   });
-  setUpAll(() async {
-    if (!screenshot) return;
-    for (final font in ['Geist', 'GeistMono', 'Fraunces']) {
-      final loader = FontLoader(font)
-        ..addFont(rootBundle.load('assets/fonts/$font.ttf'));
-      await loader.load();
-    }
-    await (FontLoader(
-      'MaterialIcons',
-    )..addFont(rootBundle.load('fonts/MaterialIcons-Regular.otf'))).load();
-  });
-
   for (final overview in [true, false]) {
     testWidgets(
       '${overview ? 'route list' : 'departure board'} uses the mountain for button and pull refresh',
@@ -182,7 +223,10 @@ void main() {
         expect(find.byType(RidgeLoader), findsNothing);
 
         state.store.pendingRefresh = Completer<void>();
-        await tester.drag(find.byType(ListView).first, const Offset(0, 250));
+        await tester.drag(
+          find.byType(CustomScrollView).first,
+          const Offset(0, 250),
+        );
         await tester.pump();
         expect(state.store.refreshes, before + 2);
         expect(find.byType(RidgeLoader), findsOneWidget);
@@ -197,13 +241,12 @@ void main() {
   }
 
   testWidgets('Jammie opens the place-based journey planner', (tester) async {
-    await tester.runAsync(
-      () => rootBundle.loadString('assets/data/shuttle_stops.json'),
-    );
     await openBoard(tester, overview: true);
     await tester.tap(find.text('Where do you want to go?'));
     await tester.pumpAndSettle();
     expect(find.byType(ShuttleJourneyPage), findsOneWidget);
+    // The field promised a search, so it is already open.
+    expect(find.text('Where to?'), findsOneWidget);
     expect(find.byKey(const ValueKey('journey-origin')), findsOneWidget);
     expect(find.byKey(const ValueKey('journey-destination')), findsOneWidget);
     expect(tester.takeException(), isNull);
@@ -214,13 +257,11 @@ void main() {
     (tester) async {
       final state = await openBoard(tester);
       expect(find.text('19:20'), findsWidgets);
-      expect(find.text('In 50 min'), findsOneWidget);
-      expect(find.text('Be at your stop by 19:10'), findsOneWidget);
+      expect(find.text('50 min'), findsOneWidget);
+      expect(find.text('Be at the stop by 19:10'), findsOneWidget);
       expect(find.text('06:50'), findsNothing);
-      await capture(tester, 'board');
       await tester.tap(find.byType(RidgeSelect<String>).first);
       await tester.pumpAndSettle();
-      await capture(tester, 'boarding-picker');
       await tester.tap(find.text('Roscommon House').last);
       await tester.pumpAndSettle();
       expect(state.store.boardingStop('test'), 'ROSCOMMON HOUSE');
@@ -240,19 +281,47 @@ void main() {
     state.store.fail = true;
     await tester.tap(find.byTooltip('Refresh timetable'));
     await tester.pumpAndSettle();
-    expect(
-      find.text('Couldn’t connect. Showing the saved timetable.'),
-      findsOneWidget,
-    );
+    expect(find.textContaining('Not updated.'), findsOneWidget);
     expect(find.text('19:20'), findsWidgets);
     state.store.fail = false;
+    final refreshes = state.store.refreshes;
+    await tester.tap(find.text('Try again'));
+    await tester.pumpAndSettle(const Duration(seconds: 10));
+    expect(state.store.refreshes, refreshes + 1);
+    expect(find.textContaining('Not updated.'), findsNothing);
+    expect(find.text('19:20'), findsWidgets);
+  });
+
+  testWidgets('the Jammie page answers when it was asked in vain', (
+    tester,
+  ) async {
+    final state = await openBoard(tester, overview: true);
+    state.store.fail = true;
     await tester.tap(find.byTooltip('Refresh timetable'));
     await tester.pumpAndSettle();
-    expect(
-      find.text('Couldn’t connect. Showing the saved timetable.'),
-      findsNothing,
-    );
+    expect(find.textContaining('Not updated.'), findsOneWidget);
+    state.store.fail = false;
+    await tester.tap(find.text('Try again'));
+    await tester.pumpAndSettle(const Duration(seconds: 10));
+    expect(find.textContaining('Not updated.'), findsNothing);
+    expect(tester.takeException(), isNull);
   });
+
+  for (final overview in [true, false]) {
+    testWidgets(
+      'a routine check of the ${overview ? 'route list' : 'departure board'} '
+      'that fails says nothing',
+      (tester) async {
+        final state = await openBoard(tester, overview: overview);
+        state.store.fail = true;
+        final before = state.store.refreshes;
+        await tester.pump(const Duration(minutes: 5));
+        await tester.pumpAndSettle();
+        expect(state.store.refreshes, greaterThan(before));
+        expect(find.textContaining('Not updated.'), findsNothing);
+      },
+    );
+  }
 
   testWidgets(
     'an open board refreshes automatically and pauses in the background',
@@ -292,27 +361,165 @@ void main() {
         notice: '26 OCTOBER - 20 NOVEMBER 2026',
         now: DateTime.utc(2026, 11, 23, 18, 30),
       );
-      expect(find.text('Check the current service dates'), findsOneWidget);
-      expect(find.text('Next scheduled'), findsNothing);
-      expect(
-        find.textContaining('Outside the published service period'),
-        findsOneWidget,
-      );
+      expect(find.text('These times are for other dates'), findsOneWidget);
+      expect(find.byType(JammieWaitTile), findsNothing);
+      expect(find.textContaining('Be at the stop'), findsNothing);
+      expect(find.textContaining('They’re for'), findsOneWidget);
     },
   );
+
+  group('a sheet that ended before UCT’s page says its timetables do', () {
+    const notices = [
+      'VACATION TIMETABLE:14 - 20 DECEMBER 2026',
+      'NO ACCESS WITHOUT UCT STUDENT/STAFF CARD',
+      'ROUTE PATTERN CHANGE: 09:45AM AND 10:45AM TRIPS FROM NORTH STOP '
+          'OPERATE VIA CLAREMONT TO MOWBRAY-FOREST HILL',
+    ];
+    const notes = '''
+<html><body><p><strong>Please note:</strong></p><ul>
+<li>The timetables below remain valid till 10 January 2027.</li>
+<li>Show your card before boarding the shuttle.</li></ul>
+<h4>Route 1: Claremont (21 Dec 2026 – 10 Jan 2027)</h4>
+<a href="https://uct.ac.za/media/2">Route timetable</a></body></html>''';
+    final now = DateTime.utc(2026, 12, 22, 9);
+    // The dates stand in the notice, or only in the sheet.
+    ShuttleRoute ended({required bool inNotice}) {
+      final route = fixture(notice: inNotice ? notices.join('\n') : '');
+      return ShuttleRoute(
+        id: route.id,
+        number: route.number,
+        name: route.name,
+        notice: route.notice,
+        sourceUrl: route.sourceUrl,
+        checkedAt: route.checkedAt,
+        tabs: [
+          for (final table in route.tabs)
+            Timetable(
+              label: table.label,
+              gid: table.gid,
+              rows: [
+                for (final notice in notices) [notice, '', ''],
+                ...table.rows,
+              ],
+            ),
+        ],
+      );
+    }
+
+    test('is read with its dates', () {
+      final period = ShuttleServicePeriod.parse(notices.first)!;
+      expect(period.start, DateTime.utc(2026, 12, 14));
+      expect(period.end, DateTime.utc(2026, 12, 20));
+      expect(ShuttleServicePeriod.parse(notices[1]), isNull);
+      expect(ShuttleServicePeriod.parse(notices[2]), isNull);
+      for (final inNotice in [true, false]) {
+        final route = ended(inNotice: inNotice);
+        expect(jammieRunsInPeriod(route, DateTime.utc(2026, 12, 20)), isTrue);
+        expect(jammieRunsInPeriod(route, now), isFalse);
+      }
+    });
+
+    for (final inNotice in [true, false]) {
+      testWidgets('leads to the PDF that has them, dates in the '
+          '${inNotice ? 'notice' : 'sheet'}', (tester) async {
+        await openBoard(
+          tester,
+          routes: [ended(inNotice: inNotice)],
+          now: now,
+          notes: notes,
+          notesReadAt: DateTime.utc(2026, 12, 22, 7),
+        );
+        expect(find.text('The times are in UCT’s PDF'), findsOneWidget);
+        // The old ones would only be in the way.
+        expect(find.byType(JammieWaitTile), findsNothing);
+        expect(find.byType(HourPoster), findsNothing);
+
+        await tester.tap(find.text('Open the PDF'));
+        await tester.pumpAndSettle();
+        expect(
+          tester.widget<RidgeViewer>(find.byType(RidgeViewer)).title,
+          contains('Route 1'),
+        );
+      });
+    }
+
+    testWidgets('is no next bus on the board, which leads to the current one', (
+      tester,
+    ) async {
+      await openBoard(
+        tester,
+        overview: true,
+        routes: [ended(inNotice: true)],
+        now: now,
+        notes: notes,
+        notesReadAt: DateTime.utc(2026, 12, 22, 7),
+        saved: {
+          'jammieStops': ['UC SOUTH'],
+        },
+      );
+      expect(find.byType(NextBusCover), findsNothing);
+      expect(find.text('Today’s times are in UCT’s PDF'), findsOneWidget);
+      expect(find.text('Open the times for Route 1'), findsOneWidget);
+      expect(find.text('Its times are in UCT’s PDF'), findsOneWidget);
+      expect(find.text('Route 1: Claremont'), findsWidgets);
+    });
+  });
+
+  group('Route maps', () {
+    final page = shuttleNotes.replaceFirst('</ul></body>', '''
+</ul><a href="https://uct.ac.za/all.jpg">All route maps</a>
+<h4>Route 1: Claremont (21 Dec 2026 – 10 Jan 2027)</h4>
+<a href="https://uct.ac.za/media/1">Route map</a></body>''');
+
+    Future<void> opens(WidgetTester tester, String row, String title) async {
+      await reveal(tester, find.text(row));
+      await tester.tap(find.text(row));
+      await tester.pumpAndSettle();
+      expect(tester.widget<RidgeViewer>(find.byType(RidgeViewer)).title, title);
+    }
+
+    testWidgets('a route opens its own', (tester) async {
+      await openBoard(tester, notes: page);
+      await opens(tester, 'Route map', 'Map of Route 1: Claremont');
+    });
+
+    testWidgets('all are one tap from the board', (tester) async {
+      await openBoard(tester, notes: page, overview: true);
+      await reveal(tester, find.text('Route maps'));
+      await tester.tap(find.text('Route maps'));
+      await tester.pumpAndSettle();
+      expect(find.byType(JammieMapsPage), findsOneWidget);
+      await opens(tester, 'All routes', 'Map of all routes');
+    });
+
+    testWidgets('say why when UCT does not answer', (tester) async {
+      await openBoard(tester, notes: null);
+      await reveal(tester, find.text('Route maps'));
+      await tester.tap(find.text('Route maps'));
+      await tester.pumpAndSettle();
+      expect(find.text('Couldn’t load route maps'), findsOneWidget);
+      expect(find.text('Open the official page'), findsOneWidget);
+    });
+  });
 
   testWidgets(
     'no weekend trips from a weekday stop and manual timetable remains accessible',
     (tester) async {
       await openBoard(tester, now: DateTime.utc(2026, 11, 15, 9));
-      expect(find.text('No departures from this stop'), findsOneWidget);
-      expect(find.text('Next scheduled'), findsNothing);
-      await tester.ensureVisible(find.text('Service notes & timetable'));
+      expect(find.text('No times from this stop'), findsOneWidget);
+      expect(find.byType(JammieWaitTile), findsNothing);
+      await reveal(tester, find.text('Timetable for this day'));
+      await tester.tap(find.text('Timetable for this day'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Service notes & timetable'));
+      // On the page, and as the first choice in the sheet over it.
+      expect(find.text('Automatic'), findsNWidgets(2));
+      await tester.tap(find.text('Mon - Fri').last);
       await tester.pumpAndSettle();
-      await tester.scrollUntilVisible(find.text('Timetable selection'), 180);
-      expect(find.text('Automatic for travel date'), findsOneWidget);
+      expect(find.text('No times from this stop'), findsNothing);
+      expect(
+        find.textContaining('Check that it’s right for this day.'),
+        findsOneWidget,
+      );
     },
   );
 
@@ -320,31 +527,52 @@ void main() {
     'route search includes later route patterns and saved filter works',
     (tester) async {
       final state = await openBoard(tester, overview: true);
+      final row = find.widgetWithText(JammieRouteRow, 'Claremont');
+      await reveal(tester, find.byTooltip('Search routes and stops'));
+      await tester.tap(find.byTooltip('Search routes and stops'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField), 'Muizenberg');
+      await tester.pumpAndSettle();
+      expect(find.text('No routes found'), findsOneWidget);
       await tester.enterText(find.byType(TextField), 'Roscommon');
       await tester.pumpAndSettle();
-      expect(find.text('Claremont'), findsOneWidget);
-      await tester.tap(find.byTooltip('Save'));
+      expect(row, findsOneWidget);
+      await tester.tap(find.byTooltip('Close search'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Saved'));
+      await reveal(tester, row);
+      await tester.longPress(row);
       await tester.pumpAndSettle();
       expect(state.store.isFavorite('route:test'), isTrue);
-      expect(find.text('Claremont'), findsOneWidget);
-      await capture(tester, 'routes');
+      expect(find.text('Saved routes'), findsOneWidget);
+      expect(row, findsOneWidget);
     },
   );
 
+  testWidgets('a route is saved from its own page too', (tester) async {
+    final state = await openBoard(tester);
+    await tester.tap(find.byTooltip('Save'));
+    await tester.pumpAndSettle();
+    expect(state.store.isFavorite('route:test'), isTrue);
+    await tester.tap(find.byTooltip('Remove from saved'));
+    await tester.pumpAndSettle();
+    expect(state.store.isFavorite('route:test'), isFalse);
+  });
+
   testWidgets('date planning uses the selected service day', (tester) async {
     await openBoard(tester);
-    await tester.tap(find.text('Today · Monday'));
+    await reveal(tester, find.text('Pick a date'));
+    await tester.tap(find.text('Pick a date'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('21').last);
+    await tester.pump();
     await tester.tap(find.text('Set date'));
     await tester.pumpAndSettle();
-    expect(find.text('No departures from this stop'), findsOneWidget);
-    expect(find.text('Back to today'), findsOneWidget);
-    await tester.tap(find.text('Back to today'));
+    expect(find.text('No times from this stop'), findsOneWidget);
+    expect(find.text('Sat 21 Nov'), findsOneWidget);
+    await reveal(tester, find.text('Today'));
+    await tester.tap(find.text('Today'));
     await tester.pumpAndSettle();
-    expect(find.text('In 50 min'), findsOneWidget);
+    expect(find.text('50 min'), findsOneWidget);
   });
 
   testWidgets('route results stay stable as timetables arrive mid-refresh', (
@@ -354,7 +582,10 @@ void main() {
     state.store.pendingRefresh = Completer<void>();
     await tester.tap(find.byTooltip('Refresh timetable'));
     await tester.pump();
-    final title = find.text('Claremont');
+    final title = find.descendant(
+      of: find.byType(JammieRouteRow),
+      matching: find.text('Claremont'),
+    );
     final original = tester.widget(title);
     final route = state.store.routes.single;
     state.store.publishRoutes([
@@ -371,7 +602,13 @@ void main() {
     expect(tester.widget(title), same(original));
     state.store.pendingRefresh!.complete();
     await tester.pumpAndSettle();
-    expect(find.text('Claremont via Campus'), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byType(JammieRouteRow),
+        matching: find.text('Claremont via Campus'),
+      ),
+      findsOneWidget,
+    );
   });
 
   for (final (name, size, scale, dark) in [
@@ -389,23 +626,16 @@ void main() {
         scale: scale,
         dark: dark,
       );
-      expect(find.text('Overnight library'), findsNothing);
+      expect(find.text('Overnight library').hitTestable(), findsNothing);
       expect(tester.takeException(), isNull);
-      await capture(tester, name);
-      if (screenshot) {
-        await tester.ensureVisible(find.text('15 routes'));
-        await tester.pumpAndSettle();
-        await capture(tester, '$name-list');
-        await tester.drag(find.byType(ListView), const Offset(0, 350));
-        await tester.pumpAndSettle();
-      }
       state.store.pendingRefresh = Completer<void>();
       await tester.tap(find.byTooltip('Refresh timetable'));
       await tester.pump();
       expect(find.text('Refreshing Jammie'), findsOneWidget);
+      // Asked for, so it shows. The rows stay where they are.
       expect(
         find.byKey(const ValueKey('ridge-refresh-indicator')),
-        findsNothing,
+        findsOneWidget,
       );
       final lastRoute = find.text('Overnight library');
       await tester.scrollUntilVisible(
@@ -434,27 +664,427 @@ void main() {
     testWidgets('$name departure board remains usable', (tester) async {
       await openBoard(tester, size: size, scale: scale, dark: dark);
       expect(tester.takeException(), isNull);
-      await capture(tester, name);
-      await tester.ensureVisible(find.text('Copy trip'));
-      await tester.pumpAndSettle();
+      await reveal(tester, find.text('Copy trip'));
       await tester.tap(find.text('Copy trip'));
       await tester.pump(const Duration(milliseconds: 100));
       await tester.pumpAndSettle();
-      expect(copiedTrip, contains('19:20 SAST'));
-      expect(
-        find.text('Trip copied. Ready to paste into a message.'),
-        findsOneWidget,
-      );
-      await tester.ensureVisible(find.text('Service notes & timetable'));
+      expect(copiedTrip, contains('19:20\n'));
+      expect(find.text('Trip copied'), findsOneWidget);
+      await reveal(tester, find.text('Full timetable').first);
+      await tester.tap(find.text('Full timetable').first);
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Service notes & timetable'));
-      await tester.pumpAndSettle();
-      await tester.ensureVisible(find.textContaining('Full table ·').first);
-      await tester.pumpAndSettle();
-      await tester.tap(find.textContaining('Full table ·').first);
-      await tester.pumpAndSettle();
-      expect(find.text('UC SOUTH'), findsWidgets);
+      expect(find.byType(FullTablePage), findsOneWidget);
+      expect(find.text('Upper Campus South'), findsWidgets);
       expect(tester.takeException(), isNull);
     });
   }
+
+  testWidgets('a routine check does not cover the page', (tester) async {
+    final state = await openBoard(tester, overview: true);
+    state.store.pendingRefresh = Completer<void>();
+    final before = state.store.refreshes;
+    await tester.pump(const Duration(minutes: 5));
+    await tester.pump();
+    expect(state.store.refreshes, before + 1);
+    expect(find.textContaining('Checking for changes'), findsOneWidget);
+    expect(find.byKey(const ValueKey('ridge-refresh-indicator')), findsNothing);
+    state.store.pendingRefresh!.complete();
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('evening buses on a longer route stay on the poster', (
+    tester,
+  ) async {
+    await openBoard(
+      tester,
+      now: DateTime.utc(2026, 11, 16, 16, 34),
+      routes: [
+        ShuttleRoute(
+          id: 'evening',
+          number: '1',
+          name: 'Claremont',
+          notice: '',
+          sourceUrl: 'https://docs.google.com/spreadsheets/d/e/sample/pubhtml',
+          tabs: [
+            Timetable(
+              label: 'Mon - Fri',
+              gid: '0',
+              rows: const [
+                ['UC SOUTH', 'KRAMER', 'CLAREMONT'],
+                ['16:50', '16:56', '17:16'],
+                ['EVENING ROUTE', '', ''],
+                ['UC NORTH', 'KRAMER', 'CLAREMONT', 'OBZ SQUARE'],
+                ['19:00', '19:07', '19:27', '19:41'],
+                ['22:15', '22:22', '22:42', '22:56'],
+              ],
+            ),
+          ],
+        ),
+      ],
+      saved: {
+        'jammieStops': ['KRAMER'],
+      },
+    );
+    expect(find.bySemanticsLabel('16:56, next bus'), findsOneWidget);
+    expect(find.bySemanticsLabel('19:07'), findsOneWidget);
+    expect(find.bySemanticsLabel('22:22'), findsOneWidget);
+  });
+
+  final vertical = find.byWidgetPredicate(
+    (widget) =>
+        widget is Scrollable && widget.axisDirection == AxisDirection.down,
+  );
+
+  testWidgets('shows UCT’s notes for passengers with their source', (
+    tester,
+  ) async {
+    await openBoard(tester, overview: true);
+    expect(find.text('Be at the stop by 19:10'), findsOneWidget);
+    final evening = find.text(
+      'All shuttles after 21:00 on weekdays leave from the example gate next '
+      'to the sample hall.',
+    );
+    await tester.scrollUntilVisible(evening, 200, scrollable: vertical.first);
+    expect(evening, findsOneWidget, reason: 'where to board needs no tap');
+    final before = find.text('Before you board');
+    await tester.ensureVisible(before);
+    await tester.pumpAndSettle();
+    await tester.tap(before);
+    await tester.pumpAndSettle();
+    expect(
+      find.text('Show your sample card before boarding the shuttle.'),
+      findsOneWidget,
+    );
+    expect(find.textContaining('The sample corner'), findsOneWidget);
+    expect(find.textContaining('UCT Shuttle, updated'), findsOneWidget);
+  });
+
+  testWidgets('a route shows only what UCT says about it', (tester) async {
+    await openBoard(tester);
+    final own = find.text('The sample corner is not a scheduled stop.');
+    await tester.scrollUntilVisible(own, 200, scrollable: vertical.first);
+    expect(own, findsOneWidget);
+    expect(find.textContaining('sample card'), findsNothing);
+  });
+
+  testWidgets('without UCT’s page nothing is claimed in its place', (
+    tester,
+  ) async {
+    await openBoard(tester, overview: true, notes: null);
+    expect(find.text('Leaves in 50 min by the timetable'), findsOneWidget);
+    expect(find.textContaining('Be at the stop'), findsNothing);
+    final official = find.text('Open the official page');
+    await tester.scrollUntilVisible(official, 200, scrollable: vertical.first);
+    expect(official, findsOneWidget);
+    expect(find.textContaining(RegExp('student or staff card')), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('without an account there is what UCT publishes for all', (
+    tester,
+  ) async {
+    Future<void> show(StudentSession session, String? notes) async {
+      await tester.pumpWidget(const SizedBox());
+      SharedPreferences.setMockInitialValues({});
+      final store = ShuttleTestStore(
+        await SharedPreferences.getInstance(),
+        notes: notes,
+        session: session,
+      )..routes = [];
+      addTearDown(store.dispose);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: ridgeTheme(Brightness.light),
+          home: ShuttlesPage(store: store),
+        ),
+      );
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 300)),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    const sheets =
+        '$shuttleNotes<h4>Route 1: Sample (21 Dec 2026 – 10 Jan 2027)</h4>'
+        '<a href="https://uct.ac.za/media/1">Route timetable</a>';
+    for (final (session, ended) in [
+      (StudentSession.visitor, false),
+      (StudentSession.ended, true),
+    ]) {
+      await show(session, sheets);
+      expect(
+        find.text(ended ? 'Sign in again' : 'Sign in with UCT'),
+        findsOneWidget,
+      );
+      expect(
+        find.text('Your UCT sign-in ended'),
+        ended ? findsOneWidget : findsNothing,
+      );
+      expect(find.text('Route 1: Sample'), findsOneWidget);
+      expect(find.text('Try again'), findsNothing);
+      expect(find.text('Couldn’t load the Jammie timetables'), findsNothing);
+    }
+
+    await show(StudentSession.unconfirmed, sheets);
+    expect(find.text('Couldn’t load the Jammie timetables'), findsOneWidget);
+    expect(find.text('Sign in with UCT'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('an old copy is labelled and not gone by', (tester) async {
+    await openBoard(
+      tester,
+      overview: true,
+      notesReadAt: DateTime.utc(2026, 11, 12, 12),
+    );
+    expect(find.text('Leaves in 50 min by the timetable'), findsOneWidget);
+    expect(find.textContaining('Be at the stop'), findsNothing);
+    final source = find.textContaining('UCT Shuttle, last updated');
+    await tester.scrollUntilVisible(source, 200, scrollable: vertical.first);
+    expect(source, findsOneWidget);
+  });
+
+  testWidgets('a copied trip says when to be there only if UCT does', (
+    tester,
+  ) async {
+    String? copied;
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      SystemChannels.platform,
+      (call) async {
+        if (call.method == 'Clipboard.setData') {
+          copied = (call.arguments as Map)['text'] as String;
+        }
+        return null;
+      },
+    );
+    addTearDown(
+      () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        null,
+      ),
+    );
+    for (final notes in [shuttleNotes, null]) {
+      await openBoard(tester, notes: notes);
+      await reveal(tester, find.text('Copy trip'));
+      await tester.tap(find.text('Copy trip'));
+      await tester.pumpAndSettle();
+      expect(copied, contains('19:20\n'));
+      expect(copied, contains('Buses can run late.'));
+      expect(copied!.contains('Be at the stop by 19:10'), notes != null);
+      await tester.pumpWidget(const SizedBox());
+    }
+  });
+
+  testWidgets('service notes leave out headings from the sheet', (
+    tester,
+  ) async {
+    await openBoard(
+      tester,
+      routes: [
+        ShuttleRoute(
+          id: 'notes',
+          number: '1',
+          name: 'Claremont',
+          notice: '',
+          sourceUrl: 'https://docs.google.com/spreadsheets/d/e/sample/pubhtml',
+          tabs: [
+            Timetable(
+              label: 'Mon - Fri',
+              gid: '0',
+              rows: const [
+                ['UC SOUTH', 'CLAREMONT'],
+                ['16:50', '17:16'],
+                ['No return trips on Fridays', ''],
+                ['RETURN', ''],
+                ['CLAREMONT', 'UC SOUTH'],
+                ['17:30', '17:55'],
+              ],
+            ),
+          ],
+        ),
+      ],
+    );
+    final note = find.text('No return trips on Fridays');
+    await tester.scrollUntilVisible(
+      note,
+      200,
+      scrollable: find.byWidgetPredicate(
+        (widget) =>
+            widget is Scrollable && widget.axisDirection == AxisDirection.down,
+      ),
+    );
+    expect(note, findsOneWidget);
+    expect(find.text('RETURN'), findsNothing);
+  });
+
+  testWidgets('shows a requested stop without changing the saved one', (
+    tester,
+  ) async {
+    const saved = {
+      'jammieStops': ['TUGWELL'],
+    };
+    var state = await openBoard(
+      tester,
+      overview: true,
+      saved: saved,
+      initialStop: 'ROSCOMMON HOUSE',
+    );
+    expect(find.text('Roscommon House'), findsWidgets);
+    expect(jammieStop(state.store), 'TUGWELL');
+    expect(find.text('Tugwell'), findsNothing);
+    await tester.pumpWidget(const SizedBox());
+
+    state = await openBoard(
+      tester,
+      overview: true,
+      saved: saved,
+      initialStop: 'NOWHERE',
+    );
+    expect(find.text('Tugwell'), findsWidgets);
+    expect(jammieStop(state.store), 'TUGWELL');
+  });
+
+  testWidgets('the whole day opens from the board', (tester) async {
+    await openBoard(tester, overview: true);
+    await reveal(tester, find.text('All times today'));
+    await tester.tap(find.text('All times today'));
+    await tester.pumpAndSettle();
+    expect(find.text('Monday 16 November'), findsOneWidget);
+    final rows = tester.widgetList(find.byType(DepartureRow)).length;
+    await tester.tap(find.text('Show earlier times'));
+    await tester.pumpAndSettle();
+    expect(find.text('Gone'), findsWidgets);
+    expect(
+      tester.widgetList(find.byType(DepartureRow)).length,
+      greaterThan(rows),
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('a covered board stops checking while a route is open', (
+    tester,
+  ) async {
+    final state = await openBoard(tester, overview: true);
+    await tester.tap(find.byType(NextBusCover));
+    await tester.pumpAndSettle();
+    expect(find.byType(TimetablePage), findsOneWidget);
+    final before = state.store.refreshes;
+    await tester.pump(const Duration(minutes: 5));
+    await tester.pumpAndSettle();
+    // Only the route on screen.
+    expect(state.store.refreshes, before + 1);
+  });
+
+  testWidgets('a tablet shows the route beside the board and keeps it', (
+    tester,
+  ) async {
+    await openBoard(tester, overview: true, size: const Size(1200, 800));
+    // Nothing is chosen yet, so the next bus's route is already there.
+    expect(find.byType(TimetablePage), findsOneWidget);
+    final later = find.byType(DepartureRow).first;
+    await tester.tap(later);
+    await tester.pumpAndSettle();
+    expect(tester.widget<DepartureRow>(later).selected, isTrue);
+    expect(find.byType(NextBusCover), findsOneWidget);
+    await tester.tap(find.text('Tomorrow'));
+    await tester.pumpAndSettle();
+
+    tester.view.physicalSize = const Size(500, 900);
+    await tester.pumpAndSettle();
+    expect(find.byType(TimetablePage), findsOneWidget);
+    expect(find.textContaining('Tuesday 17 November'), findsWidgets);
+    tester.view.physicalSize = const Size(1200, 800);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Tuesday 17 November'), findsWidgets);
+    expect(find.byType(NextBusCover), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('a page opened from the first route survives a narrow window', (
+    tester,
+  ) async {
+    await openBoard(tester, overview: true, size: const Size(1200, 800));
+    await tester.scrollUntilVisible(
+      find.text('Full timetable'),
+      200,
+      scrollable: find.descendant(
+        of: find.byType(TimetablePage),
+        matching: find.byWidgetPredicate(
+          (widget) =>
+              widget is Scrollable &&
+              widget.axisDirection == AxisDirection.down,
+        ),
+      ),
+    );
+    await tester.tap(find.text('Full timetable'));
+    await tester.pumpAndSettle();
+    expect(find.byType(FullTablePage), findsOneWidget);
+    tester.view.physicalSize = const Size(500, 900);
+    await tester.pumpAndSettle();
+    expect(find.byType(FullTablePage), findsOneWidget);
+    // The page in front takes the touch, not the list it covers.
+    final back = find.descendant(
+      of: find.byType(FullTablePage),
+      matching: find.byIcon(PhosphorIconsRegular.arrowLeft),
+    );
+    expect(back.hitTestable(), findsOneWidget);
+    await tester.tap(back);
+    await tester.pumpAndSettle();
+    expect(find.byType(FullTablePage), findsNothing);
+    expect(find.byType(NextBusCover).hitTestable(), findsOneWidget);
+  });
+
+  testWidgets('a wide table pages sideways and keeps the student’s stop', (
+    tester,
+  ) async {
+    final route = ShuttleRoute(
+      id: 'wide',
+      number: '3',
+      name: 'Long way round',
+      notice: '',
+      sourceUrl: 'https://docs.google.com/spreadsheets/d/e/sample/pubhtml',
+      tabs: [
+        Timetable(
+          label: 'Mon - Fri',
+          gid: '0',
+          rows: [
+            [for (var i = 1; i < 10; i++) 'STOP $i'],
+            [for (var i = 1; i < 10; i++) '19:${10 + i}'],
+          ],
+        ),
+      ],
+    );
+    final board = await openBoard(
+      tester,
+      routes: [route],
+      saved: {
+        'jammieStops': ['STOP 2'],
+      },
+    );
+    await tester.pumpWidget(
+      ClockScope(
+        clock: board.clock,
+        child: MaterialApp(
+          theme: ridgeTheme(Brightness.light),
+          home: FullTablePage(
+            table: route.tabs.single,
+            route: route,
+            stopId: 'STOP 2',
+            day: DateTime.utc(2026, 11, 16),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('19:19').hitTestable(), findsNothing);
+    for (var i = 0; i < 4; i++) {
+      await tester.tap(find.byTooltip('Later stops'));
+      await tester.pumpAndSettle();
+    }
+    expect(find.text('19:19'), findsOneWidget);
+    expect(tester.getRect(find.text('19:19')).right, lessThan(390));
+    // Its own column waits at the edge.
+    expect(tester.getRect(find.text('19:12').last).left, greaterThan(0));
+    expect(tester.getRect(find.text('19:11')).right, lessThan(0));
+  });
 }

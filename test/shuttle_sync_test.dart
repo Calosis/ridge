@@ -77,13 +77,12 @@ void main() {
     failedSource = store.routes[1].sourceUrl;
     final previous = store.routes[1].encode();
     store.content.guides.clear();
-    store.content.profile = '349';
     store.content.updatedAt = DateTime.now();
     await store.syncShuttles();
     expect(peak, lessThanOrEqualTo(6));
     expect(store.routes[1].encode(), previous);
     expect(store.routes.where((r) => r.checkedAt != null).length, 3);
-    expect(store.shuttleError, contains('1 route'));
+    expect(store.shuttleError, isNull, reason: 'nothing here is old');
   });
 
   test('guide dates and the identity of routes with spaced numbers refresh independently of sheets', () async {
@@ -155,7 +154,7 @@ void main() {
       portal: StudentPortal(
         client: MockClient((_) => metadata.future),
         cookieReader: () async => '',
-      ),
+      )..authenticated = true,
     );
     addTearDown(store.dispose);
     store.routes = store.routes.take(6).toList();
@@ -176,8 +175,7 @@ void main() {
     expect(peak, 6);
     metadata.complete(http.Response('', 503));
     await refresh;
-    expect(store.shuttleSyncCompleted, 6);
-    expect(store.shuttleSyncTotal, 6);
+    expect(store.shuttleProgress.value, (completed: 6, total: 6));
   });
 
   test('fresh routes skip downloads; recent tab discovery is reused; force rediscovers', () async {
@@ -195,7 +193,6 @@ void main() {
     addTearDown(store.dispose);
     store.routes = [store.routes[1]];
     store.content.guides.clear();
-    store.content.profile = '349';
     store.content.updatedAt = DateTime.now();
     await store.syncShuttles();
     expect(discovery, 1);

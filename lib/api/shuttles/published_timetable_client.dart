@@ -18,9 +18,9 @@ class PublishedTimetableClient {
 
     return _http.get(
       source,
-      timeout: const Duration(seconds: 15),
+      timeout: const Duration(seconds: 25),
       maxBytes: 2000000,
-      unavailableMessage: 'Timetable source unavailable',
+      unavailableMessage: 'No answer about this timetable',
     );
   }
 

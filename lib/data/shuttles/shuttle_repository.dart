@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
@@ -8,7 +9,13 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../../api/shuttles/published_timetable_client.dart';
 import '../bundled_campus_data.dart';
 import '../campus/uct_content.dart';
+import '../freshness.dart';
+import '../live/live_data.dart';
+import '../portal/student_models.dart' show uctTime;
 import 'published_shuttles.dart';
+import 'shuttle_advice.dart';
+import 'shuttle_editions.dart';
+import 'shuttle_pdfs.dart';
 import 'shuttle_timetable.dart';
 
 /// Owns the timetable inventory, persisted route data and refresh progress.
@@ -18,18 +25,96 @@ class ShuttleRepository extends ChangeNotifier {
     required this.content,
     required this._favoriteIds,
     http.Client? client,
-  }) : _client = PublishedTimetableClient(client: client);
+    LiveFeed<JammieAdvice> Function()? page,
+    this._now = DateTime.now,
+  }) : _client = PublishedTimetableClient(client: client),
+       _openPage = page,
+       _pdfs = ShuttlePdfs(preferences: preferences, client: client, now: _now);
 
   final SharedPreferences preferences;
   final UctContent content;
   final Set<String> Function() _favoriteIds;
   final PublishedTimetableClient _client;
+  final ShuttlePdfs _pdfs;
+  final DateTime Function() _now;
 
-  List<ShuttleRoute> routes = [];
+  /// UCT's page about the Jammie, which lists the PDFs.
+  final LiveFeed<JammieAdvice> Function()? _openPage;
+  LiveFeed<JammieAdvice>? _page;
+
+  /// As in UCT's sheets.
+  List<ShuttleRoute> _sheets = [];
+  List<ShuttleRoute>? _all;
+
+  /// Every route, with the timetables that UCT has for a vacation or another
+  /// special time of the year. See [ShuttleEditions.on].
+  List<ShuttleRoute> get routes {
+    if (_all case final all?) return all;
+
+    final all = _all = _pdfs.addTo(_sheets, idOf: _knownId);
+    _remember(all);
+    return all;
+  }
+
+  set routes(List<ShuttleRoute> value) {
+    _sheets = value;
+    _all = null;
+    _remember(value);
+  }
+
+  /// The id of each route number, for as long as Ridge is on this phone.
+  ///
+  /// Saved routes, pins, widgets and the last stop on a route go by the id. UCT
+  /// can publish a route as a sheet, then as one PDF after the other, and then
+  /// as a sheet again, and a student who is signed out only gets the PDFs. The
+  /// first id a number had is the one it keeps.
+  final _ids = <String, String>{};
+  static const _idsKey = 'shuttleRouteIds';
+
+  static String _idKey(Set<String> numbers) =>
+      (numbers.toList()..sort()).join('-');
+
+  /// The id of the route with these [numbers], or with one of them: UCT has had
+  /// a sheet for 10 and 17 together, and a PDF for 10 alone.
+  String? _knownId(Set<String> numbers) {
+    final id =
+        _ids[_idKey(numbers)] ??
+        _ids.entries
+            .where((entry) => entry.key.split('-').any(numbers.contains))
+            .firstOrNull
+            ?.value;
+    // A sheet that has it already is another route by now.
+    return _sheets.any((route) => route.id == id) ? null : id;
+  }
+
+  void _remember(List<ShuttleRoute> routes) {
+    final before = _ids.length;
+    for (final route in routes) {
+      final numbers = jammieNumbers(route.number.replaceAll(' ', ''));
+      if (numbers.isNotEmpty) _ids.putIfAbsent(_idKey(numbers), () => route.id);
+    }
+    if (_ids.length == before || _disposed) return;
+    unawaited(preferences.setString(_idsKey, jsonEncode(_ids)));
+  }
+
+  void _loadIds() {
+    try {
+      final saved = jsonDecode(preferences.getString(_idsKey) ?? '{}');
+      _ids.addAll((saved as Map).cast<String, String>());
+    } catch (_) {
+      // Damaged. The saved sheets still have theirs.
+    }
+  }
+
+  /// The PDFs on UCT's page, as last read.
+  List<JammieSheet> get sheets => _pdfs.sheets;
+
   bool _disposed = false;
   Future<void>? _catalogueRefresh;
   Future<void>? _shuttleSync;
   Future<void> _shuttleParsing = Future.value();
+  Future<void> _pdfRounds = Future.value();
+  List<JammieSheet>? _listed;
   final Map<String, Future<ShuttleRoute>> _routeRefreshes = {};
   final _shuttleProgress = ValueNotifier((completed: 0, total: 0));
 
@@ -51,8 +136,38 @@ class ShuttleRepository extends ChangeNotifier {
         DateTime.now().difference(at) >= const Duration(hours: 1);
   }
 
+  /// How long published times can be shown without a word about their age.
+  static const goodFor = GoodFor.today;
+
+  /// What a page has to say about the times it shows, in plain words. Null
+  /// while they are good, whatever became of the last attempt.
   String? shuttleError;
+
+  /// Why the last attempt did not bring everything, for a student who asked.
+  Object? shuttleTrouble;
+
+  /// Says something only when one of [sheets] is too old to pass over. Those
+  /// that are for other dates mislead nobody, and a PDF is for the dates on it.
+  void _judge(Iterable<ShuttleRoute> sheets) {
+    final now = _now();
+    final today = shuttleDay(uctTime(now));
+    final old = [
+      for (final route in sheets)
+        if (route.checkedAt case final at?
+            when isOld(at, now, goodFor) && route.covers(today))
+          at,
+    ]..sort();
+    shuttleError = old.isEmpty
+        ? null
+        : 'Some times were last updated '
+              '${readWhen(uctTime(old.first), uctTime(now))}. '
+              'They may have changed since.';
+  }
+
   Future<void> load() async {
+    _loadIds();
+    _pdfs.load();
+    _page = _openPage?.call()?..addListener(_pageChanged);
     final saved = _readSavedInventory();
     if (saved != null) {
       routes = saved.map(_withSavedTimetable).toList();
@@ -129,7 +244,7 @@ class ShuttleRepository extends ChangeNotifier {
 
   Future<void> _saveInventory() => preferences.setString(
     'shuttleInventory',
-    jsonEncode(routes.map((route) => route.toJson()).toList()),
+    jsonEncode(_sheets.map((route) => route.toJson()).toList()),
   );
 
   /// New route links and workbook tabs come from UCT's live pocket guide.
@@ -153,11 +268,11 @@ class ShuttleRepository extends ChangeNotifier {
     if (_disposed || published.isEmpty) return;
 
     final previousError = shuttleError;
-    shuttleError = null;
+    final unread = <ShuttleRoute>[];
     final results = await Future.wait(
       published.map((source) async {
         if (_disposed) return null;
-        final old = routes
+        final old = _sheets
             .where(
               (r) =>
                   r.number.replaceAll(' ', '') ==
@@ -187,7 +302,10 @@ class ShuttleRepository extends ChangeNotifier {
         try {
           final tabs = await _fetchTabs(source.source);
           return ShuttleRoute(
-            id: old?.id ?? 'pg${source.guideId}',
+            id:
+                old?.id ??
+                _knownId(jammieNumbers(source.number.replaceAll(' ', ''))) ??
+                'pg${source.guideId}',
             number: source.number,
             name: source.name,
             notice: source.notice.isEmpty
@@ -197,14 +315,15 @@ class ShuttleRepository extends ChangeNotifier {
             tabs: tabs,
             checkedAt: DateTime.now(),
           );
-        } catch (_) {
-          shuttleError = 'A changed UCT timetable could not be downloaded. Check service updates for the latest source.';
+        } catch (reason) {
+          shuttleTrouble = reason;
+          if (old != null) unread.add(old);
           return old;
         }
       }),
     );
     final next = results.whereType<ShuttleRoute>().map((candidate) {
-      final latest = routes
+      final latest = _sheets
           .where(
             (r) => r.id == candidate.id && r.sourceUrl == candidate.sourceUrl,
           )
@@ -229,12 +348,13 @@ class ShuttleRepository extends ChangeNotifier {
         checkedAt: latest.checkedAt,
       );
     }).toList();
-    final changed = next.isNotEmpty && !listEquals(next, routes);
+    final changed = next.isNotEmpty && !listEquals(next, _sheets);
     if (_disposed) return;
     if (changed) {
       routes = next;
       await _saveInventory();
     }
+    if (unread.isNotEmpty) _judge(unread);
     if (!_disposed && (changed || shuttleError != previousError)) {
       notifyListeners();
     }
@@ -263,11 +383,11 @@ class ShuttleRepository extends ChangeNotifier {
     final failed = <(String, String)>{};
     final saved = _favoriteIds();
     _shuttleProgress.value = (completed: 0, total: 0);
-    shuttleError = null;
+    shuttleTrouble = null;
 
     Future<void> checkRoutes() async {
       final pending =
-          routes
+          _sheets
               .where(
                 (route) =>
                     !attempted.contains((route.id, route.sourceUrl)) &&
@@ -298,11 +418,12 @@ class ShuttleRepository extends ChangeNotifier {
           while (!_disposed && cursor < pending.length) {
             final route = pending[cursor++];
             try {
-              await refreshRoute(
+              await _refreshSheet(
                 route,
                 discoverTabs: force || shouldDiscoverShuttleTabs(route),
               );
-            } catch (_) {
+            } catch (reason) {
+              shuttleTrouble = reason;
               failed.add((route.id, route.sourceUrl));
             } finally {
               if (!_disposed) {
@@ -319,22 +440,67 @@ class ShuttleRepository extends ChangeNotifier {
 
     // Cached sources can refresh immediately; unrelated map/configuration
     // requests must not hold up the first updated timetable.
-    await Future.wait([checkRoutes(), refreshCatalogue()]);
+    await Future.wait([
+      checkRoutes(),
+      refreshCatalogue(),
+      _syncPdfs(asked: force),
+    ]);
     if (_disposed) return;
     // Reconcile new/changed sources discovered by the guide. Already checked
     // sources and newly downloaded catalogue entries aren't fetched twice.
     await checkRoutes();
     if (_disposed) return;
 
-    final failures = failed
-        .where((key) => routes.any((r) => (r.id, r.sourceUrl) == key))
-        .length;
-    if (failures > 0) {
-      shuttleError =
-          'Couldn’t update $failures ${failures == 1 ? 'route' : 'routes'}. Saved times are still available.';
-    }
+    _judge(_sheets.where((r) => failed.contains((r.id, r.sourceUrl))));
     notifyListeners();
   }
+
+  /// Looks for PDFs when UCT's sheets leave out one of the coming days, which
+  /// is before and in a vacation. In the term nothing is asked for here.
+  Future<void> _syncPdfs({required bool asked}) async {
+    final page = _page;
+    if (page == null || _disposed) return;
+
+    final today = shuttleDay(uctTime(_now()));
+    final covered =
+        _sheets.isNotEmpty &&
+        _sheets.every(
+          (route) => [
+            for (var ahead = 0; ahead <= 7; ahead++)
+              today.add(Duration(days: ahead)),
+          ].every(route.covers),
+        );
+    if (!covered) await (asked ? page.refresh() : page.open());
+    await _readPdfs(asked: asked);
+  }
+
+  /// The list on UCT's page, from the copy on this phone or from UCT.
+  void _pageChanged() {
+    final sheets = _page?.value.valueOrNull?.sheets;
+    if (_disposed || sheets == null || identical(sheets, _listed)) return;
+
+    _listed = sheets;
+    _pdfs.list(sheets);
+    _all = null;
+    notifyListeners();
+    unawaited(_readPdfs(asked: false));
+  }
+
+  /// One round at a time. With nothing new to read a round ends at once.
+  Future<void> _readPdfs({required bool asked}) =>
+      _pdfRounds = _pdfRounds.then((_) async {
+        if (_disposed) return;
+        final trouble = await _pdfs.refresh(
+          _sheets,
+          asked: asked,
+          onChange: () {
+            if (_disposed) return;
+            _all = null;
+            notifyListeners();
+          },
+        );
+        if (trouble != null) shuttleTrouble = trouble;
+      });
 
   String? boardingStop(String routeId) =>
       preferences.getString('shuttleStop:$routeId');
@@ -384,11 +550,40 @@ class ShuttleRepository extends ChangeNotifier {
     return result;
   }
 
+  /// The timetables of one route, because the student has it open: its sheet,
+  /// and the PDFs when the sheet is for other dates.
   Future<ShuttleRoute> refreshRoute(
     ShuttleRoute route, {
     bool discoverTabs = false,
+    bool asked = false,
   }) {
-    final current = routes.where((r) => r.id == route.id).firstOrNull ?? route;
+    final today = shuttleDay(uctTime(_now()));
+    ShuttleRoute? current() =>
+        routes.where((r) => r.id == route.id).firstOrNull;
+    final sheet = _sheets.where((r) => r.id == route.id).firstOrNull;
+    if (sheet != null &&
+        sheet.covers(today) &&
+        current()?.on(today).isPdf != true) {
+      return _refreshSheet(sheet, discoverTabs: discoverTabs);
+    }
+    return Future(() async {
+      final reading = _syncPdfs(asked: asked);
+      try {
+        if (sheet != null) {
+          await _refreshSheet(sheet, discoverTabs: discoverTabs);
+        }
+      } finally {
+        await reading;
+      }
+      return current() ?? route;
+    });
+  }
+
+  Future<ShuttleRoute> _refreshSheet(
+    ShuttleRoute route, {
+    bool discoverTabs = false,
+  }) {
+    final current = _sheets.where((r) => r.id == route.id).firstOrNull ?? route;
     final key = '${current.id}|${current.sourceUrl}|$discoverTabs';
     return _routeRefreshes[key] ??=
         _refreshRoute(current, discoverTabs: discoverTabs).whenComplete(() {
@@ -411,7 +606,7 @@ class ShuttleRepository extends ChangeNotifier {
             source,
             route.tabs.map((tab) => (label: tab.label, gid: tab.gid)).toList(),
           );
-    final current = routes.where((r) => r.id == route.id).firstOrNull;
+    final current = _sheets.where((r) => r.id == route.id).firstOrNull;
     if (_disposed || current == null || current.sourceUrl != route.sourceUrl) {
       return current ?? route;
     }
@@ -432,7 +627,7 @@ class ShuttleRepository extends ChangeNotifier {
       'schedule:visible-v1:${route.id}',
       updated.encode(),
     );
-    routes = routes.map((r) => identical(r, current) ? updated : r).toList();
+    routes = _sheets.map((r) => identical(r, current) ? updated : r).toList();
     await save;
     if (!_disposed) notifyListeners();
     return updated;
@@ -441,7 +636,9 @@ class ShuttleRepository extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _page?.removeListener(_pageChanged);
     _client.close();
+    _pdfs.close();
     _shuttleProgress.dispose();
     super.dispose();
   }

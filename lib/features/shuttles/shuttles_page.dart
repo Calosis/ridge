@@ -1,90 +1,195 @@
 import 'dart:async';
-import 'dart:math' as math;
 
-import 'package:flutter/foundation.dart' show mapEquals, setEquals;
+import 'package:flutter/foundation.dart' show listEquals, setEquals;
 import 'package:material_ui/material_ui.dart';
+import 'package:phosphor_icons/phosphor_icons.dart';
 
+import '../../api/portal/student_portal.dart' show StudentSession;
 import '../../app/campus_store.dart';
 import '../../core/campus_clock.dart';
+import '../../data/live/public_holidays.dart';
 import '../../data/shuttles/shuttle_departures.dart';
+import '../../data/shuttles/shuttle_editions.dart';
+import '../../data/shuttles/shuttle_journeys.dart' show shuttleStopId;
 import '../../data/shuttles/shuttle_timetable.dart';
 import '../../theme/ridge_theme.dart';
-import '../../ui/common.dart';
-import '../../ui/ridge_refresh.dart';
+import '../../ui/ridge_components.dart';
+import '../../ui/ridge_navigation.dart';
+import '../../ui/ridge_skeleton.dart';
+import '../student/student_login_page.dart';
+import 'departure_board.dart';
+import 'journeys/shuttle_journey_page.dart';
+import 'jammie_maps_page.dart';
+import 'jammie_notes.dart';
+import 'next_jammie.dart';
 import 'shuttle_components.dart';
 import 'shuttle_live.dart';
 import 'shuttle_route_list_header.dart';
+import 'stop_day_page.dart';
+import 'stop_picker.dart';
 import 'timetables/timetable_page.dart';
 
+export 'shuttle_components.dart' show ShuttleRouteBadge;
 export 'timetables/full_table_page.dart';
 export 'timetables/timetable_page.dart';
 
-class ShuttlesPage extends StatefulWidget {
-  const ShuttlesPage({super.key, required this.store});
+/// What is open beside the board: a route, and the departure that was tapped.
+typedef _Open = ({String route, String? stop, DateTime? at});
+
+_Open _openId(String route, [JammieTrip? trip]) =>
+    (route: route, stop: trip?.stopId, at: trip?.at);
+
+/// Opens a route's departures, beside the board where there is room. Search and
+/// Saved use this too. Pass [trip] to open at a departure the student has just
+/// tapped, or [stopId] and [at] to board somewhere other than their own stop,
+/// or at another time.
+void openRoute(
+  BuildContext context,
+  ShuttleRoute route,
+  CampusStore store, {
+  JammieTrip? trip,
+  String? stopId,
+  DateTime? at,
+}) => unawaited(
+  RidgeListDetail.open(
+    context,
+    TimetablePage(
+      route: route,
+      store: store,
+      trip: trip,
+      stopId: stopId,
+      at: at,
+    ),
+    id: _openId(route.id, trip),
+  ),
+);
+
+/// Jammie. The board of the student's stop, with a route beside it where there
+/// is room.
+class ShuttlesPage extends StatelessWidget {
+  const ShuttlesPage({super.key, required this.store, this.initialStop});
 
   final CampusStore store;
 
+  /// A stop to show first, by [shuttleStopId], such as the one on a home-screen
+  /// widget. The student's own stop stays as it is until they choose another.
+  /// A stop that no timetable serves is ignored.
+  final String? initialStop;
+
   @override
-  State<ShuttlesPage> createState() => _ShuttlesPageState();
+  Widget build(BuildContext context) => JammieAdviceScope(
+    store: store,
+    child: RidgeListDetail(
+      placeholder: _NextRoute(store: store, visiting: initialStop),
+      list: _StopPage(store: store, visiting: initialStop),
+    ),
+  );
 }
 
-class _ShuttlesPageState extends State<ShuttlesPage> with ShuttleLive {
+/// Whether there is any timetable. A visitor can have routes of which Ridge
+/// knows no more than that UCT has a PDF.
+bool _hasTimes(List<ShuttleRoute> routes) =>
+    routes.any((route) => jammieStopsOn(route).isNotEmpty);
+
+/// The stops to show: [visiting] first where a timetable serves it, then the
+/// student's own.
+List<String> _stopsFor(CampusStore store, String? visiting) {
+  final id = visiting == null ? null : shuttleStopId(visiting);
+  final served =
+      id != null &&
+      store.routes.any((route) => jammieStopsOn(route).contains(id));
+  return {if (served) id, ...recentJammieStops(store)}.toList();
+}
+
+/// Titled with the student's stop, and opens on the next bus from it.
+class _StopPage extends StatefulWidget {
+  const _StopPage({required this.store, required this.visiting});
+
+  final CampusStore store;
+  final String? visiting;
+
+  @override
+  State<_StopPage> createState() => _StopPageState();
+}
+
+class _StopPageState extends State<_StopPage> with ShuttleLive {
   final search = TextEditingController();
-  final _stops = Expando<List<String>>();
+
+  /// Shown until the student chooses a stop here.
+  late String? visiting = widget.visiting;
   List<ShuttleRoute> _routes = [];
   Set<String> _favorites = {};
-  Map<String, String?> _boarding = {};
+
+  /// The student's stops, most recent first.
+  List<String> _stops = [];
   String? _storeError;
   String query = '';
-  bool savedOnly = false;
+  bool searching = false;
 
-  List<String> stopsFor(ShuttleRoute route) =>
-      _stops[route] ??= shuttleBoardingStops(route)
-          .map(shuttleStopName)
-          .toSet()
-          .toList();
+  /// Nothing was saved yet, or nothing for today, so routes appear as they
+  /// arrive.
+  bool _firstLoad = false;
+
+  (List<ShuttleRoute>, String?, DateTime, PublicHolidays?)? _boardsFor;
+  final _boards = <(String?, String), JammieBoard>{};
 
   @override
   void initState() {
     super.initState();
     _readStore();
+    _firstLoad = _routes.isEmpty;
     widget.store.addListener(_storeChanged);
+    widget.store.content.addListener(_accountChanged);
   }
 
   @override
-  void didUpdateWidget(covariant ShuttlesPage oldWidget) {
+  void didUpdateWidget(covariant _StopPage oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.visiting != widget.visiting) {
+      visiting = widget.visiting;
+      _readStore();
+    }
     if (oldWidget.store == widget.store) return;
 
     oldWidget.store.removeListener(_storeChanged);
+    oldWidget.store.content.removeListener(_accountChanged);
     _readStore();
     widget.store.addListener(_storeChanged);
+    widget.store.content.addListener(_accountChanged);
   }
 
   bool _readStore({bool keepRoutes = false}) {
     final store = widget.store;
     final routes = keepRoutes ? _routes : store.routes;
     final favorites = store.favorites;
-    final boarding = {
-      for (final route in routes) route.id: store.boardingStop(route.id),
-    };
+    final stops = keepRoutes && store.routes.isEmpty
+        ? _stops
+        : _stopsFor(store, visiting);
     final error = keepRoutes ? _storeError : store.shuttleError;
     if (identical(routes, _routes) &&
         setEquals(favorites, _favorites) &&
-        mapEquals(boarding, _boarding) &&
+        listEquals(stops, _stops) &&
         error == _storeError) {
       return false;
     }
 
     _routes = routes;
     _favorites = favorites;
-    _boarding = boarding;
+    _stops = stops;
     _storeError = error;
     return true;
   }
 
+  // Rows must not move under a finger while timetables arrive one by one.
   void _storeChanged() {
-    if (_readStore(keepRoutes: refreshing)) setState(() {});
+    final today = shuttleDay(ClockScope.now(context));
+    _firstLoad |= !_routes.any((route) => route.covers(today));
+    if (_readStore(keepRoutes: refreshing && !_firstLoad)) setState(() {});
+  }
+
+  /// Without timetables the page depends on whether UCT gives any.
+  void _accountChanged() {
+    if (_routes.isEmpty) setState(() {});
   }
 
   @override
@@ -92,437 +197,545 @@ class _ShuttlesPageState extends State<ShuttlesPage> with ShuttleLive {
     try {
       await widget.store.syncShuttles(force: force);
     } finally {
-      if (mounted) _readStore();
+      if (mounted) {
+        _readStore();
+        _firstLoad = _routes.isEmpty;
+      }
     }
   }
+
+  /// With no times at all the page says so itself.
+  @override
+  Object? get updateTrouble =>
+      _hasTimes(_routes) ? widget.store.shuttleTrouble : null;
 
   @override
   void dispose() {
     widget.store.removeListener(_storeChanged);
+    widget.store.content.removeListener(_accountChanged);
     search.dispose();
     super.dispose();
   }
 
+  /// Boards are worked out once per minute, stop and set of timetables.
+  JammieBoard _board(DateTime now, String stop, {ShuttleRoute? route}) {
+    final holidays = jammieHolidays(widget.store);
+    final source = (_routes, _stops.firstOrNull, shuttleMinute(now), holidays);
+    if (source != _boardsFor) {
+      _boards.clear();
+      _boardsFor = source;
+    }
+    return _boards[(route?.id, stop)] ??= jammieBoard(
+      route == null ? _routes : [route],
+      stop,
+      now,
+      published: holidays,
+    );
+  }
+
+  JammieBoard _routeBoard(DateTime now, ShuttleRoute route) =>
+      _board(now, _stopOn(route), route: route);
+
+  /// The stop in the title where the route serves it.
+  String _stopOn(ShuttleRoute route) {
+    final served = jammieStopsOn(route);
+    final stop = _stops.firstOrNull;
+    return served.contains(stop)
+        ? stop!
+        : jammieStopOn(widget.store, route) ?? served.firstOrNull ?? '';
+  }
+
+  Future<void> chooseStop() async {
+    final stop = await showJammieStopPicker(
+      context,
+      stops: jammieStopChoices(_routes),
+      selected: _stops.firstOrNull,
+      recent: _stops,
+    );
+    if (stop != null && mounted) await useStop(stop);
+  }
+
+  Future<void> useStop(String stop) async {
+    visiting = null;
+    await setJammieStop(widget.store, stop);
+    if (mounted) setState(_readStore);
+  }
+
+  Future<void> toggleSaved(ShuttleRoute route) async {
+    final saved = _favorites.contains(route.favoriteId);
+    await widget.store.toggleFavorite(route.favoriteId);
+    if (mounted) {
+      showRidgeToast(
+        context,
+        saved
+            ? '${route.name} removed from saved'
+            : '${route.name} saved to the top of your routes',
+      );
+    }
+  }
+
+  void toggleSearch() => setState(() {
+    searching = !searching;
+    search.clear();
+    query = '';
+  });
+
+  void _openDay(JammieBoard board) => unawaited(
+    RidgeListDetail.open(
+      context,
+      StopDayPage(
+        store: widget.store,
+        stopId: board.stopId,
+        day: board.day,
+        onOpen: (context, trip) =>
+            openRoute(context, trip.route, widget.store, trip: trip),
+      ),
+      id: (board.stopId, board.day),
+    ),
+  );
+
+  bool _matches(ShuttleRoute route, String term) => [
+    route.number,
+    route.number.replaceAll(' ', ''),
+    route.name,
+    for (final stop in jammieStopsOn(route)) shuttleStopName(stop),
+  ].join(' ').toLowerCase().contains(term);
+
   @override
   Widget build(BuildContext context) {
-    final store = widget.store;
+    // The boards go by it, so build again when government's list arrives.
+    JammieAdviceScope.holidays(context);
     final now = ClockScope.now(context);
-    final term = query.trim().toLowerCase();
-    final saved = <ShuttleRoute>[];
-    final unsaved = <ShuttleRoute>[];
-    DateTime? checkedAt;
-    for (final route in _routes) {
-      final checked = route.checkedAt;
-      if (checked != null &&
-          (checkedAt == null || checked.isBefore(checkedAt))) {
-        checkedAt = checked;
-      }
-      if (term.isNotEmpty &&
-          !'${route.number} ${route.number.replaceAll(' ', '')} ${route.name} ${stopsFor(route).join(' ')}'
-              .toLowerCase()
-              .contains(term)) {
-        continue;
-      }
-      if (_favorites.contains(route.favoriteId)) {
-        saved.add(route);
-      } else if (!savedOnly) {
-        unsaved.add(route);
-      }
-    }
-    final routes = [...saved, ...unsaved];
-    final routeIndices = {
-      for (final (index, route) in routes.indexed) route.id: index + 1,
-    };
-
-    return RidgeRefresh(
-      onRefresh: () => refresh(force: true),
-      refreshing: refreshing,
-      refreshLabel: 'Refreshing Jammie',
-      inlineFeedback: true,
-      child: LayoutBuilder(
-        builder: (context, constraints) => ListView.builder(
-          key: const PageStorageKey('jammie-routes'),
-          physics: const AlwaysScrollableScrollPhysics(),
-          keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-          padding:
-              EdgeInsets.symmetric(
-                horizontal: math.max(20.0, (constraints.maxWidth - 720) / 2),
-              ).copyWith(
-                top: 12,
-                bottom: 36 + MediaQuery.paddingOf(context).bottom,
-              ),
-          itemCount: routes.length + 2,
-          findChildIndexCallback: (key) =>
-              key is ValueKey<String> ? routeIndices[key.value] : null,
-          itemBuilder: (context, index) {
-            if (index == 0) {
-              return ShuttleRouteListHeader(
-                store: store,
-                search: search,
-                query: query,
-                savedOnly: savedOnly,
-                count: routes.length,
-                now: now,
-                freshness: _routes.isEmpty
-                    ? 'Timetables unavailable'
-                    : checkedAt == null
-                    ? 'Offline timetable'
-                    : shuttleFreshness(checkedAt, now),
-                refreshing: refreshing,
-                error: refreshing ? null : refreshError ?? _storeError,
-                onRefresh: () => refresh(force: true),
-                onSearch: (value) => setState(() => query = value),
-                onFilter: (value) => setState(() => savedOnly = value),
+    final stop = _stops.firstOrNull;
+    final loaded = _hasTimes(_routes);
+    final error = refreshing ? null : _storeError;
+    // Only of the timetables that count today, where any do.
+    final today = shuttleDay(now);
+    final counting = [
+      for (final route in _routes)
+        if (route.covers(today)) route.on(today),
+    ];
+    final read = counting.isEmpty ? _routes : counting;
+    final oldest = read.any((route) => route.checkedAt == null)
+        ? null
+        : read
+              .map((route) => route.checkedAt!)
+              .fold<DateTime?>(
+                null,
+                (a, b) => a == null || b.isBefore(a) ? b : a,
               );
-            }
-            if (index == routes.length + 1) {
-              return Column(
-                children: [
-                  if (_routes.isEmpty && !refreshing)
-                    const EmptyState(
-                      title: 'No timetables loaded',
-                      message: 'Refresh or check the published UCT timetables below.',
-                    )
-                  else if (routes.isEmpty && !refreshing)
-                    EmptyState(
-                      title: savedOnly && term.isEmpty
-                          ? 'No saved routes yet'
-                          : 'No routes found',
-                      message: savedOnly && term.isEmpty
-                          ? 'Tap a bookmark to keep a route here.'
-                          : 'Try a stop name, residence or route number.',
-                    ),
-                  const SizedBox(height: 20),
-                  ShuttleTravelNote(),
-                  TextButton.icon(
-                    onPressed: () => openLink(context, shuttleWebsite),
-                    icon: const Icon(Icons.open_in_new_rounded, size: 16),
-                    label: const Text('UCT route maps & service updates'),
-                  ),
-                  Text(
-                    'All departure times are scheduled and shown in SAST.',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(fontSize: 12, color: context.rc.ink2),
-                  ),
-                ],
-              );
-            }
 
-            final route = routes[index - 1];
-            return _ShuttleRouteRow(
-              key: ValueKey(route.id),
-              route: route,
-              store: store,
-              now: now,
-              stops: stopsFor(route),
-              term: term,
-              saved: _favorites.contains(route.favoriteId),
-              preferred: _boarding[route.id],
-            );
-          },
+    return RidgePage(
+      title: stop == null ? 'Jammie' : shuttleStopName(stop),
+      onTitleTap: stop == null ? null : chooseStop,
+      titleTapLabel: stop == null
+          ? null
+          : 'Boarding at ${shuttleStopName(stop)}. Change stop',
+      subtitle: !loaded
+          ? null
+          : refreshing
+          ? 'UCT’s timetable · Checking for changes'
+          : 'UCT’s timetable · ${shuttleFreshness(oldest, now)}',
+      actions: [
+        RidgeRoundButton(
+          icon: PhosphorIconsRegular.arrowsClockwise,
+          label: 'Refresh timetable',
+          onTap: () => refresh(force: true),
         ),
+      ],
+      maxWidth: RidgeSpace.maxWide,
+      onRefresh: () => refresh(force: true),
+      refreshing: refreshing && refreshAsked && loaded,
+      refreshLabel: 'Refreshing Jammie',
+      children: loaded
+          ? _content(context, now, stop, error)
+          : widget.store.content.needsAccount
+          ? [_Visitor(store: widget.store), _AboutTimes(store: widget.store)]
+          : [
+              if (refreshing)
+                _FirstLoad(store: widget.store)
+              else
+                RidgeEmpty(
+                  title: 'Couldn’t load the Jammie timetables',
+                  message: 'Try again in a minute, or open them on UCT’s site.',
+                  action: RidgeButton(
+                    label: 'Try again',
+                    onPressed: () => refresh(force: true),
+                  ),
+                ),
+              if (!refreshing) _AboutTimes(store: widget.store, times: false),
+            ],
+    );
+  }
+
+  List<Widget> _content(
+    BuildContext context,
+    DateTime now,
+    String? stop,
+    String? error,
+  ) {
+    final term = query.trim().toLowerCase();
+    final saved = searching
+        ? const <ShuttleRoute>[]
+        : _routes
+              .where((route) => _favorites.contains(route.favoriteId))
+              .toList();
+    final others = _routes
+        .where((route) => !saved.contains(route) && _matches(route, term))
+        .toList();
+    final open = RidgeListDetail.selected(context);
+    Widget group(List<ShuttleRoute> routes) => RidgeGroup(
+      inset: 72,
+      children: [
+        for (final route in routes)
+          JammieRouteRow(
+            key: ValueKey(route.id),
+            selected: open is _Open && open.route == route.id,
+            route: route,
+            board: _routeBoard(now, route),
+            yourStop: _routeBoard(now, route).stopId == _stops.firstOrNull,
+            now: now,
+            onTap: () =>
+                openRoute(context, route, widget.store, stopId: _stopOn(route)),
+            onLongPress: () => toggleSaved(route),
+          ),
+      ],
+    );
+
+    return [
+      if (stop == null)
+        _ChooseStop(
+          stops: jammieStopChoices(_routes),
+          onChoose: useStop,
+          onAll: chooseStop,
+        )
+      else
+        DepartureBoard(
+          key: ValueKey(stop),
+          store: widget.store,
+          board: _board(now, stop),
+          now: now,
+          onOpen: (trip) =>
+              openRoute(context, trip.route, widget.store, trip: trip),
+          isOpen: (trip) => open == _openId(trip.route.id, trip),
+          onDay: () => _openDay(_board(now, stop)),
+          beside: _board(now, stop).beside((id) => _board(now, id)),
+          onStop: useStop,
+        ),
+      if (error != null)
+        Padding(
+          padding: const EdgeInsets.only(top: RidgeSpace.m),
+          child: RidgeNote(
+            error,
+            action: 'Try again',
+            onAction: () => refresh(force: true),
+          ),
+        ),
+      RidgeColumns(
+        flow: true,
+        maxColumns: 2,
+        minWidth: jammieColumn,
+        gap: RidgeSpace.xl,
+        runGap: 0,
+        children: [
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const RidgeSection('Plan a trip'),
+              const SizedBox(height: 6),
+              RidgeSearchField(
+                hint: 'Where do you want to go?',
+                icon: PhosphorIconsRegular.path,
+                trailing: Icon(
+                  PhosphorIconsRegular.arrowRight,
+                  size: 18,
+                  color: context.rc.ink3,
+                ),
+                onTap: () => ridgePush<void>(
+                  context,
+                  ShuttleJourneyPage(
+                    store: widget.store,
+                    initialOriginStop: stop,
+                    askDestination: true,
+                  ),
+                ),
+              ),
+              if (saved.isNotEmpty) ...[
+                const RidgeSection('Saved routes'),
+                const SizedBox(height: 6),
+                group(saved),
+              ],
+            ],
+          ),
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              ShuttleRouteListHeader(
+                title: saved.isEmpty ? 'All routes' : 'Other routes',
+                search: search,
+                searching: searching,
+                onSearch: (value) => setState(() => query = value),
+                onToggle: toggleSearch,
+              ),
+              if (others.isNotEmpty)
+                group(others)
+              else if (searching)
+                const RidgeEmpty(
+                  compact: true,
+                  icon: PhosphorIconsRegular.magnifyingGlass,
+                  title: 'No routes found',
+                  message: 'Try a stop name, residence or route number.',
+                )
+              else
+                Text('Every route is saved above.', style: context.type.meta),
+            ],
+          ),
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              JammieNotes(store: widget.store),
+              _AboutTimes(store: widget.store),
+            ],
+          ),
+        ],
       ),
+    ];
+  }
+}
+
+/// Beside the board until something is opened: the route of the next bus.
+///
+/// It stays on that route while the student reads it, and moves only when they
+/// change their stop.
+class _NextRoute extends StatefulWidget {
+  const _NextRoute({required this.store, required this.visiting});
+
+  final CampusStore store;
+  final String? visiting;
+
+  @override
+  State<_NextRoute> createState() => _NextRouteState();
+}
+
+class _NextRouteState extends State<_NextRoute> {
+  ({String stop, ShuttleRoute route})? shown;
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: Listenable.merge([widget.store, widget.store.content]),
+    builder: (context, _) {
+      final visitor =
+          !_hasTimes(widget.store.routes) && widget.store.content.needsAccount;
+      final stop = _stopsFor(widget.store, widget.visiting).firstOrNull;
+      if (stop != shown?.stop) shown = null;
+      if (shown == null && stop != null) {
+        final next = jammieBoard(
+          widget.store.routes,
+          stop,
+          ClockScope.now(context),
+          published: JammieAdviceScope.holidays(context),
+        ).trips.firstOrNull;
+        if (next != null) shown = (stop: stop, route: next.route);
+      }
+      return switch (shown) {
+        (:final stop, :final route) => TimetablePage(
+          key: ValueKey((stop, route.id)),
+          route: route,
+          store: widget.store,
+          stopId: stop,
+        ),
+        null => ColoredBox(
+          color: context.rc.canvas,
+          child: Center(
+            child: SingleChildScrollView(
+              child: RidgeEmpty(
+                title: visitor ? 'No times to show here' : 'No route open',
+                message: visitor
+                    ? 'Pick one of UCT’s timetables. It opens on its own page.'
+                    : stop == null
+                    ? 'Choose your stop or a route to see its times here.'
+                    : 'Choose a route to see its times here.',
+              ),
+            ),
+          ),
+        ),
+      };
+    },
+  );
+}
+
+/// The first visit: one question, answered with one tap.
+class _ChooseStop extends StatelessWidget {
+  const _ChooseStop({
+    required this.stops,
+    required this.onChoose,
+    required this.onAll,
+  });
+
+  final List<JammieStopChoice> stops;
+  final ValueChanged<String> onChoose;
+  final VoidCallback onAll;
+
+  @override
+  Widget build(BuildContext context) {
+    final busiest = [...stops]
+      ..sort((a, b) => b.routes.length.compareTo(a.routes.length));
+    final shown = busiest.take(5).toList();
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text('Where do you catch it?', style: context.type.heading),
+        const SizedBox(height: 4),
+        Text(
+          'Choose your stop to see its next bus here.',
+          style: context.type.meta,
+        ),
+        const SizedBox(height: RidgeSpace.m),
+        RidgeCard(
+          padding: EdgeInsets.zero,
+          child: Column(
+            children: [
+              for (final stop in shown) ...[
+                JammieStopRow(
+                  stop: stop,
+                  gutter: RidgeSpace.l,
+                  onTap: () => onChoose(stop.id),
+                ),
+                Divider(
+                  indent: RidgeSpace.l,
+                  endIndent: RidgeSpace.l,
+                  color: context.rc.line.withValues(alpha: .7),
+                ),
+              ],
+              RidgePress(
+                onTap: onAll,
+                depth: .985,
+                child: SizedBox(
+                  height: 52,
+                  child: Center(
+                    child: Text(
+                      'See all ${stops.length} stops',
+                      style: context.type.label.copyWith(
+                        color: context.rc.link,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
     );
   }
 }
 
-class _ShuttleRouteRow extends StatelessWidget {
-  const _ShuttleRouteRow({
-    super.key,
-    required this.route,
-    required this.store,
-    required this.now,
-    required this.stops,
-    required this.term,
-    required this.saved,
-    required this.preferred,
-  });
+/// What UCT publishes for everybody: its timetables and its notes. It gives its
+/// stops, and the links that Ridge reads times from, to accounts only.
+class _Visitor extends StatelessWidget {
+  const _Visitor({required this.store});
 
-  final ShuttleRoute route;
   final CampusStore store;
-  final DateTime now;
-  final List<String> stops;
-  final String term;
-  final bool saved;
-  final String? preferred;
 
   @override
   Widget build(BuildContext context) {
-    final c = context.rc;
-    final primaryStop = preferred == null ? null : shuttleStopName(preferred!);
-    final boarding = stops.contains(primaryStop) ? primaryStop : null;
-    final next = boarding == null
-        ? null
-        : _nextAtBoardingStop(route, preferred, now);
-    final match = term.isEmpty
-        ? null
-        : stops.where((stop) => stop.toLowerCase().contains(term)).firstOrNull;
-    final preview = {?match, ?boarding, ...stops}.take(2).toList();
-    final more = stops.length - preview.length;
+    final sheets = JammieAdviceScope.sheets(context);
+    final portal = store.studentPortal;
+    final ended = portal.session == StudentSession.ended;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const SizedBox(height: RidgeSpace.s),
+        RidgeSignIn.section(
+          title: 'See the next bus from your stop',
+          message: ended
+              ? 'Sign in again to see the next bus from your stop.'
+              : 'And plan a trip with the Jammie.',
+          scene: DeskScene.map,
+          ended: ended,
+          onSignIn: () => StudentLoginPage.open(context, portal),
+        ),
+        if (sheets.isNotEmpty) ...[
+          const RidgeSection('UCT’s timetables'),
+          JammieSheetRows(sheets),
+        ],
+        JammieNotes(store: store, sheets: false),
+      ],
+    );
+  }
+}
 
-    final stopLines = Column(
+/// What the times are, once, at the end of the page.
+class _AboutTimes extends StatelessWidget {
+  const _AboutTimes({required this.store, this.times = true});
+
+  final CampusStore store;
+
+  /// Whether there are any times on the page.
+  final bool times;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.only(top: RidgeSpace.xl),
+    child: Column(
       crossAxisAlignment: CrossAxisAlignment.start,
-      spacing: 3,
       children: [
-        for (final name in preview)
-          _RouteStopLine(
-            name: name,
-            boarding: name == boarding,
-            emphasized: name == match,
+        if (times)
+          Text(
+            'These are UCT’s timetable times. Buses can run late.',
+            style: context.type.meta,
           ),
-        if (next != null)
-          _RouteStopLine(
-            name: 'Next at ${next.time}',
-            semanticsLabel: 'Next scheduled departure at ${next.time}',
-            icon: Icons.schedule_rounded,
-            emphasized: true,
-          ),
+        RidgeButton(
+          label: 'Route maps',
+          icon: PhosphorIconsRegular.mapTrifold,
+          variant: RidgeButtonStyle.quiet,
+          small: true,
+          onPressed: () => JammieMapsPage.open(context, store),
+        ),
       ],
-    );
-    final details = Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        if (more > 0)
-          DecoratedBox(
-            decoration: ShapeDecoration(
-              color: c.fynbos.withValues(alpha: .10),
-              shape: const StadiumBorder(),
-            ),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-              child: Text(
-                '+$more\u00a0${more == 1 ? 'stop' : 'stops'}',
-                semanticsLabel: '$more more stops',
-                style: TextStyle(
-                  fontSize: 11,
-                  fontWeight: FontWeight.w600,
-                  color: c.fynbos,
-                ),
-              ),
-            ),
-          ),
-        Icon(Icons.chevron_right_rounded, color: c.ink2, size: 17),
-      ],
-    );
+    ),
+  );
+}
 
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 8),
-      child: Material(
-        color: c.surface,
-        shape: ridgeShape(18, side: BorderSide(color: c.line)),
-        clipBehavior: Clip.antiAlias,
-        child: Stack(
+class _FirstLoad extends StatelessWidget {
+  const _FirstLoad({required this.store});
+
+  final CampusStore store;
+
+  @override
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      ValueListenableBuilder(
+        valueListenable: store.shuttleProgress,
+        builder: (context, progress, _) => Semantics(
+          liveRegion: true,
+          child: Text(
+            progress.total == 0
+                ? 'Getting UCT’s timetables'
+                : 'Getting UCT’s timetables, ${progress.completed} of ${progress.total}',
+            style: context.type.meta,
+          ),
+        ),
+      ),
+      const SizedBox(height: RidgeSpace.m),
+      const RidgeSkeleton(
+        child: Column(
           children: [
-            InkWell(
-              onTap: () => _openTimetable(context, route, store),
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(12, 10, 12, 11),
-                child: Column(
-                  children: [
-                    Padding(
-                      padding: const EdgeInsetsDirectional.only(end: 42),
-                      child: ConstrainedBox(
-                        constraints: const BoxConstraints(minHeight: 38),
-                        child: ShuttleRouteHeading(
-                          number: route.number,
-                          child: Text(
-                            route.name,
-                            style: TextStyle(
-                              color: c.ink,
-                              fontSize: 16,
-                              fontWeight: FontWeight.w700,
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                    if (preview.isNotEmpty) ...[
-                      const SizedBox(height: 8),
-                      Divider(height: 1, color: c.line),
-                      const SizedBox(height: 8),
-                      LayoutBuilder(
-                        builder: (context, constraints) {
-                          final scaledText = MediaQuery.textScalerOf(context)
-                              .scale(12.5);
-                          if (more > 0 &&
-                              constraints.maxWidth < scaledText * 16) {
-                            return Column(
-                              crossAxisAlignment: CrossAxisAlignment.stretch,
-                              children: [
-                                stopLines,
-                                const SizedBox(height: 6),
-                                Align(
-                                  alignment: AlignmentDirectional.centerEnd,
-                                  child: details,
-                                ),
-                              ],
-                            );
-                          }
-                          return Row(
-                            children: [
-                              Expanded(child: stopLines),
-                              const SizedBox(width: 8),
-                              details,
-                            ],
-                          );
-                        },
-                      ),
-                    ],
-                  ],
-                ),
-              ),
+            SkeletonBlock(
+              width: double.infinity,
+              height: 236,
+              radius: RidgeRadius.card,
             ),
-            PositionedDirectional(
-              top: 5,
-              end: 3,
-              child: IconButton(
-                tooltip: saved ? 'Remove from saved' : 'Save',
-                color: saved ? c.fynbos : c.ink2,
-                onPressed: () => store.toggleFavorite(route.favoriteId),
-                icon: AnimatedSwitcher(
-                  duration: context.reduceMotion
-                      ? Duration.zero
-                      : RidgeMotion.quick,
-                  transitionBuilder: (child, animation) =>
-                      ScaleTransition(scale: animation, child: child),
-                  child: Icon(
-                    saved
-                        ? Icons.bookmark_rounded
-                        : Icons.bookmark_border_rounded,
-                    key: ValueKey(saved),
-                    size: 20,
-                  ),
-                ),
-              ),
+            SizedBox(height: RidgeSpace.m),
+            SkeletonBlock(
+              width: double.infinity,
+              height: 248,
+              radius: RidgeRadius.card,
             ),
           ],
         ),
       ),
-    );
-  }
-}
-
-class _RouteStopLine extends StatelessWidget {
-  const _RouteStopLine({
-    required this.name,
-    this.boarding = false,
-    this.emphasized = false,
-    this.semanticsLabel,
-    this.icon,
-  });
-
-  final String name;
-  final bool boarding;
-  final bool emphasized;
-  final String? semanticsLabel;
-  final IconData? icon;
-
-  @override
-  Widget build(BuildContext context) {
-    final c = context.rc;
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Padding(
-          padding: const EdgeInsets.only(top: 2),
-          child: Icon(
-            icon ??
-                (boarding ? Icons.place_rounded : Icons.trip_origin_rounded),
-            color: boarding || emphasized ? c.fynbos : c.ink2,
-            size: 13,
-          ),
-        ),
-        const SizedBox(width: 7),
-        Expanded(
-          child: Text(
-            boarding ? 'Board at $name' : name,
-            style: TextStyle(
-              color: boarding || emphasized ? c.ink : c.ink2,
-              fontSize: 12.5,
-              height: 1.35,
-              fontWeight: emphasized || boarding
-                  ? FontWeight.w600
-                  : FontWeight.w400,
-            ),
-          ),
-        ),
-      ],
-    );
-  }
-}
-
-void _openTimetable(
-  BuildContext context,
-  ShuttleRoute route,
-  CampusStore store,
-) => Navigator.push(
-  context,
-  MaterialPageRoute<void>(
-    builder: (_) => TimetablePage(route: route, store: store),
-  ),
-);
-
-ShuttleDeparture? _nextAtBoardingStop(
-  ShuttleRoute route,
-  String? stop,
-  DateTime now,
-) {
-  if (stop == null ||
-      ShuttleServicePeriod.parse(route.notice)?.contains(now) == false) {
-    return null;
-  }
-
-  final minute = shuttleMinute(now);
-  return shuttleDepartures(
-    route: route,
-    stop: stop,
-    day: now,
-  ).where((departure) => !departure.at.isBefore(minute)).firstOrNull;
-}
-
-class RouteTile extends StatelessWidget {
-  const RouteTile({super.key, required this.route, required this.store});
-
-  final ShuttleRoute route;
-  final CampusStore store;
-
-  @override
-  Widget build(BuildContext context) {
-    final now = ClockScope.now(context);
-    final savedStop = store.boardingStop(route.id);
-    final next = _nextAtBoardingStop(route, savedStop, now);
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 10),
-      child: ShuttleCard(
-        padding: EdgeInsets.zero,
-        child: ListTile(
-          contentPadding: const EdgeInsets.fromLTRB(14, 10, 4, 10),
-          leading: ShuttleRouteBadge(route.number),
-          title: Text(
-            route.name,
-            style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 16),
-          ),
-          subtitle: Padding(
-            padding: const EdgeInsets.only(top: 5),
-            child: Text(
-              next != null
-                  ? '${next.time} from ${shuttleStopName(savedStop!)} · scheduled'
-                  : savedStop != null
-                  ? 'From ${shuttleStopName(savedStop)}'
-                  : route.stops.split(' · ').map(shuttleStopName).join(' · '),
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                fontSize: 12.5,
-                height: 1.5,
-                color: next != null ? context.rc.fynbos : context.rc.ink2,
-              ),
-            ),
-          ),
-          trailing: FavoriteButton(store: store, id: route.favoriteId),
-          onTap: () => _openTimetable(context, route, store),
-        ),
-      ),
-    );
-  }
+    ],
+  );
 }

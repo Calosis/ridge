@@ -133,6 +133,17 @@ class Timetable {
   Map<String, dynamic> toJson() => {'label': label, 'gid': gid, 'rows': rows};
 }
 
+/// UCT heads the sheet of two routes to one place "Hiddingh/Hiddingh via
+/// Tugwell". The place is enough, once.
+String shuttleRouteName(String name) {
+  final via = RegExp(r'\s+via\s.*$', caseSensitive: false);
+  final places = [
+    for (final part in name.split('/')) part.trim().replaceFirst(via, ''),
+  ];
+  final one = {for (final place in places) place.toLowerCase()}.length == 1;
+  return places.length > 1 && one ? places.first : name;
+}
+
 class ShuttleRoute {
   const ShuttleRoute({
     required this.id,
@@ -142,18 +153,28 @@ class ShuttleRoute {
     required this.sourceUrl,
     required this.tabs,
     this.checkedAt,
+    this.dates,
+    this.ends = const {},
+    this.editions = const [],
   });
 
   factory ShuttleRoute.fromJson(Map<String, dynamic> json) => ShuttleRoute(
     id: json['id'] as String,
     number: json['number'] as String,
-    name: json['name'] as String,
+    name: shuttleRouteName(json['name'] as String),
     notice: json['notice'] as String,
     sourceUrl: json['sourceUrl'] as String,
     tabs: (json['tabs'] as List)
         .map((t) => Timetable.fromJson(Map<String, dynamic>.from(t as Map)))
         .toList(),
     checkedAt: DateTime.tryParse(json['checkedAt'] as String? ?? ''),
+    dates: switch (json['dates']) {
+      final Map<dynamic, dynamic> dates => ShuttleServicePeriod.fromJson(
+        dates.cast(),
+      ),
+      _ => null,
+    },
+    ends: ((json['ends'] ?? const []) as List).cast<String>().toSet(),
   );
 
   final String id;
@@ -164,6 +185,37 @@ class ShuttleRoute {
   final List<Timetable> tabs;
   final DateTime? checkedAt;
 
+  /// The days this is for, when they came with it. A sheet only has them in its
+  /// words, see `ShuttleEditions.datesOn`.
+  final ShuttleServicePeriod? dates;
+
+  /// The stops between which the route goes, as the title in a PDF has them.
+  /// Empty when that is not clear.
+  final Set<String> ends;
+
+  /// The same route in UCT's PDFs, each for [dates] of its own. One without
+  /// [tabs] is a PDF whose times Ridge does not have.
+  ///
+  /// Anything that asks about a day goes by `ShuttleEditions.on`.
+  final List<ShuttleRoute> editions;
+
+  /// UCT published this as a PDF.
+  bool get isPdf => dates != null;
+
+  /// This route with [editions] in place of its own.
+  ShuttleRoute withEditions(List<ShuttleRoute> editions) => ShuttleRoute(
+    id: id,
+    number: number,
+    name: name,
+    notice: notice,
+    sourceUrl: sourceUrl,
+    tabs: tabs,
+    checkedAt: checkedAt,
+    dates: dates,
+    ends: ends,
+    editions: editions,
+  );
+
   String get favoriteId => 'route:$id';
 
   String get stops =>
@@ -171,6 +223,7 @@ class ShuttleRoute {
 
   String encode() => jsonEncode(toJson());
 
+  /// Without [editions]: those are kept as what they are, UCT's PDFs.
   Map<String, dynamic> toJson() => {
     'id': id,
     'number': number,
@@ -179,5 +232,80 @@ class ShuttleRoute {
     'sourceUrl': sourceUrl,
     'tabs': tabs.map((t) => t.toJson()).toList(),
     'checkedAt': checkedAt?.toIso8601String(),
+    'dates': ?dates?.toJson(),
+    if (ends.isNotEmpty) 'ends': ends.toList(),
   };
+}
+
+/// Dates here are SAST wall-clock values, like CampusClock.value. Never convert
+/// these values using the device timezone when comparing timetable columns.
+DateTime shuttleDay(DateTime value) =>
+    DateTime.utc(value.year, value.month, value.day);
+
+/// The days a timetable is for.
+class ShuttleServicePeriod {
+  const ShuttleServicePeriod(this.start, this.end);
+
+  factory ShuttleServicePeriod.fromJson(Map<String, dynamic> json) =>
+      ShuttleServicePeriod(
+        DateTime.parse(json['start'] as String),
+        DateTime.parse(json['end'] as String),
+      );
+
+  final DateTime start;
+  final DateTime end;
+
+  Map<String, dynamic> toJson() => {
+    'start': start.toIso8601String(),
+    'end': end.toIso8601String(),
+  };
+
+  @override
+  bool operator ==(Object other) =>
+      other is ShuttleServicePeriod && other.start == start && other.end == end;
+
+  @override
+  int get hashCode => Object.hash(start, end);
+
+  bool contains(DateTime day) =>
+      !shuttleDay(day).isBefore(start) && !shuttleDay(day).isAfter(end);
+
+  /// The first range of dates in [notice]. UCT leaves out what both days share,
+  /// as in "14 - 20 DECEMBER 2026", and sometimes shortens the year.
+  static ShuttleServicePeriod? parse(String notice) {
+    for (final match in _range.allMatches(notice.toUpperCase())) {
+      final last = _month(match[5]!);
+      final first = match[2] == null ? last : _month(match[2]!);
+      if (first == 0 || last == 0) continue;
+
+      final endYear = _year(match[6]!);
+      final startYear = match[3] == null
+          ? (first > last ? endYear - 1 : endYear)
+          : _year(match[3]!);
+      final start = DateTime.utc(startYear, first, int.parse(match[1]!));
+      final end = DateTime.utc(endYear, last, int.parse(match[4]!));
+      // A day the month does not have moves into the next one.
+      if (start.month != first || end.month != last || end.isBefore(start)) {
+        continue;
+      }
+      return ShuttleServicePeriod(start, end);
+    }
+    return null;
+  }
+
+  static final _range = RegExp(
+    r'(?<!\d)(?<!\d:)(\d{1,2})(?:ST|ND|RD|TH)?(?:\s+([A-Z]{3,9}))?'
+    r'(?:\s+(20\d{2}|2[4-9]|3\d))?(?:\s*[-–—]\s*|\s+(?:TO|TILL|UNTIL)\s+)'
+    r'(\d{1,2})(?:ST|ND|RD|TH)?\s+([A-Z]{3,9})\s+(20\d{2}|2[4-9]|3\d)(?![\d:])',
+  );
+
+  static int _year(String text) => int.parse(text) % 100 + 2000;
+
+  /// From 1, or 0 for a word that is no month.
+  static int _month(String word) =>
+      const [
+        'JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', //
+        'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC',
+      ].indexWhere(word.startsWith) +
+      1;
 }

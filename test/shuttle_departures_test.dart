@@ -193,12 +193,16 @@ void main() {
     final now = DateTime.utc(2026, 11, 16, 8, 20);
     expect(
       shuttleFreshness(DateTime.utc(2026, 11, 16, 6, 18), now),
-      'Updated 2 min ago',
+      'Updated 08:18',
     );
     expect(
       shuttleFreshness(DateTime.utc(2026, 11, 16, 6, 20), now),
-      'Updated just now',
+      'Updated 08:20',
     );
-    expect(shuttleFreshness(null, now), 'Offline timetable');
+    expect(
+      shuttleFreshness(DateTime.utc(2026, 11, 13, 6), now),
+      'Last updated 3 days ago',
+    );
+    expect(shuttleFreshness(null, now), 'Not checked with UCT yet');
   });
 }

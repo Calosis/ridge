@@ -35,7 +35,7 @@ List<PublishedRoute> publishedRouteItems(List<GuideItem> items) {
     routes.add((
       guideId: item.id,
       number: match?[1] ?? 'N',
-      name: match?[2] ?? item.title,
+      name: shuttleRouteName(match?[2] ?? item.title),
       notice: (document.body?.text ?? '')
           .replaceAll(RegExp(r'\s+'), ' ')
           .trim(),

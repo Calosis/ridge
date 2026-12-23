@@ -1,192 +1,199 @@
 import 'package:material_ui/material_ui.dart';
 
-import '../../../data/shuttles/shuttle_timetable.dart';
 import '../../../data/shuttles/shuttle_departures.dart';
 import '../../../theme/ridge_theme.dart';
+import '../../../ui/ridge_components.dart';
+import '../next_jammie.dart';
 
-class NextShuttleDeparture extends StatelessWidget {
-  const NextShuttleDeparture({
+/// Every departure from one stop on one day, set out like the poster at a bus
+/// stop: the hour, then its minutes.
+///
+/// Gone hours fold away, the next bus is in the sun, and touching a minute
+/// shows that trip.
+class HourPoster extends StatefulWidget {
+  const HourPoster({
     super.key,
-    required this.departure,
-    required this.now,
-    required this.today,
-    required this.route,
-    required this.onCopy,
+    required this.trips,
+    required this.paint,
+    required this.onSelect,
+    this.now,
+    this.next,
+    this.selected,
   });
 
-  final ShuttleDeparture departure;
-  final DateTime now;
-  final bool today;
-  final ShuttleRoute route;
-  final VoidCallback onCopy;
+  final List<JammieTrip> trips;
+  final RidgePaint paint;
+
+  /// Set only when the poster shows today.
+  final DateTime? now;
+
+  /// Null outside the published dates: nothing there is a promise.
+  final JammieTrip? next;
+  final JammieTrip? selected;
+  final ValueChanged<JammieTrip> onSelect;
+
+  @override
+  State<HourPoster> createState() => _HourPosterState();
+}
+
+class _HourPosterState extends State<HourPoster> {
+  bool earlier = false;
+
+  bool _gone(JammieTrip trip) =>
+      widget.now != null && trip.at.isBefore(shuttleMinute(widget.now!));
 
   @override
   Widget build(BuildContext context) {
-    final minutes = (departure.at.difference(now).inSeconds / 60).ceil();
-    final wait = !today
-        ? 'Scheduled'
-        : minutes <= 0
-        ? 'Due now'
-        : minutes < 60
-        ? 'In $minutes min'
-        : 'In ${minutes ~/ 60}h ${minutes % 60}m';
-    final arrive = departure.at.subtract(const Duration(minutes: 10));
-    return Container(
-      padding: const EdgeInsets.all(22),
-      decoration: BoxDecoration(
-        color: RidgeColors.peakNavy,
-        borderRadius: BorderRadius.circular(24),
-      ),
-      child: DefaultTextStyle(
-        style: const TextStyle(fontFamily: 'Geist', color: RidgeColors.cream),
+    final hours = <int, List<JammieTrip>>{};
+    for (final trip in widget.trips) {
+      (hours[trip.at.hour] ??= []).add(trip);
+    }
+    final gone = {
+      for (final entry in hours.entries)
+        if (entry.value.every(_gone)) entry.key,
+    };
+    final folds = gone.isNotEmpty;
+    final shown = [
+      for (final hour in hours.keys)
+        if (earlier || !gone.contains(hour)) hour,
+    ];
+    return RidgeCard(
+      padding: EdgeInsets.zero,
+      child: RidgeResize(
         child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Wrap(
-              spacing: 14,
-              runSpacing: 8,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: [
-                const Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(
-                      Icons.directions_bus_outlined,
-                      size: 19,
-                      color: Color(0xFFC6DECF),
-                    ),
-                    SizedBox(width: 8),
-                    Flexible(
-                      child: Text(
-                        'Next scheduled',
-                        style: TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w600,
-                        ),
+            if (folds)
+              RidgePress(
+                onTap: () => setState(() => earlier = !earlier),
+                depth: .985,
+                child: SizedBox(
+                  height: 48,
+                  child: Center(
+                    child: Text(
+                      earlier ? 'Hide earlier times' : 'Show earlier times',
+                      style: context.type.label.copyWith(
+                        color: context.rc.link,
                       ),
                     ),
-                  ],
-                ),
-                Text(
-                  wait,
-                  style: const TextStyle(
-                    fontWeight: FontWeight.w600,
-                    color: Color(0xFFC6DECF),
                   ),
                 ),
-              ],
-            ),
-            const SizedBox(height: 18),
-            Wrap(
-              crossAxisAlignment: WrapCrossAlignment.end,
-              spacing: 10,
-              children: [
-                Text(
-                  departure.time,
-                  style: RidgeType.mono(
-                    size: 52,
-                    color: RidgeColors.cream,
-                  ).copyWith(height: 1.1, letterSpacing: -2),
-                ),
-                const Padding(
-                  padding: EdgeInsets.only(bottom: 6),
-                  child: Text(
-                    'SAST',
-                    style: TextStyle(fontSize: 12, color: Color(0xFFC5CFD9)),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 10),
-            Text(
-              'From ${shuttleStopName(departure.stop)}',
-              style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w500),
-            ),
-            const SizedBox(height: 8),
-            Text(
-              departure.pattern,
-              style: const TextStyle(
-                fontSize: 12,
-                height: 1.6,
-                color: Color(0xFFC5CFD9),
               ),
-            ),
-            const SizedBox(height: 18),
-            const Divider(color: Color(0xFF35516D), height: 1),
-            const SizedBox(height: 14),
-            Wrap(
-              spacing: 12,
-              runSpacing: 8,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: [
-                Text(
-                  'Be at your stop by ${shuttleTime(arrive)}${shuttleDay(arrive) != shuttleDay(departure.at) ? ' the day before' : ''}',
-                  style: const TextStyle(
-                    fontSize: 12.5,
-                    color: Color(0xFFC6DECF),
-                  ),
+            for (final (index, hour) in shown.indexed) ...[
+              if (index > 0 || folds)
+                Divider(
+                  indent: RidgeSpace.l,
+                  endIndent: RidgeSpace.l,
+                  color: context.rc.line.withValues(alpha: .7),
                 ),
-                TextButton.icon(
-                  style: TextButton.styleFrom(
-                    foregroundColor: RidgeColors.cream,
-                    padding: const EdgeInsets.symmetric(horizontal: 8),
-                  ),
-                  onPressed: onCopy,
-                  icon: const Icon(Icons.copy_outlined, size: 15),
-                  label: const Text('Copy trip'),
-                ),
-              ],
-            ),
+              _hour(context, hour, hours[hour]!, gone.contains(hour)),
+            ],
           ],
         ),
       ),
     );
   }
-}
 
-class ShuttleDepartureRow extends StatelessWidget {
-  const ShuttleDepartureRow({
-    super.key,
-    required this.departure,
-    required this.past,
-    required this.highlighted,
-    required this.onTap,
-  });
-
-  final ShuttleDeparture departure;
-  final bool past;
-  final bool highlighted;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) => ListTile(
-    contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 3),
-    leading: Text(
-      departure.time,
-      style: RidgeType.mono(
-        size: 20,
-        color: past ? context.rc.ink3 : context.rc.ink,
+  Widget _hour(
+    BuildContext context,
+    int hour,
+    List<JammieTrip> trips,
+    bool gone,
+  ) {
+    final c = context.rc;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 5, 10, 5),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SizedBox(
+            width: MediaQuery.textScalerOf(context).scale(42),
+            height: 44,
+            child: Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: ExcludeSemantics(
+                child: Text(
+                  '$hour'.padLeft(2, '0'),
+                  style: RidgeType.figure(
+                    21,
+                    color: gone ? c.ink3 : widget.paint.tone,
+                    tabular: true,
+                  ),
+                ),
+              ),
+            ),
+          ),
+          Expanded(
+            child: Wrap(
+              children: [for (final trip in trips) _minute(context, trip)],
+            ),
+          ),
+        ],
       ),
-    ),
-    title: Text(
-      highlighted
-          ? 'Next scheduled departure'
-          : past
-          ? 'Earlier departure'
-          : 'Scheduled departure',
-      style: TextStyle(
-        fontSize: 12.5,
-        fontWeight: highlighted ? FontWeight.w600 : FontWeight.w400,
-        color: highlighted ? context.rc.fynbos : context.rc.ink2,
+    );
+  }
+
+  Widget _minute(BuildContext context, JammieTrip trip) {
+    final c = context.rc;
+    final gone = _gone(trip);
+    final next = identical(trip, widget.next);
+    final selected = identical(trip, widget.selected);
+    final face = Padding(
+      padding: const EdgeInsets.all(3),
+      child: AnimatedContainer(
+        duration: context.reduceMotion ? Duration.zero : RidgeMotion.quick,
+        constraints: const BoxConstraints(minWidth: 40, minHeight: 38),
+        padding: const EdgeInsets.symmetric(horizontal: 7),
+        decoration: ShapeDecoration(
+          color: next
+              ? c.sun
+              : widget.paint.wash.withValues(alpha: selected ? 1 : 0),
+          shape: ridgeShape(
+            RidgeRadius.tile,
+            side: selected
+                ? BorderSide(color: widget.paint.tone, width: 2)
+                : BorderSide.none,
+          ),
+        ),
+        child: Center(
+          widthFactor: 1,
+          heightFactor: 1,
+          child: Text(
+            '${trip.at.minute}'.padLeft(2, '0'),
+            style: RidgeType.figure(
+              18,
+              color: next
+                  ? c.onSun
+                  : gone
+                  ? c.ink3
+                  : c.ink,
+              tabular: true,
+            ),
+          ),
+        ),
       ),
-    ),
-    subtitle: Text(
-      departure.pattern,
-      maxLines: 2,
-      overflow: TextOverflow.ellipsis,
-      style: TextStyle(fontSize: 11.5, color: context.rc.ink2),
-    ),
-    trailing: const Icon(Icons.chevron_right_rounded, size: 18),
-    onTap: onTap,
-  );
+    );
+    final label = [
+      trip.time,
+      if (next) 'next bus',
+      if (gone) 'earlier today',
+    ].join(', ');
+    if (gone) {
+      return Semantics(
+        container: true,
+        label: label,
+        excludeSemantics: true,
+        child: face,
+      );
+    }
+    return Semantics(
+      container: true,
+      selected: selected,
+      child: RidgePress(
+        label: label,
+        haptic: true,
+        onTap: () => widget.onSelect(trip),
+        child: face,
+      ),
+    );
+  }
 }

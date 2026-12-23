@@ -1,22 +1,12 @@
 import 'dart:math' as math;
 
 import 'shuttle_departures.dart';
+import 'shuttle_editions.dart';
+import 'shuttle_rounds.dart';
+import 'shuttle_stops.dart';
 import 'shuttle_timetable.dart';
 
-String shuttleStopId(String label) {
-  final value = label
-      .split(' · ')
-      .first
-      .trim()
-      .toUpperCase()
-      .replaceAll(RegExp(r'\s+'), ' ');
-  return switch (value) {
-    'CLARINUS' => 'CARINUS',
-    'ROSCOMMON' => 'ROSCOMMON HOUSE',
-    'LIESBEECK VIA MOWBRAY' => 'LIESBEECK',
-    _ => value,
-  };
-}
+export 'shuttle_stops.dart' show shuttleStopId, shuttleStopsBeside;
 
 class ShuttlePoint {
   const ShuttlePoint(this.latitude, this.longitude);
@@ -82,104 +72,122 @@ class JourneyCall {
 class JourneyRun {
   const JourneyRun({
     required this.id,
-    required this.route,
+    required this.routes,
     required this.table,
     required this.calls,
   });
 
   final String id;
-  final ShuttleRoute route;
+
+  /// Usually one. UCT prints some trips in the timetables of two.
+  final List<ShuttleRoute> routes;
   final Timetable table;
   final List<JourneyCall> calls;
+
+  ShuttleRoute get route => routes.first;
+
+  /// "5", or "1/5".
+  String get numbers => shuttleNumbers(routes);
+
+  bool _isOf(JourneyRun other) =>
+      routes.any((route) => other.routes.any((same) => same.id == route.id));
 }
 
 /// Only published time cells on the same trip row establish a connection.
 /// Header order alone never implies a return trip, and blank/no-service cells
 /// never create a boarding or alighting call. Midnight stays on that trip.
-List<JourneyRun> journeyRuns(
-  List<ShuttleRoute> routes,
-  DateTime day, {
-  bool? holiday,
-}) {
-  final runs = <JourneyRun>[];
-  for (final route in routes) {
-    final period = ShuttleServicePeriod.parse(route.notice);
-    if (period != null && !period.contains(day)) continue;
-    for (final table in route.tabs) {
-      if (!timetableRunsOn(table.label, day, holiday: holiday)) continue;
-      for (final (sectionIndex, section) in table.sections.indexed) {
-        var dayOffset = 0;
-        int? previousStart;
-        for (final (rowIndex, row) in section.rows.indexed) {
-          final times = <({int column, int minute})>[];
-          for (final column in section.stopColumns) {
-            if (column >= row.length || !isDeparture(row[column])) continue;
-            final parts = row[column].split(':').map(int.parse).toList();
-            times.add((column: column, minute: parts[0] * 60 + parts[1]));
-          }
-          if (times.isEmpty) continue;
-          final start = times.first.minute;
-          if (previousStart != null &&
-              previousStart >= 20 * 60 &&
-              start < 5 * 60) {
-            dayOffset++;
-          }
-          previousStart = start;
-          var offset = dayOffset;
-          int? previousMinute;
-          var calls = <JourneyCall>[];
-          var part = 0;
-          void commit() {
-            if (calls.length > 1) {
-              runs.add(
-                JourneyRun(
-                  id: '${route.id}:${table.gid}:$sectionIndex:$rowIndex:${shuttleDay(day).toIso8601String()}:${part++}',
-                  route: route,
-                  table: table,
-                  calls: calls,
-                ),
-              );
-            }
-            calls = [];
-          }
+List<JourneyRun> journeyRuns(List<ShuttleRoute> routes, DateTime day) => [
+  for (final (:run, end: _, day: _) in _runs(routes, day))
+    if (run.calls.length > 1) run,
+];
 
-          for (final time in times) {
-            if (previousMinute != null && time.minute < previousMinute) {
-              if (previousMinute >= 20 * 60 && time.minute < 5 * 60) {
-                offset++;
-              } else {
-                // Some sheets place opposite directions side by side. A time
-                // going backwards during the day is not a through journey.
-                commit();
-              }
-            }
-            calls.add(
+typedef _Run = ({JourneyRun run, RoundEnd end, DateTime day});
+
+/// Every trip on [day], and what becomes of its bus. One that is in two
+/// timetables is one trip.
+List<_Run> _runs(List<ShuttleRoute> routes, DateTime day, {bool? holiday}) {
+  final start = shuttleDay(day);
+  final runs = <String, _Run>{};
+  for (final route in routes.map((route) => route.on(day))) {
+    if (!route.covers(day)) continue;
+    final rounds = shuttleRoundsOn(route, day, holiday: holiday);
+    for (final round in rounds) {
+      final id =
+          '${route.id}:${round.table.gid}:${round.place}:'
+          '${start.toIso8601String()}';
+      final end = shuttleRoundEnd(route, rounds, round);
+      final same = round.calls.length == 1
+          ? id
+          : round.calls.map((call) => '${call.stopId}@${call.minute}').join();
+      final other = runs[same];
+      runs[same] = (
+        run: JourneyRun(
+          id: other?.run.id ?? id,
+          routes: [
+            ...?other?.run.routes,
+            if (other == null || !other.run.routes.contains(route)) route,
+          ],
+          table: round.table,
+          calls: [
+            for (final call in round.calls)
               JourneyCall(
-                shuttleStopId(section.headers[time.column]),
-                shuttleDay(day)
-                    .add(Duration(days: offset, minutes: time.minute)),
+                call.stopId,
+                start.add(Duration(minutes: call.minute)),
               ),
-            );
-            previousMinute = time.minute;
-          }
-          commit();
-        }
-      }
+          ],
+        ),
+        end: other?.end.and(end) ?? end,
+        day: start,
+      );
     }
   }
-  return runs;
+  return runs.values.toList();
 }
 
 class JourneyLeg {
-  const JourneyLeg(this.run, this.boardIndex, this.alightIndex);
+  const JourneyLeg(this.run, this.boardIndex, this.alightIndex)
+    : stopIds = const {},
+      next = null;
+
+  /// Stays on the bus after the last time in its row, see [RoundEnd].
+  const JourneyLeg.untimed(
+    this.run,
+    this.boardIndex, {
+    required this.stopIds,
+    required this.next,
+  }) : alightIndex = null;
 
   final JourneyRun run;
   final int boardIndex;
-  final int alightIndex;
+
+  /// Null when UCT gives no time for where the student gets off.
+  final int? alightIndex;
+
+  /// Then it is one of these, at one place.
+  final Set<String> stopIds;
+
+  /// And there the next round starts at this time. The stop is null when that
+  /// is one of several.
+  final ({String? stopId, DateTime at})? next;
 
   JourneyCall get board => run.calls[boardIndex];
 
-  JourneyCall get alight => run.calls[alightIndex];
+  JourneyCall? get alight =>
+      alightIndex == null ? null : run.calls[alightIndex!];
+
+  /// The calls of the ride that have a time.
+  List<JourneyCall> get calls =>
+      run.calls.sublist(boardIndex, (alightIndex ?? run.calls.length - 1) + 1);
+
+  /// Where the student gets off, or null when UCT leaves open at which of two
+  /// stops that is.
+  String? get alightStop => alight?.stop ?? stopIds.singleOrNull;
+
+  /// "Upper Campus North", or "Upper Campus".
+  String get to => switch (alight) {
+    final alight? => shuttleStopName(alight.stop),
+    null => shuttlePlaceName(stopIds)!,
+  };
 }
 
 class ShuttleJourney {
@@ -189,14 +197,15 @@ class ShuttleJourney {
 
   DateTime get departure => legs.first.board.at;
 
-  DateTime get arrival => legs.last.alight.at;
+  /// Null when UCT gives no time for it.
+  DateTime? get arrival => legs.last.alight?.at;
 
   int get changes => legs.length - 1;
 
   String get signature => legs
       .map(
         (leg) =>
-            '${leg.run.route.id}:${leg.board.stop}:${leg.alight.stop}:${leg.board.at}',
+            '${leg.run.route.id}:${leg.board.stop}:${leg.to}:${leg.board.at}',
       )
       .join('|');
 }
@@ -218,9 +227,8 @@ List<UntimedShuttleOption> untimedShuttleCoverage({
 }) {
   final result = <UntimedShuttleOption>[];
   final seen = <String>{};
-  for (final route in routes) {
-    final period = ShuttleServicePeriod.parse(route.notice);
-    if (period != null && !period.contains(after)) continue;
+  for (final route in routes.map((route) => route.on(after))) {
+    if (!route.covers(after)) continue;
     for (final table in route.tabs) {
       if (!timetableRunsOn(table.label, after, holiday: holiday)) continue;
       for (final section in table.sections) {
@@ -258,6 +266,10 @@ List<UntimedShuttleOption> untimedShuttleCoverage({
 
 /// Finds direct trips or one same-stop transfer, with a real published arrival
 /// and at least ten minutes to change buses. Dates are SAST wall-clock values.
+///
+/// A direct trip can also end where UCT does not time the bus any more, see
+/// [shuttleRoundEnd]. Nobody can say when that arrives, so there is no change
+/// after it.
 List<ShuttleJourney> planShuttleJourneys({
   required List<ShuttleRoute> routes,
   required Set<String> origins,
@@ -269,14 +281,17 @@ List<ShuttleJourney> planShuttleJourneys({
   if (origins.isEmpty || destinations.isEmpty) return [];
 
   final day = shuttleDay(after);
-  final runs = [
-    ...journeyRuns(routes, day.subtract(const Duration(days: 1))),
-    ...journeyRuns(routes, day, holiday: holiday),
-    ...journeyRuns(routes, day.add(const Duration(days: 1))),
+  final all = [
+    ..._runs(routes, day.subtract(const Duration(days: 1))),
+    ..._runs(routes, day, holiday: holiday),
+    ..._runs(routes, day.add(const Duration(days: 1))),
   ];
   final lastDeparture = day.add(const Duration(days: 1));
+  bool isInTime(JourneyCall board) =>
+      !board.at.isBefore(shuttleMinute(after)) &&
+      board.at.isBefore(lastDeparture);
   final boards = <String, List<({JourneyRun run, int index})>>{};
-  for (final run in runs) {
+  for (final (:run, end: _, day: _) in all) {
     for (var i = 0; i < run.calls.length - 1; i++) {
       boards.putIfAbsent(run.calls[i].stop, () => []).add((run: run, index: i));
     }
@@ -284,7 +299,7 @@ List<ShuttleJourney> planShuttleJourneys({
   final found = <String, ShuttleJourney>{};
   void add(List<JourneyLeg> legs) {
     final journey = ShuttleJourney(legs);
-    if (journey.arrival.difference(journey.departure) >
+    if (journey.arrival!.difference(journey.departure) >
         const Duration(hours: 3)) {
       return;
     }
@@ -295,10 +310,7 @@ List<ShuttleJourney> planShuttleJourneys({
   for (final origin in origins) {
     for (final first in boards[origin] ?? <({JourneyRun run, int index})>[]) {
       final board = first.run.calls[first.index];
-      if (board.at.isBefore(shuttleMinute(after)) ||
-          !board.at.isBefore(lastDeparture)) {
-        continue;
-      }
+      if (!isInTime(board)) continue;
       for (var to = first.index + 1; to < first.run.calls.length; to++) {
         final alight = first.run.calls[to];
         if (!alight.at.isAfter(board.at) || alight.stop == origin) continue;
@@ -309,7 +321,7 @@ List<ShuttleJourney> planShuttleJourneys({
         }
         for (final second
             in boards[alight.stop] ?? <({JourneyRun run, int index})>[]) {
-          if (second.run.route.id == first.run.route.id) continue;
+          if (second.run._isOf(first.run)) continue;
           final transfer = second.run.calls[second.index];
           final wait = transfer.at.difference(alight.at);
           if (wait < const Duration(minutes: 10) ||
@@ -333,21 +345,84 @@ List<ShuttleJourney> planShuttleJourneys({
       }
     }
   }
-  final journeys = found.values.toList()
+  final timed = found.values.toList()
     ..sort((a, b) {
-      final arrival = a.arrival.compareTo(b.arrival);
+      final arrival = a.arrival!.compareTo(b.arrival!);
       if (arrival != 0) return arrival;
       final changes = a.changes.compareTo(b.changes);
       return changes != 0 ? changes : a.departure.compareTo(b.departure);
     });
   // Keep useful alternatives, rather than six variations of the same first bus.
   final departures = <String>{};
-  return journeys
+  final journeys = timed
       .where(
         (j) => departures.add(
-          '${j.legs.first.run.id}:${j.legs.first.board.stop}:${j.legs.last.alight.stop}',
+          '${j.legs.first.run.id}:${j.legs.first.board.stop}:${j.legs.last.alight!.stop}',
         ),
       )
-      .take(limit)
       .toList();
+
+  // Without an arrival, a trip goes before those that leave later.
+  final untimed = [
+    for (final run in all)
+      for (final origin in origins)
+        if (_goingOn(run, origin, destinations) case final leg?)
+          if (isInTime(leg.board)) ShuttleJourney([leg]),
+  ]..sort((a, b) => a.departure.compareTo(b.departure));
+  // Nobody needs to change when a bus that leaves no earlier goes all the way,
+  // and begins its next round there before they would arrive.
+  journeys.removeWhere(
+    (journey) =>
+        journey.changes > 0 &&
+        untimed.any((other) {
+          final there = other.legs.single.next?.at;
+          return there != null &&
+              !there.isAfter(journey.arrival!) &&
+              !other.departure.isBefore(journey.departure);
+        }),
+  );
+  // Nor to go the long way round, when another bus leaves for there while the
+  // first one is still elsewhere.
+  DateTime lastSeen(ShuttleJourney journey) => journey.legs.last.calls.last.at;
+  final others = [...journeys, ...untimed];
+  untimed.removeWhere(
+    (journey) => others.any(
+      (other) =>
+          !other.departure.isBefore(journey.departure) &&
+          !lastSeen(other).isAfter(lastSeen(journey)) &&
+          (other.departure != journey.departure ||
+              lastSeen(other) != lastSeen(journey)),
+    ),
+  );
+  for (final journey in untimed.reversed) {
+    final index = journeys.indexWhere(
+      (other) => other.departure.isAfter(journey.departure),
+    );
+    journeys.insert(index < 0 ? journeys.length : index, journey);
+  }
+  return journeys.take(limit).toList();
+}
+
+/// The way from [origin] to where the bus goes on to, when that is one of
+/// [destinations] and has no time.
+JourneyLeg? _goingOn(_Run run, String origin, Set<String> destinations) {
+  final (run: JourneyRun(:calls), :end, :day) = run;
+  // At the last call from there: whoever gets on before that goes round first.
+  final board = calls.lastIndexWhere((call) => call.stop == origin);
+  if (board < 0 ||
+      !end.stopIds.any(destinations.contains) ||
+      end.stopIds.contains(origin) ||
+      shuttleStopsBeside(origin).any(end.stopIds.contains) ||
+      calls.skip(board + 1).any((call) => destinations.contains(call.stop))) {
+    return null;
+  }
+  final next = end.next;
+  return JourneyLeg.untimed(
+    run.run,
+    board,
+    stopIds: end.stopIds,
+    next: next == null
+        ? null
+        : (stopId: next.stopId, at: day.add(Duration(minutes: next.minute))),
+  );
 }

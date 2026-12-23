@@ -20,6 +20,9 @@ class ShuttlePlaceSearch {
             ),
           );
 
+  static const _unavailable =
+      'Place search isn’t answering right now. Choose a campus place or a stop.';
+
   final PublicHttpClient _client;
   final Uri _endpoint;
   final _cache = <String, List<JourneyPlace>>{};
@@ -30,8 +33,10 @@ class ShuttlePlaceSearch {
     final key = query.trim().replaceAll(RegExp(r'\s+'), ' ');
     if (key.length < 3 || key.length > 160) {
       return Future.error(
-        const FormatException(
-          'Enter a place name between 3 and 160 characters.',
+        FormatException(
+          key.length < 3
+              ? 'Type at least three letters.'
+              : 'Use a shorter name.',
         ),
       );
     }
@@ -46,13 +51,11 @@ class ShuttlePlaceSearch {
 
   Future<List<JourneyPlace>> _search(String query) async {
     if (_endpoint.scheme != 'https') {
-      throw const FormatException('Place search needs a secure service.');
+      throw const FormatException(_unavailable);
     }
     if (_lastRequest != null &&
         DateTime.now().difference(_lastRequest!) < const Duration(seconds: 1)) {
-      throw const FormatException(
-        'Please wait a moment before searching again.',
-      );
+      throw const FormatException('Wait a second, then search again.');
     }
 
     _lastRequest = DateTime.now();
@@ -73,18 +76,15 @@ class ShuttlePlaceSearch {
       },
       timeout: const Duration(seconds: 12),
       maxBytes: 750000,
-      unavailableMessage:
-          'Place search is unavailable. Try a campus place or shuttle stop.',
+      unavailableMessage: _unavailable,
     );
     final data = jsonDecode(utf8.decode(bytes));
     if (data is! Map || data['features'] is! List) {
-      throw const FormatException(
-        'Place search returned an unreadable response.',
-      );
+      throw const FormatException(_unavailable);
     }
 
     final result = <JourneyPlace>[];
-    for (final feature in data['features']) {
+    for (final feature in data['features'] as List) {
       if (feature is! Map ||
           feature['properties'] is! Map ||
           feature['geometry'] is! Map) {

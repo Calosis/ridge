@@ -1,4 +1,9 @@
+import '../freshness.dart';
+import '../portal/student_models.dart' show clockTime, uctTime;
+import 'shuttle_editions.dart';
 import 'shuttle_timetable.dart';
+
+export 'shuttle_timetable.dart' show ShuttleServicePeriod, shuttleDay;
 
 String shuttleStopName(String value) {
   final parts = value.split(' · ');
@@ -6,6 +11,8 @@ String shuttleStopName(String value) {
     'UC NORTH' => 'Upper Campus North',
     'UC SOUTH' => 'Upper Campus South',
     'FHS' => 'Health Sciences',
+    // As in the list of residences in UCT's housing handbook for 2026.
+    'GSR' || 'GROOTE SCHUUR RES' => 'Groote Schuur Residence',
     final name =>
       name
           .toLowerCase()
@@ -19,14 +26,6 @@ String shuttleStopName(String value) {
   };
   return [name, ...parts.skip(1)].join(' · ');
 }
-
-String shuttleTime(DateTime date) =>
-    '${date.hour.toString().padLeft(2, '0')}:${date.minute.toString().padLeft(2, '0')}';
-
-/// Dates here are SAST wall-clock values, like CampusClock.value. Never convert
-/// these values using the device timezone when comparing timetable columns.
-DateTime shuttleDay(DateTime value) =>
-    DateTime.utc(value.year, value.month, value.day);
 
 DateTime shuttleMinute(DateTime value) =>
     DateTime.utc(value.year, value.month, value.day, value.hour, value.minute);
@@ -115,17 +114,19 @@ class ShuttleDeparture {
 
   String get stop => section.stopLabel(column);
 
-  String get time => shuttleTime(at);
+  String get time => clockTime(at);
 
   String get pattern => section.stopColumns
       .map((c) => shuttleStopName(section.stopLabel(c)))
       .join(' → ');
 }
 
+/// Every stop that any of the route's timetables lists.
 List<String> shuttleBoardingStops(ShuttleRoute route) => {
-  for (final table in route.tabs)
-    for (final section in table.sections)
-      for (final column in section.stopColumns) section.stopLabel(column),
+  for (final edition in [route, ...route.editions])
+    for (final table in edition.tabs)
+      for (final section in table.sections)
+        for (final column in section.stopColumns) section.stopLabel(column),
 }.toList();
 
 List<ShuttleDeparture> shuttleDepartures({
@@ -136,7 +137,7 @@ List<ShuttleDeparture> shuttleDepartures({
   String? tableGid,
 }) {
   final departures = <ShuttleDeparture>[];
-  for (final table in route.tabs) {
+  for (final table in route.on(day).tabs) {
     if (tableGid != null
         ? table.gid != tableGid
         : !timetableRunsOn(table.label, day, holiday: holiday)) {
@@ -165,60 +166,11 @@ List<ShuttleDeparture> shuttleDepartures({
   return departures..sort((a, b) => a.at.compareTo(b.at));
 }
 
-class ShuttleServicePeriod {
-  const ShuttleServicePeriod(this.start, this.end);
-
-  final DateTime start;
-  final DateTime end;
-
-  bool contains(DateTime day) =>
-      !shuttleDay(day).isBefore(start) && !shuttleDay(day).isAfter(end);
-
-  static ShuttleServicePeriod? parse(String notice) {
-    const months = [
-      'JAN',
-      'FEB',
-      'MAR',
-      'APR',
-      'MAY',
-      'JUN',
-      'JUL',
-      'AUG',
-      'SEP',
-      'OCT',
-      'NOV',
-      'DEC',
-    ];
-    final match = RegExp(
-      r'(\d{1,2})\s+([A-Z]{3,9})\s*[-–—]\s*(\d{1,2})\s+([A-Z]{3,9})\s+(20\d{2})',
-    ).firstMatch(notice.toUpperCase());
-    if (match == null) return null;
-
-    final first = months.indexWhere((m) => match[2]!.startsWith(m)) + 1;
-    final last = months.indexWhere((m) => match[4]!.startsWith(m)) + 1;
-    if (first == 0 || last == 0) return null;
-
-    final year = int.parse(match[5]!);
-    final start = DateTime.utc(
-      first > last ? year - 1 : year,
-      first,
-      int.parse(match[1]!),
-    );
-    final end = DateTime.utc(year, last, int.parse(match[3]!));
-    return ShuttleServicePeriod(start, end);
-  }
-}
-
 String shuttleFreshness(DateTime? checkedAt, DateTime now) {
-  if (checkedAt == null) return 'Offline timetable';
+  if (checkedAt == null) return 'Not checked with UCT yet';
   // checkedAt is an instant; now is a SAST wall-clock value.
-  final minutes = now
-      .subtract(const Duration(hours: 2))
-      .difference(checkedAt.toUtc())
-      .inMinutes;
-  if (minutes < 1) return 'Updated just now';
-  if (minutes < 60) return 'Updated $minutes min ago';
-  if (minutes < 1440) return 'Updated ${minutes ~/ 60} hr ago';
-
-  return 'Saved timetable · ${minutes ~/ 1440} days old';
+  final at = uctTime(checkedAt);
+  return isOld(at, now, GoodFor.today)
+      ? 'Last updated ${readWhen(at, now)}'
+      : updatedWords(at, now);
 }

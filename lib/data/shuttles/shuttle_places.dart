@@ -10,7 +10,6 @@ class JourneyPlace {
     required this.detail,
     this.point,
     this.stopId,
-    this.positionId,
   });
 
   final String id;
@@ -18,7 +17,6 @@ class JourneyPlace {
   final String detail;
   final ShuttlePoint? point;
   final String? stopId;
-  final String? positionId;
 }
 
 List<JourneyStop> parseJourneyStops(String source) {
@@ -50,7 +48,7 @@ List<JourneyPlace> localJourneyPlaces({
       JourneyPlace(
         id: 'stop:${stop.id}',
         name: stop.name,
-        detail: 'Jammie boarding stop',
+        detail: 'Jammie stop',
         stopId: stop.id,
         point: stop.point,
       ),
@@ -67,7 +65,6 @@ List<JourneyPlace> localJourneyPlaces({
         point: place.mapped
             ? ShuttlePoint(place.latitude!, place.longitude!)
             : null,
-        positionId: place.id,
       ),
   ];
   String normal(String value) =>
