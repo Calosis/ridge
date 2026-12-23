@@ -43,10 +43,15 @@ class CampusExplorer {
     Set<String>? only,
   }) {
     final map = content.maps.where((m) => m.id == campus).firstOrNull;
+    // Another campus may file the same kind of place under an id of its own.
+    final names = {
+      for (final item in content.maps.expand((m) => m.categories))
+        if (item.id == category) item.name,
+    };
     final ids = category != null
         ? (map == null ? content.maps : [map])
               .expand((m) => m.categories)
-              .where((c) => c.id == category)
+              .where((c) => c.id == category || names.contains(c.name))
               .expand((c) => c.positionIds)
               .toSet()
         : map?.positionIds;

@@ -1,11 +1,16 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../../data/campus/uct_content.dart';
+import '../../data/shuttles/shuttle_journeys.dart';
 import '../../theme/ridge_theme.dart';
+import '../../ui/ridge_components.dart';
 import 'campus_explorer.dart';
+import 'campus_kind.dart';
 import 'campus_marker_clusters.dart';
+import 'campus_pins.dart';
 
 class CampusMarkerLayer extends StatefulWidget {
   const CampusMarkerLayer({
@@ -31,22 +36,28 @@ class CampusMarkerLayer extends StatefulWidget {
   State<CampusMarkerLayer> createState() => _CampusMarkerLayerState();
 }
 
+typedef _Group = List<CampusPosition>;
+
 class _CampusMarkerLayerState extends State<CampusMarkerLayer> {
   ({
-    List<List<CampusPosition>> groups,
+    List<_Group> groups,
     List<UctMap> maps,
     RidgeColors colors,
     String? selected,
     LatLng? location,
   })?
   _markerInputs;
+  List<_Group> _groups = const [];
+  Duration _changed = Duration.zero;
   late MarkerLayer _layer;
+  MarkerLayer? _leaving;
 
   @override
   Widget build(BuildContext context) {
+    final camera = MapCamera.of(context);
     final groups = widget.clusters.resolve(
       widget.places,
-      MapCamera.of(context).zoom,
+      camera.zoom,
       selected: widget.selected,
     );
     final colors = context.rc;
@@ -59,9 +70,16 @@ class _CampusMarkerLayerState extends State<CampusMarkerLayer> {
     );
     if (inputs != _markerInputs) {
       _markerInputs = inputs;
+      final before = _groups;
+      if (!identical(groups, before)) {
+        _changed = SchedulerBinding.instance.currentFrameTimeStamp;
+        _leaving = _departures(before, groups, camera);
+        _groups = groups;
+      }
       _layer = MarkerLayer(
+        rotate: true,
         markers: [
-          for (final group in groups) _placeMarker(group, colors),
+          for (final group in groups) _marker(group, before, camera),
           if (widget.location case final location?)
             _locationMarker(location, colors),
         ],
@@ -70,85 +88,119 @@ class _CampusMarkerLayerState extends State<CampusMarkerLayer> {
 
     // MarkerLayer tracks the camera separately and retains its projected points
     // when the marker configuration stays the same.
-    return _layer;
+    return Stack(fit: StackFit.passthrough, children: [?_leaving, _layer]);
   }
 
-  Marker _placeMarker(List<CampusPosition> group, RidgeColors colors) {
-    final place = group.first;
-    final clustered = group.length > 1;
-    final selected = place.id == widget.selected;
-    final size = clustered
-        ? 32.0
-        : selected
-        ? 36.0
-        : 26.0;
-    final message = clustered ? '${group.length} places' : place.name;
-    final (color, icon) = clustered
-        ? (colors.surface, null)
-        : selected
-        ? (colors.primary, Icons.place)
-        : _placeStyle(place, colors);
+  static String _id(_Group group) => group.map((p) => p.id).join(',');
 
+  static LatLng _point(_Group group) => LatLng(
+    group.fold(0.0, (sum, p) => sum + p.latitude!) / group.length,
+    group.fold(0.0, (sum, p) => sum + p.longitude!) / group.length,
+  );
+
+  /// The group in [others] that shares a place with [group].
+  static _Group? _relative(_Group group, List<_Group> others) {
+    final ids = {for (final place in group) place.id};
+    return others
+        .where((other) => other.any((place) => ids.contains(place.id)))
+        .firstOrNull;
+  }
+
+  static Offset _between(LatLng from, LatLng to, MapCamera camera) =>
+      camera.latLngToScreenOffset(to) - camera.latLngToScreenOffset(from);
+
+  /// Groups that no longer exist slide into the ones that took their places.
+  MarkerLayer? _departures(
+    List<_Group> before,
+    List<_Group> after,
+    MapCamera camera,
+  ) {
+    if (context.reduceMotion) return null;
+
+    final kept = after.map(_id).toSet();
+    final gone = before.where((group) => !kept.contains(_id(group))).toList();
+    if (gone.isEmpty) return null;
+
+    return MarkerLayer(
+      rotate: true,
+      markers: [
+        for (final group in gone)
+          Marker(
+            key: ValueKey('campus-leaving:${_id(group)}'),
+            point: _point(group),
+            width: 44,
+            height: 44,
+            child: ExcludeSemantics(
+              child: IgnorePointer(
+                child: PinTravel(
+                  from: Offset.zero,
+                  to: switch (_relative(group, after)) {
+                    final next? when next.length > group.length => _between(
+                      _point(group),
+                      _point(next),
+                      camera,
+                    ),
+                    _ => Offset.zero,
+                  },
+                  leaving: true,
+                  since: _changed,
+                  child: _face(group),
+                ),
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+
+  Widget _face(_Group group) {
+    if (group.length == 1) {
+      return CampusPin(
+        kind: widget.directory.kindOf(group.first),
+        selected: group.first.id == widget.selected,
+      );
+    }
+    final kinds = <CampusKind, int>{};
+    for (final place in group) {
+      final kind = widget.directory.kindOf(place);
+      kinds[kind] = (kinds[kind] ?? 0) + 1;
+    }
+    return CampusClusterPin(
+      kinds: {for (final kind in CampusKind.values) kind: ?kinds[kind]},
+    );
+  }
+
+  Marker _marker(_Group group, List<_Group> before, MapCamera camera) {
+    final clustered = group.length > 1;
+    final message = clustered ? '${group.length} places' : group.first.name;
+    final parent = _relative(group, before);
+    final point = _point(group);
     return Marker(
-      key: ValueKey('campus-cluster:${group.map((p) => p.id).join(',')}'),
-      point: LatLng(
-        group.fold(0.0, (sum, p) => sum + p.latitude!) / group.length,
-        group.fold(0.0, (sum, p) => sum + p.longitude!) / group.length,
-      ),
+      key: ValueKey('campus-cluster:${_id(group)}'),
+      point: point,
       width: 44,
       height: 44,
-      child: Semantics(
-        button: true,
-        label: clustered ? '$message. Zoom in or browse.' : message,
+      child: PinTravel(
+        from: parent != null && parent.length > group.length
+            ? _between(point, _point(parent), camera)
+            : Offset.zero,
+        to: Offset.zero,
+        leaving: false,
+        since: _changed,
         child: Tooltip(
           message: message,
-          child: GestureDetector(
-            behavior: HitTestBehavior.opaque,
-            onTap: () {
-              if (clustered) {
-                widget.onCluster(group);
-              } else {
-                widget.onSelect(place);
-              }
-            },
-            child: Center(
-              child: Container(
-                width: size,
-                height: size,
-                decoration: BoxDecoration(
-                  color: color,
-                  shape: BoxShape.circle,
-                  border: Border.all(
-                    color: clustered
-                        ? colors.atlantic.withValues(alpha: .5)
-                        : colors.surface,
-                    width: clustered ? 1.5 : 2.5,
-                  ),
-                  boxShadow: const [
-                    BoxShadow(
-                      color: Colors.black26,
-                      blurRadius: 5,
-                      offset: Offset(0, 2),
-                    ),
-                  ],
-                ),
-                child: clustered
-                    ? Center(
-                        child: Text(
-                          '${group.length}',
-                          style: TextStyle(
-                            fontWeight: FontWeight.w700,
-                            color: colors.primary,
-                            fontSize: 12,
-                          ),
-                        ),
-                      )
-                    : Icon(
-                        icon,
-                        color: selected ? colors.onPrimary : colors.surface,
-                        size: selected ? 22 : 15,
-                      ),
-              ),
+          excludeFromSemantics: true,
+          child: Semantics(
+            container: true,
+            selected: group.first.id == widget.selected,
+            child: RidgePress(
+              label: clustered ? '$message. Zoom in or browse.' : message,
+              depth: .88,
+              focusRadius: 22,
+              onTap: () => clustered
+                  ? widget.onCluster(group)
+                  : widget.onSelect(group.first),
+              child: _face(group),
             ),
           ),
         ),
@@ -156,49 +208,93 @@ class _CampusMarkerLayerState extends State<CampusMarkerLayer> {
     );
   }
 
-  (Color, IconData) _placeStyle(CampusPosition place, RidgeColors colors) {
-    final categories = widget.directory
-        .categoriesOf(place)
-        .map((category) => category.name.toLowerCase())
-        .join(' ');
-    if (categories.contains('lab')) return (colors.atlantic, Icons.computer);
-    if (categories.contains('parking')) {
-      return (colors.amber, Icons.local_parking);
-    }
-    if (categories.contains('housing') || categories.contains('residence')) {
-      return (colors.protea, Icons.home);
-    }
-    if (categories.contains('medical')) {
-      return (colors.signal, Icons.local_hospital);
-    }
-    return (colors.primary, Icons.apartment);
-  }
-
   Marker _locationMarker(LatLng location, RidgeColors colors) => Marker(
     key: const ValueKey('campus-user-location'),
     point: location,
-    width: 28,
-    height: 28,
+    width: 44,
+    height: 44,
     child: Tooltip(
       message: 'Your location',
-      child: Container(
-        decoration: BoxDecoration(
-          shape: BoxShape.circle,
-          color: colors.atlantic.withValues(alpha: .2),
-          border: Border.all(color: colors.atlantic.withValues(alpha: .3)),
-        ),
+      child: IgnorePointer(
         child: Center(
           child: Container(
-            width: 26,
-            height: 26,
+            width: 40,
+            height: 40,
+            alignment: Alignment.center,
             decoration: BoxDecoration(
               shape: BoxShape.circle,
-              color: colors.atlantic,
-              border: Border.all(color: colors.surface, width: 2),
+              color: colors.atlantic.withValues(alpha: .2),
+            ),
+            child: Container(
+              width: 18,
+              height: 18,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: colors.atlantic,
+                border: Border.all(color: colors.surface, width: 3),
+              ),
             ),
           ),
         ),
       ),
     ),
   );
+}
+
+/// Jammie stops: square, so they never read as places, and drawn under them.
+class CampusStopLayer extends StatelessWidget {
+  const CampusStopLayer({
+    super.key,
+    required this.stops,
+    required this.selected,
+    required this.onSelect,
+  });
+
+  final List<JourneyStop> stops;
+  final String? selected;
+  final ValueChanged<JourneyStop> onSelect;
+
+  @override
+  Widget build(BuildContext context) {
+    final small = MapCamera.of(context).zoom < 14.5;
+    return MarkerLayer(
+      rotate: true,
+      markers: [
+        // The chosen stop is drawn last, above its neighbours.
+        for (final stop in [
+          ...stops.where((stop) => stop.id != selected),
+          ...stops.where((stop) => stop.id == selected),
+        ])
+          if (stop.point case final point?)
+            Marker(
+              // Published stops may repeat an id, but never an entry.
+              key: ObjectKey(stop),
+              point: LatLng(point.latitude, point.longitude),
+              width: 44,
+              height: 44,
+              child: Tooltip(
+                message:
+                    '${stop.name} · ${stop.landmark ? 'Exact spot not known' : 'Jammie stop'}',
+                excludeFromSemantics: true,
+                child: Semantics(
+                  container: true,
+                  selected: stop.id == selected,
+                  child: RidgePress(
+                    label:
+                        '${stop.name}, ${stop.landmark ? 'exact spot not known' : 'Jammie stop'}',
+                    depth: .88,
+                    onTap: () => onSelect(stop),
+                    child: CampusPin(
+                      kind: CampusKind.stop,
+                      selected: stop.id == selected,
+                      hollow: stop.landmark,
+                      small: small,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+      ],
+    );
+  }
 }

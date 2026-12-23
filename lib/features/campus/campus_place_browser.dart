@@ -1,23 +1,54 @@
-import 'package:material_ui/material_ui.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:latlong2/latlong.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:phosphor_icons/phosphor_icons.dart';
 
 import '../../app/campus_store.dart';
+import '../../data/campus/building.dart';
+import '../../data/campus/building_source.dart';
 import '../../data/campus/uct_content.dart';
+import '../../data/live/live.dart';
+import '../../data/trouble.dart';
+import '../../data/shuttles/shuttle_journeys.dart';
 import '../../theme/ridge_theme.dart';
 import '../../ui/common.dart';
 import '../../ui/ridge_components.dart';
+import '../../ui/ridge_live.dart';
+import '../../ui/ridge_navigation.dart';
+import '../../ui/ridge_skeleton.dart';
+import '../services/content_status.dart' show contentAge;
+import '../student/student_login_page.dart';
 import 'campus_explorer.dart';
+import 'campus_kind.dart';
+import 'campus_sheet.dart';
+import 'places_page.dart';
 
 enum PlaceCollection { all, saved, recent, nearby }
 
-String placeDistance(CampusStore store, LatLng origin, CampusPosition place) {
-  final meters = Geolocator.distanceBetween(
-    origin.latitude,
-    origin.longitude,
-    place.latitude!,
-    place.longitude!,
-  );
+/// Why the student's location is not known, in terms of what they can do.
+enum LocationProblem {
+  off('Location is switched off on this phone.'),
+  denied('Ridge isn’t allowed to use your location.'),
+  blocked('Location is blocked for Ridge in your phone’s settings.'),
+  unavailable('Ridge couldn’t find you. Try again outside.');
+
+  const LocationProblem(this.message);
+
+  final String message;
+
+  /// Asking again does nothing for these two; the phone's settings do.
+  Future<bool> Function()? get openSettings => switch (this) {
+    off => Geolocator.openLocationSettings,
+    blocked => Geolocator.openAppSettings,
+    _ => null,
+  };
+}
+
+String placeDistance(CampusStore store, LatLng origin, CampusPosition place) =>
+    distanceLabel(store, origin, LatLng(place.latitude!, place.longitude!));
+
+String distanceLabel(CampusStore store, LatLng origin, LatLng point) {
+  final meters = _metres(origin, point);
   if (store.miles) return '${(meters / 1609.344).toStringAsFixed(2)} mi away';
 
   return meters < 1000
@@ -25,7 +56,15 @@ String placeDistance(CampusStore store, LatLng origin, CampusPosition place) {
       : '${(meters / 1000).toStringAsFixed(1)} km away';
 }
 
-/// A keyboard-aware directory, separate from the map's compact controls.
+double _metres(LatLng a, LatLng b) => Geolocator.distanceBetween(
+  a.latitude,
+  a.longitude,
+  b.latitude,
+  b.longitude,
+);
+
+/// The directory in the campus sheet: how many places the map is showing, four
+/// ways to look at them, and the list itself.
 class CampusPlaceBrowser extends StatefulWidget {
   const CampusPlaceBrowser({
     super.key,
@@ -33,386 +72,674 @@ class CampusPlaceBrowser extends StatefulWidget {
     required this.onSelect,
     required this.onLocate,
     required this.location,
+    this.locationProblem,
     this.campus,
     this.category,
+    this.everywhere,
+    this.onEverywhere,
     this.collection = PlaceCollection.all,
-    this.autofocus = false,
+    this.onCollection,
     this.only,
-    this.allCampuses = false,
-    this.initialQuery = '',
+    this.stops,
+    this.onStop,
+    this.query = '',
+    this.onClearQuery,
+    this.onOpen,
+    this.onMeasured,
+    this.availabilityFailed = false,
+    this.onRetryAvailability,
+    this.bottomPadding = RidgeSpace.xl,
   });
 
   final CampusStore store;
   final ValueChanged<CampusPosition> onSelect;
   final Future<LatLng?> Function() onLocate;
   final LatLng? location;
+  final LocationProblem? locationProblem;
   final String? campus;
   final String? category;
+
+  /// Whether the list reaches across UCT. Null lets [reachesAcross] decide.
+  final bool? everywhere;
+  final ValueChanged<bool>? onEverywhere;
   final PlaceCollection collection;
-  final bool autofocus;
-  final bool allCampuses;
+  final ValueChanged<PlaceCollection>? onCollection;
+
+  /// The members of a cluster that cannot be pulled apart by zooming.
   final Set<String>? only;
-  final String initialQuery;
+
+  /// Set while the map shows Jammie stops instead of places.
+  final List<JourneyStop>? stops;
+  final ValueChanged<JourneyStop>? onStop;
+  final String query;
+  final VoidCallback? onClearQuery;
+
+  /// Raises the sheet far enough to read the list.
+  final VoidCallback? onOpen;
+  final void Function(double title, double header)? onMeasured;
+  final bool availabilityFailed;
+  final VoidCallback? onRetryAvailability;
+  final double bottomPadding;
+
+  /// Search, Saved and Recent reach across UCT. Browsing follows the map until
+  /// the student asks for more.
+  static bool reachesAcross(
+    PlaceCollection collection, {
+    required bool query,
+  }) =>
+      query ||
+      collection == PlaceCollection.saved ||
+      collection == PlaceCollection.recent;
 
   @override
   State<CampusPlaceBrowser> createState() => _CampusPlaceBrowserState();
 }
 
 class _CampusPlaceBrowserState extends State<CampusPlaceBrowser> {
-  late final search = TextEditingController(text: widget.initialQuery);
-  late PlaceCollection collection = widget.collection;
-  late String? campus = widget.allCampuses ? null : widget.campus;
-  late LatLng? location = widget.location;
-  late String query = widget.initialQuery;
   bool locating = false;
-  String? error;
+  bool refreshing = false;
+  LatLng? found;
 
-  @override
-  void dispose() {
-    search.dispose();
-    super.dispose();
-  }
+  LatLng? get location => widget.location ?? found;
+
+  bool get searching => widget.query.trim().isNotEmpty;
+
+  bool get allCampuses =>
+      widget.everywhere ??
+      CampusPlaceBrowser.reachesAcross(widget.collection, query: searching);
 
   Future<void> locate() async {
-    setState(() {
-      locating = true;
-      error = null;
-    });
+    setState(() => locating = true);
     final value = await widget.onLocate();
     if (!mounted) return;
 
     setState(() {
       locating = false;
-      location = value;
-      if (value == null) {
-        error = 'Location unavailable. You can still search or browse places.';
-      }
+      found = value;
     });
   }
 
-  @override
-  Widget build(BuildContext context) => Padding(
-    padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
-    child: FractionallySizedBox(
-      heightFactor: .92,
-      child: SafeArea(
-        top: false,
-        child: ListenableBuilder(
-          listenable: Listenable.merge([widget.store, widget.store.content]),
-          builder: (context, _) {
-            final c = context.rc,
-                directory = CampusExplorer(widget.store.content);
-            final categoryName = widget.store.content.maps
-                .expand((m) => m.categories)
-                .where((c) => c.id == widget.category)
-                .firstOrNull
-                ?.name;
-            final recent =
-                widget.store.preferences.getStringList('campusRecentPlaces') ??
-                [];
-            final saved = widget.store.favorites
-                .where((id) => id.startsWith('position:'))
-                .map((id) => id.substring(9))
-                .toSet();
-            var places = directory
-                .search(
-                  query: query,
-                  campus: campus,
-                  category: widget.category,
-                  only: widget.only,
-                )
-                .where(
-                  (p) => switch (collection) {
-                    PlaceCollection.all => true,
-                    PlaceCollection.saved => saved.contains(p.id),
-                    PlaceCollection.recent => recent.contains(p.id),
-                    PlaceCollection.nearby => p.mapped && location != null,
-                  },
-                )
-                .toList();
-            if (collection == PlaceCollection.recent) {
-              places.sort(
-                (a, b) => recent.indexOf(a.id).compareTo(recent.indexOf(b.id)),
-              );
-            } else if (collection == PlaceCollection.nearby &&
-                location != null) {
-              double distance(CampusPosition p) => Geolocator.distanceBetween(
-                location!.latitude,
-                location!.longitude,
-                p.latitude!,
-                p.longitude!,
-              );
-              places.sort((a, b) => distance(a).compareTo(distance(b)));
-            }
-            return CustomScrollView(
-              keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-              slivers: [
-                SliverToBoxAdapter(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Padding(
-                        padding: const EdgeInsets.fromLTRB(20, 8, 8, 8),
-                        child: Row(
-                          children: [
-                            Expanded(
-                              child: Text(
-                                'Find your place',
-                                style: RidgeType.display(26),
-                              ),
-                            ),
-                            IconButton(
-                              tooltip: 'Close place search',
-                              onPressed: () => Navigator.pop(context),
-                              icon: const Icon(Icons.close),
-                            ),
-                          ],
-                        ),
-                      ),
-                      Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 20),
-                        child: TextField(
-                          controller: search,
-                          autofocus: widget.autofocus,
-                          textInputAction: TextInputAction.search,
-                          onChanged: (value) => setState(() => query = value),
-                          onSubmitted: (_) => FocusScope.of(context).unfocus(),
-                          decoration: InputDecoration(
-                            hintText: 'Name, building, lab or department',
-                            prefixIcon: const Icon(Icons.search),
-                            suffixIcon: query.isEmpty
-                                ? null
-                                : IconButton(
-                                    tooltip: 'Clear search',
-                                    onPressed: () {
-                                      search.clear();
-                                      setState(() => query = '');
-                                    },
-                                    icon: const Icon(Icons.close),
-                                  ),
-                          ),
-                        ),
-                      ),
-                      const SizedBox(height: 12),
-                      Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 20),
-                        child: DecoratedBox(
-                          decoration: BoxDecoration(
-                            color: c.sunk,
-                            borderRadius: BorderRadius.circular(14),
-                          ),
-                          child: Padding(
-                            padding: const EdgeInsets.all(3),
-                            child: Row(
-                              children: [
-                                for (final item in PlaceCollection.values)
-                                  Expanded(
-                                    child: Semantics(
-                                      selected: collection == item,
-                                      button: true,
-                                      child: Material(
-                                        color: collection == item
-                                            ? c.surface
-                                            : Colors.transparent,
-                                        borderRadius: BorderRadius.circular(11),
-                                        child: InkWell(
-                                          borderRadius: BorderRadius.circular(
-                                            11,
-                                          ),
-                                          onTap: () =>
-                                              setState(() => collection = item),
-                                          child: Padding(
-                                            padding: const EdgeInsets.symmetric(
-                                              vertical: 12,
-                                              horizontal: 2,
-                                            ),
-                                            child: Text(
-                                              switch (item) {
-                                                PlaceCollection.all => 'All',
-                                                PlaceCollection.saved =>
-                                                  'Saved',
-                                                PlaceCollection.recent =>
-                                                  'Recent',
-                                                PlaceCollection.nearby =>
-                                                  'Nearby',
-                                              },
-                                              textAlign: TextAlign.center,
-                                              style: TextStyle(
-                                                fontSize: 13,
-                                                fontWeight: collection == item
-                                                    ? FontWeight.w600
-                                                    : FontWeight.w400,
-                                                color: collection == item
-                                                    ? c.ink
-                                                    : c.ink2,
-                                              ),
-                                            ),
-                                          ),
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                              ],
-                            ),
-                          ),
-                        ),
-                      ),
-                      Padding(
-                        padding: const EdgeInsets.fromLTRB(20, 8, 12, 4),
-                        child: Row(
-                          children: [
-                            Expanded(
-                              child: Text(
-                                collection == PlaceCollection.nearby &&
-                                        location != null
-                                    ? '${places.length} places · nearest first'
-                                    : '${places.length} ${categoryName?.toLowerCase() ?? (places.length == 1 ? 'place' : 'places')}',
-                                style: TextStyle(fontSize: 12, color: c.ink2),
-                              ),
-                            ),
-                            if (widget.campus != null)
-                              TextButton.icon(
-                                onPressed: () => setState(
-                                  () => campus = campus == null
-                                      ? widget.campus
-                                      : null,
-                                ),
-                                icon: const Icon(Icons.public, size: 16),
-                                label: Text(
-                                  campus == null
-                                      ? 'All campuses'
-                                      : 'This campus',
-                                ),
-                              ),
-                          ],
-                        ),
-                      ),
-                      if (collection == PlaceCollection.nearby)
-                        Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 20),
-                          child: Text(
-                            'Distances are straight-line, not walking routes.',
-                            style: TextStyle(fontSize: 12, color: c.ink2),
-                          ),
-                        ),
-                      const Divider(height: 16),
-                    ],
-                  ),
-                ),
-                if (collection == PlaceCollection.nearby && location == null)
-                  SliverToBoxAdapter(
-                    child: _empty(
-                      context,
-                      Icons.my_location,
-                      'What’s close by?',
-                      error ?? 'Use your location to sort campus places by distance.',
-                      action: FilledButton.icon(
-                        onPressed: locating ? null : locate,
-                        icon: const Icon(Icons.my_location),
-                        label: Text(
-                          locating ? 'Finding you…' : 'Use my location',
-                        ),
-                      ),
-                    ),
-                  )
-                else if (places.isEmpty)
-                  SliverToBoxAdapter(
-                    child: _empty(
-                      context,
-                      Icons.search_off,
-                      switch (collection) {
-                        PlaceCollection.saved => 'Your places, one tap away',
-                        PlaceCollection.recent => 'Start exploring',
-                        _ => 'No places found',
-                      },
-                      switch (collection) {
-                        PlaceCollection.saved => 'Tap the bookmark on any place to keep it here. Try All campuses to see more.',
-                        PlaceCollection.recent => 'Places you open will appear here for a quick return.',
-                        _ => 'Try a shorter name, another category or All campuses.',
-                      },
-                      action: query.isNotEmpty
-                          ? TextButton(
-                              onPressed: () {
-                                search.clear();
-                                setState(() => query = '');
-                              },
-                              child: const Text('Clear search'),
-                            )
-                          : null,
-                    ),
-                  )
-                else
-                  SliverList.separated(
-                    itemCount: places.length,
-                    separatorBuilder: (_, _) =>
-                        const Divider(indent: 68, height: 1),
-                    itemBuilder: (context, index) {
-                      final place = places[index];
-                      return ListTile(
-                        contentPadding: const EdgeInsets.fromLTRB(20, 4, 12, 4),
-                        leading: RidgeGlyph(
-                          Icons.place_outlined,
-                          color: c.atlantic,
-                        ),
-                        title: Text(
-                          place.name,
-                          style: const TextStyle(
-                            fontWeight: FontWeight.w600,
-                            fontSize: 14,
-                          ),
-                        ),
-                        subtitle: Text(
-                          [
-                            directory
-                                .campusName(place)
-                                .replaceFirst('UCT ', ''),
-                            if (!place.mapped) 'Map pin unavailable',
-                            if (location != null && place.mapped)
-                              placeDistance(widget.store, location!, place),
-                          ].join(' · '),
-                          style: TextStyle(fontSize: 12, color: c.ink2),
-                        ),
-                        trailing: FavoriteButton(
-                          store: widget.store,
-                          id: 'position:${place.id}',
-                        ),
-                        onTap: () {
-                          Navigator.pop(context);
-                          widget.onSelect(place);
-                        },
-                      );
-                    },
-                  ),
-                const SliverToBoxAdapter(child: SizedBox(height: 16)),
-              ],
-            );
+  Future<void> refresh() async {
+    setState(() => refreshing = true);
+    await widget.store.content.refresh(force: true);
+    if (!mounted) return;
+
+    setState(() => refreshing = false);
+    if (widget.store.content.trouble case final trouble?) {
+      showRidgeTrouble(context, trouble, onRetry: refresh);
+    } else {
+      showRidgeToast(context, 'Places updated.');
+    }
+  }
+
+  List<CampusPosition> places(CampusExplorer directory) {
+    final recent =
+        widget.store.preferences.getStringList('campusRecentPlaces') ?? [];
+    final saved = widget.store.favorites;
+    final places = directory
+        .search(
+          query: widget.query,
+          campus: allCampuses ? null : widget.campus,
+          category: searching ? null : widget.category,
+          only: widget.only,
+        )
+        .where(
+          (p) => switch (widget.collection) {
+            PlaceCollection.all => true,
+            PlaceCollection.saved => saved.contains('position:${p.id}'),
+            PlaceCollection.recent => recent.contains(p.id),
+            PlaceCollection.nearby => p.mapped && location != null,
           },
+        )
+        .toList();
+    if (widget.collection == PlaceCollection.recent) {
+      places.sort(
+        (a, b) => recent.indexOf(a.id).compareTo(recent.indexOf(b.id)),
+      );
+    } else if (widget.collection == PlaceCollection.nearby &&
+        location != null) {
+      final distances = {
+        for (final p in places)
+          p.id: _metres(location!, LatLng(p.latitude!, p.longitude!)),
+      };
+      places.sort((a, b) => distances[a.id]!.compareTo(distances[b.id]!));
+    }
+    return places;
+  }
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: Listenable.merge([widget.store, widget.store.content]),
+    builder: (context, _) {
+      final directory = CampusExplorer(widget.store.content);
+      final map = widget.store.content.maps
+          .where((m) => m.id == widget.campus)
+          .firstOrNull;
+      final unloaded = widget.store.content.positions.isEmpty;
+      // UCT's own places are for accounts; its list of buildings is not.
+      final visitor = unloaded && widget.store.content.needsAccount;
+      final list = widget.stops == null ? places(directory) : const [];
+      return CampusSheetLayout(
+        opensAt: SheetRest.half,
+        contents: [
+          widget.query.trim(),
+          if (!allCampuses) widget.campus,
+          widget.category,
+          widget.collection.name,
+          ...?widget.only,
+          if (widget.stops != null) 'stops',
+        ].join('/'),
+        header: CampusSheetHeader(
+          key: const ValueKey('campus-explore-peek'),
+          brief: true,
+          onMeasured: widget.onMeasured ?? (_, _) {},
+          title: _title(
+            context,
+            visitor
+                ? _buildingCount()
+                : unloaded
+                ? 'Couldn’t load campus places'
+                : _headline(list.length, map),
+          ),
+          child: visitor
+              ? _visitor(context)
+              : unloaded
+              ? _unloaded(context)
+              : widget.stops == null
+              ? _views()
+              : const SizedBox(height: RidgeSpace.m),
+        ),
+        slivers: visitor
+            ? [_buildings(), _end()]
+            : unloaded
+            ? const []
+            : widget.stops == null
+            ? _placeSlivers(context, directory, map, list.cast())
+            : [_stopList(context), _end()],
+      );
+    },
+  );
+
+  String _headline(int count, UctMap? map) {
+    String counted(String one, [String? many]) =>
+        '$count ${count == 1 ? one : many ?? '${one}s'}';
+
+    if (widget.stops case final stops?) {
+      return '${stops.length} Jammie ${stops.length == 1 ? 'stop' : 'stops'}';
+    }
+    if (searching) {
+      return count == 0 ? 'No matches' : counted('match', 'matches');
+    }
+    if (widget.only != null) return '${counted('place')} here';
+
+    switch (widget.collection) {
+      case PlaceCollection.saved:
+        return count == 0 ? 'Saved places' : counted('saved place');
+      case PlaceCollection.recent:
+        return 'Places you opened';
+      case PlaceCollection.nearby:
+        return location == null ? 'Places near you' : 'Closest to you';
+      case PlaceCollection.all:
+        final name = shortCampusName(map?.name ?? 'UCT');
+        final place = allCampuses
+            ? 'across UCT'
+            : '${name.contains('Campus') ? 'on' : 'at'} $name';
+        final category = map?.categories
+            .where((c) => c.id == widget.category)
+            .firstOrNull;
+        if (category == null) return '${counted('place')} $place';
+
+        final kind = CampusKind.of(category.name);
+        return '${switch (kind) {
+          CampusKind.parking => counted('parking area'),
+          CampusKind.medical => counted('medical facility', 'medical facilities'),
+          CampusKind.other when count == 1 => counted('place'),
+          _ => counted(kind.label.toLowerCase(), shortCategoryName(category.name).toLowerCase()),
+        }} $place';
+    }
+  }
+
+  Widget _title(BuildContext context, String text) => RidgePress(
+    label: widget.onOpen == null ? text : '$text. Show the list',
+    onTap: widget.onOpen,
+    depth: .99,
+    child: Padding(
+      padding: const EdgeInsets.symmetric(horizontal: RidgeSpace.gutter),
+      child: AnimatedSwitcher(
+        duration: context.reduceMotion ? Duration.zero : RidgeMotion.quick,
+        layoutBuilder: (current, previous) => Stack(
+          alignment: Alignment.topLeft,
+          children: [
+            for (final child in previous)
+              Positioned(left: 0, right: 0, child: child),
+            ?current,
+          ],
+        ),
+        child: SizedBox(
+          key: ValueKey(text),
+          width: double.infinity,
+          child: Text(text, style: context.type.heading),
         ),
       ),
     ),
   );
 
-  Widget _empty(
-    BuildContext context,
-    IconData icon,
-    String title,
-    String message, {
-    Widget? action,
-  }) => Padding(
-    padding: const EdgeInsets.all(24),
+  Widget _views() => Padding(
+    padding: const EdgeInsets.fromLTRB(
+      RidgeSpace.gutter,
+      RidgeSpace.m,
+      RidgeSpace.gutter,
+      RidgeSpace.m,
+    ),
+    child: RidgeSegment<PlaceCollection>(
+      value: widget.collection,
+      values: const {
+        PlaceCollection.all: 'All',
+        PlaceCollection.saved: 'Saved',
+        PlaceCollection.recent: 'Recent',
+        PlaceCollection.nearby: 'Nearby',
+      },
+      onChanged: (value) => widget.onCollection?.call(value),
+    ),
+  );
+
+  List<Building> _found() => [
+    for (final building in widget.store.buildings)
+      if (building.matches(widget.query.trim())) building,
+  ]..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
+
+  String _buildingCount() {
+    if (widget.store.buildings.isEmpty) return 'UCT’s buildings and offices';
+
+    final count = _found().length;
+    if (!searching) return '$count buildings and offices';
+    return switch (count) {
+      0 => 'No matches',
+      1 => '1 match',
+      _ => '$count matches',
+    };
+  }
+
+  Widget _visitor(BuildContext context) => Padding(
+    padding: const EdgeInsets.fromLTRB(
+      RidgeSpace.gutter,
+      RidgeSpace.xs,
+      RidgeSpace.gutter,
+      RidgeSpace.m,
+    ),
     child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        RidgeGlyph(icon, color: context.rc.atlantic, size: 48),
-        const SizedBox(height: 16),
-        Text(title, textAlign: TextAlign.center, style: RidgeType.display(22)),
-        const SizedBox(height: 8),
         Text(
-          message,
-          textAlign: TextAlign.center,
-          style: TextStyle(color: context.rc.ink2),
+          'Sign in to see UCT’s places and Jammie stops on the map.',
+          style: context.type.meta,
         ),
-        if (action != null) ...[const SizedBox(height: 16), action],
+        Align(
+          alignment: AlignmentDirectional.centerStart,
+          child: RidgeButton(
+            label: RidgeAccount.uct.action,
+            variant: RidgeButtonStyle.quiet,
+            small: true,
+            onPressed: () =>
+                StudentLoginPage.open(context, widget.store.studentPortal),
+          ),
+        ),
       ],
     ),
   );
+
+  /// Loading, not loaded and nothing found are three different things here too.
+  Widget _buildings() {
+    final feed = widget.store.live.feed(buildingDirectory);
+    return LiveBuilder(
+      feed: feed,
+      builder: (context, state) {
+        if (widget.store.buildings.isEmpty) {
+          return SliverToBoxAdapter(
+            child: Padding(
+              padding: const EdgeInsets.symmetric(
+                horizontal: RidgeSpace.gutter,
+              ),
+              child: state is LiveWaiting
+                  ? const RidgeSkeleton(
+                      child: SkeletonBlock(width: double.infinity, height: 180),
+                    )
+                  : LiveMissingNote(feed, what: 'Buildings'),
+            ),
+          );
+        }
+        final found = _found();
+        if (found.isEmpty) {
+          return SliverToBoxAdapter(
+            child: RidgeEmpty(
+              compact: true,
+              title: 'No building by that name',
+              message: 'Try a shorter name, or only part of it.',
+              action: widget.onClearQuery == null
+                  ? null
+                  : RidgeButton(
+                      label: 'Clear search',
+                      variant: RidgeButtonStyle.tonal,
+                      onPressed: widget.onClearQuery,
+                    ),
+            ),
+          );
+        }
+        return SliverMainAxisGroup(
+          slivers: [
+            SliverList.separated(
+              itemCount: found.length,
+              separatorBuilder: _divider,
+              itemBuilder: (context, index) => Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 4),
+                child: BuildingTile(
+                  building: found[index],
+                  store: widget.store,
+                ),
+              ),
+            ),
+            SliverPadding(
+              padding: const EdgeInsets.fromLTRB(
+                RidgeSpace.gutter,
+                RidgeSpace.m,
+                RidgeSpace.gutter,
+                0,
+              ),
+              sliver: SliverToBoxAdapter(child: LiveSourceLine(feed)),
+            ),
+          ],
+        );
+      },
+    );
+  }
+
+  Widget _unloaded(BuildContext context) => Padding(
+    padding: const EdgeInsets.fromLTRB(
+      RidgeSpace.gutter,
+      RidgeSpace.xs,
+      RidgeSpace.gutter,
+      RidgeSpace.m,
+    ),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(switch (widget.store.content.trouble) {
+          final trouble? => troubleWords(trouble),
+          null => 'Check your connection and try again.',
+        }, style: context.type.meta),
+        const SizedBox(height: RidgeSpace.m),
+        RidgeColumns(
+          minWidth: 130,
+          maxColumns: 2,
+          gap: RidgeSpace.s,
+          children: [
+            RidgeButton(
+              label: 'Try again',
+              loading: refreshing || widget.store.content.loading,
+              onPressed: refresh,
+            ),
+            RidgeButton(
+              label: 'Building list',
+              variant: RidgeButtonStyle.tonal,
+              onPressed: () =>
+                  ridgePush<void>(context, PlacesPage(store: widget.store)),
+            ),
+          ],
+        ),
+      ],
+    ),
+  );
+
+  List<Widget> _placeSlivers(
+    BuildContext context,
+    CampusExplorer directory,
+    UctMap? map,
+    List<CampusPosition> places,
+  ) {
+    final nearby = widget.collection == PlaceCollection.nearby;
+    if (nearby && location == null) {
+      final problem = widget.locationProblem;
+      final settings = problem?.openSettings;
+      return [
+        SliverToBoxAdapter(
+          child: RidgeEmpty(
+            compact: true,
+            icon: problem == null
+                ? PhosphorIconsDuotone.navigationArrow
+                : PhosphorIconsDuotone.gpsSlash,
+            title: problem == null
+                ? 'What is close to you?'
+                : 'Ridge doesn’t know where you are',
+            message: problem == null
+                ? 'Ridge uses your location once, to sort this list.'
+                : '${problem.message} You can still search.',
+            action: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (settings != null)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: RidgeSpace.xs),
+                    child: RidgeButton(
+                      label: 'Open settings',
+                      onPressed: () => settings(),
+                    ),
+                  ),
+                RidgeButton(
+                  label: problem == null ? 'Use my location' : 'Try again',
+                  variant: settings == null
+                      ? RidgeButtonStyle.primary
+                      : RidgeButtonStyle.quiet,
+                  loading: locating,
+                  onPressed: locate,
+                ),
+              ],
+            ),
+          ),
+        ),
+        _end(),
+      ];
+    }
+    return [
+      SliverToBoxAdapter(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            if (widget.availabilityFailed)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(
+                  RidgeSpace.gutter,
+                  0,
+                  RidgeSpace.gutter,
+                  RidgeSpace.s,
+                ),
+                child: RidgeNote(
+                  'Ridge can’t see which are free right now. The list shows '
+                  'all of them.',
+                  action: 'Try again',
+                  onAction: widget.onRetryAvailability,
+                ),
+              ),
+            if (nearby)
+              Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: RidgeSpace.gutter,
+                ),
+                child: Text(
+                  'Distances are in a straight line. Walking is further.',
+                  style: context.type.meta,
+                ),
+              ),
+            // Nothing to widen once every campus came up empty.
+            if (map != null &&
+                widget.only == null &&
+                widget.onEverywhere != null &&
+                (places.isNotEmpty || !allCampuses))
+              _scope(map),
+          ],
+        ),
+      ),
+      if (places.isEmpty)
+        SliverToBoxAdapter(child: _empty())
+      else
+        SliverList.separated(
+          itemCount: places.length,
+          separatorBuilder: _divider,
+          itemBuilder: (context, index) =>
+              _row(context, directory, places[index]),
+        ),
+      if (!searching && widget.collection == PlaceCollection.all)
+        SliverToBoxAdapter(child: _source(context)),
+      _end(),
+    ];
+  }
+
+  Widget _divider(BuildContext context, int _) => Divider(
+    indent: 68,
+    endIndent: RidgeSpace.gutter,
+    color: context.rc.line.withValues(alpha: .7),
+  );
+
+  Widget _scope(UctMap map) => Padding(
+    padding: const EdgeInsets.symmetric(horizontal: RidgeSpace.gutter),
+    child: RidgeButton(
+      label: allCampuses
+          ? 'Show only ${shortCampusName(map.name)}'
+          : 'Show all campuses',
+      icon: allCampuses
+          ? PhosphorIconsRegular.mapPinLine
+          : PhosphorIconsRegular.globe,
+      variant: RidgeButtonStyle.quiet,
+      small: true,
+      onPressed: () => widget.onEverywhere!(!allCampuses),
+    ),
+  );
+
+  Widget _row(
+    BuildContext context,
+    CampusExplorer directory,
+    CampusPosition place,
+  ) {
+    final kind = directory.kindOf(place);
+    // Under "4 parking areas", every row would say "Parking".
+    final filter = searching
+        ? null
+        : widget.store.content.maps
+              .expand((map) => map.categories)
+              .where((c) => c.id == widget.category)
+              .firstOrNull;
+    final said = filter != null && CampusKind.of(filter.name) == kind;
+    return Padding(
+      key: ValueKey(place.id),
+      padding: const EdgeInsets.only(left: 4),
+      child: RidgeRow(
+        leading: KindMark(kind),
+        title: place.name,
+        titleLines: 4,
+        subtitle: [
+          if (!said) kind.label,
+          if (allCampuses) shortCampusName(directory.campusName(place)),
+          if (!place.mapped)
+            'Not on the map'
+          else if (location != null)
+            placeDistance(widget.store, location!, place),
+        ].join(' · '),
+        trailing: FavoriteButton(
+          store: widget.store,
+          id: 'position:${place.id}',
+        ),
+        onTap: () => widget.onSelect(place),
+      ),
+    );
+  }
+
+  Widget _stopList(BuildContext context) {
+    final stops = widget.stops!;
+    return SliverList.separated(
+      itemCount: stops.length,
+      separatorBuilder: _divider,
+      itemBuilder: (context, index) {
+        final stop = stops[index];
+        final point = stop.point;
+        return Padding(
+          padding: const EdgeInsets.only(left: 4, right: 4),
+          child: RidgeRow(
+            leading: KindMark(CampusKind.stop, hollow: stop.landmark),
+            title: stop.name,
+            titleLines: 4,
+            subtitle: [
+              if (stop.landmark) 'Exact spot not known' else 'Jammie stop',
+              if (point != null && location != null)
+                distanceLabel(
+                  widget.store,
+                  location!,
+                  LatLng(point.latitude, point.longitude),
+                ),
+            ].join(' · '),
+            onTap: () => widget.onStop?.call(stop),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _empty() {
+    final (title, message) = searching
+        ? ('No place called that', 'Try a shorter name, or what it is for.')
+        : switch (widget.collection) {
+            PlaceCollection.saved => (
+              'Keep places here',
+              'Tap the bookmark on a place you go to often.',
+            ),
+            PlaceCollection.recent => (
+              'Nothing opened yet',
+              'The places you open show up here.',
+            ),
+            _ => ('No places here', 'Try another filter or all campuses.'),
+          };
+    return RidgeEmpty(
+      compact: true,
+      title: title,
+      message: message,
+      action: searching && widget.onClearQuery != null
+          ? RidgeButton(
+              label: 'Clear search',
+              variant: RidgeButtonStyle.tonal,
+              onPressed: widget.onClearQuery,
+            )
+          : null,
+    );
+  }
+
+  Widget _source(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(
+        RidgeSpace.gutter,
+        RidgeSpace.l,
+        RidgeSpace.gutter,
+        0,
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            widget.store.content.updatedAt == null
+                ? 'This list may be old. Ridge hasn’t checked it with UCT yet.'
+                : 'From UCT’s campus directory. ${contentAge(widget.store.content)}.',
+            style: context.type.meta,
+          ),
+          if (!widget.store.content.needsAccount)
+            RidgeButton(
+              label: 'Check for changes',
+              variant: RidgeButtonStyle.quiet,
+              small: true,
+              loading: refreshing,
+              onPressed: refresh,
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _end() =>
+      SliverToBoxAdapter(child: SizedBox(height: widget.bottomPadding));
 }

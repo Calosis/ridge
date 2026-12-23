@@ -2,8 +2,11 @@ import 'dart:convert';
 
 import 'package:ridge/api/portal/student_portal.dart';
 import 'package:ridge/app/campus_store.dart';
+import 'package:ridge/data/campus/building.dart';
 import 'package:ridge/data/campus/uct_content.dart';
+import 'package:ridge/features/campus/campus_choices.dart';
 import 'package:ridge/features/campus/campus_explorer.dart';
+import 'package:ridge/features/campus/campus_kind.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -84,5 +87,67 @@ void main() {
       directory.search(query: 'an office').map((p) => p.id),
       contains('fixture'),
     );
+  });
+
+  test('a filter reaches the same kind on campuses with ids of their own', () {
+    UctMap map(String id, String place) => UctMap.fromJson({
+      'code': id,
+      'desc': id,
+      'locations': [
+        {
+          'code': '$id-parking',
+          'desc': 'Parking',
+          'positions': [place],
+        },
+      ],
+    });
+    store.content.maps = [
+      map('upper', 'sample-menzies'),
+      map('lower', 'sample-lodge'),
+    ];
+    final (upper, lower) = (store.content.maps[0], store.content.maps[1]);
+    final parking = upper.categoryOf(CampusKind.parking)!;
+    expect(
+      directory.search(category: parking.id).map((p) => p.id),
+      unorderedEquals(['sample-menzies', 'sample-lodge']),
+    );
+    expect(
+      directory.search(campus: 'upper', category: parking.id).single.id,
+      'sample-menzies',
+    );
+    expect(lower.categoryLike(parking)!.id, 'lower-parking');
+    expect(lower.categoryOf(CampusKind.lab), isNull);
+  });
+
+  test('places to choose come from the directory, then the building list', () {
+    store.buildings = const [
+      Building(name: 'Menzies Building', campus: 'Upper Campus', grid: 'A1'),
+      Building(name: 'Example Annex', campus: 'Lower Campus', grid: 'C3'),
+    ];
+    expect(campusChoices(store, ' menzies ').single, (
+      name: 'Menzies Building',
+      id: 'sample-menzies',
+      campus: 'Upper Campus',
+      kind: CampusKind.building,
+    ));
+    // No id, so nobody is sent to a pin that does not exist.
+    expect(campusChoices(store, 'annex').single.id, isNull);
+    expect(campusChoices(store, 'nowhere at all'), isEmpty);
+    expect(campusChoices(store, '', limit: 3), hasLength(3));
+
+    final gate = CampusPosition.fromJson('gate', {'desc': 'A lonely gate'});
+    store.content.positions['gate'] = gate;
+    expect(campusChoices(store, 'lonely').single.campus, isEmpty);
+    expect(shortCampusName(directory.campusName(gate)), 'UCT campus');
+
+    store.content
+      ..maps = []
+      ..positions = {};
+    expect(campusChoices(store, 'menzies').single, (
+      name: 'Menzies Building',
+      id: null,
+      campus: 'Upper Campus',
+      kind: CampusKind.building,
+    ));
   });
 }

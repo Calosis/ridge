@@ -7,6 +7,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../../api/portal/student_portal.dart';
 import '../bundled_campus_data.dart';
 import '../content_json.dart';
+import '../freshness.dart';
 import 'uct_content_models.dart';
 import 'uct_content_parser.dart';
 
@@ -14,11 +15,14 @@ export '../content_json.dart';
 export 'uct_content_models.dart';
 export 'uct_content_parser.dart' show publishedIntegrations;
 
-typedef _RefreshKey = ({String profile, int generation});
-typedef _RefreshRetry = ({_RefreshKey key, int step, DateTime after});
+typedef _RefreshRetry = ({int generation, int step, DateTime after});
 
 /// Published configuration and content only. No account records, cookies or
-/// delegated product tokens are cached. Each profile has its own content cache.
+/// delegated product tokens are cached.
+///
+/// UCT sends it only to people who are signed in: its app has no visit without
+/// an account, and even "Guest" there registers with an e-mail address and a
+/// password. Everyone else keeps the last copy on this phone, if there is one.
 class UctContent extends ChangeNotifier {
   UctContent(
     this.portal,
@@ -39,15 +43,25 @@ class UctContent extends ChangeNotifier {
   Map<String, CampusPosition> positions = {};
   Map<String, dynamic> config = {};
   DateTime? updatedAt;
+
+  /// How long this can be shown without a word about its age.
+  static const goodFor = GoodFor.weeks;
+
+  /// Why the last attempt brought nothing. For a student who asked for it, and
+  /// for a page that has nothing to show. Not for a page that has: what is
+  /// there is good for [goodFor].
   String? error;
+
+  /// The same, for `RidgeTrouble` and `showRidgeTrouble`.
+  Object? trouble;
   bool loading = false;
   bool disposed = false;
-  String profile = '13307';
   int _request = 0;
-  int _sessionGeneration = -1;
-  String? _queuedProfile;
+  (int, StudentSession)? _session;
+  bool _again = false;
   _RefreshRetry? _retry;
 
+  static const _cacheKey = 'uct-content:$studentProfileId';
   static const _retryDelays = [
     Duration(minutes: 2),
     Duration(minutes: 4),
@@ -55,15 +69,30 @@ class UctContent extends ChangeNotifier {
     Duration(minutes: 15),
   ];
 
-  void _sessionChanged() {
-    if (disposed || _sessionGeneration == portal.generation) return;
+  /// UCT would refuse to send anything new: nobody is signed in. Asking again
+  /// or a better connection does not change that.
+  bool get needsAccount => switch (portal.session) {
+    StudentSession.visitor || StudentSession.ended => true,
+    StudentSession.active || StudentSession.unconfirmed => false,
+  };
 
-    _sessionGeneration = portal.generation;
-    final selected = portal.authenticated
-        ? '13307'
-        : preferences.getString('publicProfile') ?? '349';
-    preferences.setString('contentProfile', selected);
-    refresh(force: true, profileId: selected);
+  void _sessionChanged() {
+    final session = (portal.generation, portal.session);
+    if (disposed || _session == session) return;
+
+    _session = session;
+    if (portal.authenticated) {
+      // What the phone has may still be new enough. Only a question that
+      // failed is worth asking again for a session that is confirmed.
+      if (loading) {
+        _again = true;
+      } else {
+        refresh(force: _retry != null);
+      }
+    } else {
+      if (needsAccount) error = trouble = null;
+      notifyListeners();
+    }
   }
 
   List<String> get hidden =>
@@ -131,7 +160,6 @@ class UctContent extends ChangeNotifier {
   }
 
   Future<void> load() async {
-    profile = preferences.getString('contentProfile') ?? profile;
     final cached = await _readCachedContent();
     if (cached != null) {
       _apply(cached.snapshot);
@@ -157,7 +185,7 @@ class UctContent extends ChangeNotifier {
 
   Future<CachedUctContent?> _readCachedContent() async {
     try {
-      final source = preferences.getString('uct-content:$profile');
+      final source = preferences.getString(_cacheKey);
       if (source == null) return null;
 
       final cached = await compute(parseCachedUctContent, (
@@ -184,44 +212,49 @@ class UctContent extends ChangeNotifier {
     }
   }
 
-  Future<void> refresh({bool force = false, String? profileId}) async {
+  Future<void> refresh({bool force = false}) async {
     if (disposed) return;
 
-    final requested =
-        profileId ??
-        preferences.getString('contentProfile') ??
-        (portal.authenticated
-            ? '13307'
-            : preferences.getString('publicProfile') ?? '349');
+    // Asked once more when it is known who is there.
+    if (needsAccount) return;
+
     if (loading) {
-      if (force || profileId != null) _queuedProfile = requested;
+      if (force) _again = true;
       return;
     }
-    final key = (profile: requested, generation: portal.generation);
+    final sessionGeneration = portal.generation;
     if (!force) {
       final now = _now();
       final retry = _retry;
-      if (retry != null && retry.key == key && now.isBefore(retry.after)) {
+      if (retry != null &&
+          retry.generation == sessionGeneration &&
+          now.isBefore(retry.after)) {
         return;
       }
-      if (requested == profile &&
-          updatedAt != null &&
+      if (updatedAt != null &&
           now.difference(updatedAt!) < const Duration(minutes: 15)) {
         return;
       }
     }
 
     final requestId = ++_request;
-    final sessionGeneration = key.generation;
     loading = true;
-    error = null;
+    error = trouble = null;
     notifyListeners();
     try {
-      final data = await Future.wait([
-        portal.configuration(profile: requested),
-        portal.pocketGuide(profile: requested),
-        portal.mapData(profile: requested),
-      ]);
+      // All at once only when a page is waiting for it. Ridge has enough else
+      // to ask UCT right after a start.
+      final data = features.isEmpty
+          ? await Future.wait([
+              portal.configuration(),
+              portal.pocketGuide(),
+              portal.mapData(),
+            ])
+          : [
+              await portal.configuration(),
+              await portal.pocketGuide(),
+              await portal.mapData(),
+            ];
       if (disposed ||
           requestId != _request ||
           sessionGeneration != portal.generation) {
@@ -241,31 +274,33 @@ class UctContent extends ChangeNotifier {
         return;
       }
       _apply(prepared.snapshot);
-      profile = requested;
       updatedAt = checkedAt;
-      await preferences.setString('contentProfile', profile);
-      await preferences.setString('uct-content:$profile', prepared.cache);
+      await preferences.setString(_cacheKey, prepared.cache);
       _retry = null;
-    } catch (_) {
+    } catch (reason) {
       if (!disposed &&
           requestId == _request &&
           sessionGeneration == portal.generation) {
         final previous = _retry;
-        final step = previous != null && previous.key == key
+        final step =
+            previous != null && previous.generation == sessionGeneration
             ? (previous.step + 1).clamp(0, _retryDelays.length - 1)
             : 0;
-        _retry = (key: key, step: step, after: _now().add(_retryDelays[step]));
-        error = features.isEmpty
-            ? 'UCT content is unavailable. Try refreshing when connected.'
-            : 'UCT content didn’t refresh. The last published copy is still available.';
+        _retry = (
+          generation: sessionGeneration,
+          step: step,
+          after: _now().add(_retryDelays[step]),
+        );
+        trouble = reason;
+        error = troubleWords(reason);
       }
     } finally {
       if (!disposed && requestId == _request) {
         loading = false;
         notifyListeners();
-        final pending = _queuedProfile;
-        _queuedProfile = null;
-        if (pending != null) refresh(force: true, profileId: pending);
+        final again = _again;
+        _again = false;
+        if (again) refresh(force: _retry != null);
       }
     }
   }
