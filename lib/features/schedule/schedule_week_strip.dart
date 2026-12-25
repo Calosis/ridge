@@ -164,28 +164,36 @@ class _Week extends StatelessWidget {
       final marks = [
         for (var i = 0; i < 7; i++) _marksOf(monday.add(Duration(days: i))),
       ];
+      Widget row(DateTime chosen, {required bool selected}) => Row(
+        children: [
+          for (var i = 0; i < 7; i++)
+            Expanded(
+              child: _Day(
+                day: monday.add(Duration(days: i)),
+                today: dateOnly(strip.now) == monday.add(Duration(days: i)),
+                selected: selected,
+                chosen: chosen == monday.add(Duration(days: i)),
+                marks: marks[i],
+                marked: marked,
+                line: line,
+                initial: width < 62,
+                onTap: () => strip.onSelect(monday.add(Duration(days: i))),
+              ),
+            ),
+        ],
+      );
+      // Only the selection moves with the finger; the days stay as they are.
+      DateTime? chosen;
+      late Widget days, inked;
       return ListenableBuilder(
         listenable: strip.travel,
         builder: (context, _) {
           final at = strip.travel.selection - DayTravel.number(monday);
-          Widget row({required bool selected}) => Row(
-            children: [
-              for (var i = 0; i < 7; i++)
-                Expanded(
-                  child: _Day(
-                    day: monday.add(Duration(days: i)),
-                    today: dateOnly(strip.now) == monday.add(Duration(days: i)),
-                    selected: selected,
-                    chosen: strip.travel.day == monday.add(Duration(days: i)),
-                    marks: marks[i],
-                    marked: marked,
-                    line: line,
-                    initial: width < 62,
-                    onTap: () => strip.onSelect(monday.add(Duration(days: i))),
-                  ),
-                ),
-            ],
-          );
+          if (chosen != strip.travel.day) {
+            chosen = strip.travel.day;
+            days = row(chosen!, selected: false);
+            inked = row(chosen!, selected: true);
+          }
           final pill = Rect.fromLTRB(
             width * at + 3,
             line ? 3 : 0,
@@ -195,7 +203,7 @@ class _Week extends StatelessWidget {
           return Stack(
             fit: StackFit.expand,
             children: [
-              row(selected: false),
+              days,
               if (at > -1 && at < 7)
                 // The same days in the selection's ink, seen only through it.
                 IgnorePointer(
@@ -204,7 +212,7 @@ class _Week extends StatelessWidget {
                       clipper: _PillClipper(pill),
                       child: ColoredBox(
                         color: context.rc.primary,
-                        child: row(selected: true),
+                        child: inked,
                       ),
                     ),
                   ),

@@ -22,14 +22,28 @@ class CourseworkFeed extends ChangeNotifier {
   DateTime? get synced => _synced;
   DateTime? _synced;
 
+  /// What the widgets still know from the last time Ridge ran, for the Amathuba
+  /// tab alone, and only until Amathuba has answered. It is no part of [items],
+  /// because Home, the notices and the reminders need to know, not to remember.
+  final remembered = ValueNotifier<RememberedWork?>(null);
+
+  /// Amathuba is not connected, which has been found out since Ridge started.
+  /// What the widgets saved before that is about nobody then.
+  bool get ended => _ended;
+  bool _ended = false;
+
   void publish(List<AmathubaActivity> items, DateTime synced) {
+    _ended = false;
     _items = List.unmodifiable(items);
     _synced = synced;
+    remembered.value = null;
     notifyListeners();
   }
 
   /// Amathuba is not connected any more, or belongs to somebody else now.
   void clear() {
+    _ended = true;
+    remembered.value = null;
     _items = null;
     _synced = null;
     notifyListeners();

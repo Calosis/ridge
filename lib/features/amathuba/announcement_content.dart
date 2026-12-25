@@ -26,6 +26,7 @@ class AnnouncementContent extends StatefulWidget {
     required this.id,
     required this.announcement,
     required this.words,
+    this.coming,
   });
 
   final AmathubaClient client;
@@ -37,6 +38,9 @@ class AnnouncementContent extends StatefulWidget {
   /// Another one after a refresh, and then the files are asked for again.
   final AmathubaAnnouncement announcement;
   final Widget words;
+
+  /// The news of the course, when they were asked for together with the words.
+  final Future<AnnouncementNews>? coming;
 
   @override
   State<AnnouncementContent> createState() => _AnnouncementContentState();
@@ -54,7 +58,7 @@ class _AnnouncementContentState extends State<AnnouncementContent> {
   void initState() {
     super.initState();
     _tellPictures();
-    unawaited(_load(preferCached: true));
+    unawaited(_load(coming: widget.coming, preferCached: true));
   }
 
   @override
@@ -88,18 +92,23 @@ class _AnnouncementContentState extends State<AnnouncementContent> {
     }
   }
 
-  Future<void> _load({bool preferCached = false}) async {
+  Future<void> _load({
+    Future<AnnouncementNews>? coming,
+    bool preferCached = false,
+  }) async {
     final asked = ++_asked;
     AnnouncementNews? came;
     Object? trouble;
     OrgUnit? number;
     try {
-      came = await widget.client.announcementNews(
-        widget.courseId,
-        widget.id,
-        title: widget.announcement.title,
-        preferCached: preferCached,
-      );
+      came =
+          await (coming ??
+              widget.client.announcementNews(
+                widget.courseId,
+                widget.id,
+                title: widget.announcement.title,
+                preferCached: preferCached,
+              ));
     } catch (e) {
       trouble = e;
       try {

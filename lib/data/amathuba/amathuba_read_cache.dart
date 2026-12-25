@@ -6,7 +6,7 @@ typedef _CachedRead = ({Object value, Duration fetchedAt});
 
 /// Keeps recent reads and coalesces requests for the same resource.
 class AmathubaReadCache {
-  static const _maxEntries = 48;
+  static const _maxEntries = 96;
 
   final _clock = Stopwatch()..start();
   final _entries = <LearningReadKey, _CachedRead>{};
@@ -35,6 +35,9 @@ class AmathubaReadCache {
     if (preferCached &&
         cached != null &&
         _clock.elapsed - cached.fetchedAt < maxAge) {
+      // What is used stays. What nobody asks for makes room first.
+      _entries.remove(key);
+      _entries[key] = cached;
       return cached.value as T;
     }
 
@@ -42,6 +45,8 @@ class AmathubaReadCache {
     try {
       final value = await pending;
       checkSession();
+      // Forgotten while it was on its way.
+      if (!identical(_inFlight[key], pending)) return value;
       _entries.remove(key);
       _entries[key] = (value: value, fetchedAt: _clock.elapsed);
       if (_entries.length > _maxEntries) _entries.remove(_entries.keys.first);
@@ -55,6 +60,12 @@ class AmathubaReadCache {
     } finally {
       if (identical(_inFlight[key], pending)) _inFlight.remove(key);
     }
+  }
+
+  /// The next read asks again, and does not share one that is on its way.
+  void forget(LearningReadKey key) {
+    _entries.remove(key);
+    _inFlight.remove(key);
   }
 
   void clear() {

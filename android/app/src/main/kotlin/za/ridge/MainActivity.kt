@@ -14,6 +14,7 @@ import android.content.ActivityNotFoundException
 import android.net.ConnectivityManager
 import android.net.Uri
 import android.provider.Settings
+import java.util.concurrent.Executors
 
 class MainActivity : FlutterFragmentActivity() {
     private var downloadResult: MethodChannel.Result? = null
@@ -24,6 +25,21 @@ class MainActivity : FlutterFragmentActivity() {
     private var notificationResult: MethodChannel.Result? = null
     private var notificationOwner = ""
     private var notificationCodes = emptyList<String>()
+
+    /**
+     * Answers with the cookies for [url]. The first question of a start loads the whole web view
+     * library, and Home would stand still for as long as that takes on the thread that draws it.
+     */
+    private fun readCookies(url: String, result: MethodChannel.Result) = cookieReader.execute {
+        val cookies = try {
+            CookieManager.getInstance().getCookie(url) ?: ""
+        } catch (error: RuntimeException) {
+            // This phone has no web view, or is updating it.
+            runOnUiThread { result.error("cookies", error.message, null) }
+            return@execute
+        }
+        runOnUiThread { result.success(cookies) }
+    }
 
     /**
      * Removes the cookies of one host and says whether a sign-in may be left. Cookies that a whole
@@ -50,7 +66,7 @@ class MainActivity : FlutterFragmentActivity() {
         PageLoads.register(flutterEngine)
         sessionChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "ridge/session")
         sessionChannel!!.setMethodCallHandler { call, result ->
-            val cookies = CookieManager.getInstance()
+            val cookies by lazy { CookieManager.getInstance() }
             when (call.method) {
                 "shareRidge" -> {
                     val message = call.arguments as? String ?: "Ridge is an app for UCT students."
@@ -60,13 +76,11 @@ class MainActivity : FlutterFragmentActivity() {
                     }, "Share Ridge"))
                     result.success(null)
                 }
-                "examCookies" -> {
-                    result.success(cookies.getCookie("https://examtimetable.uct.ac.za/StudentTimeTable_List.aspx") ?: "")
-                }
+                "examCookies" -> readCookies("https://examtimetable.uct.ac.za/StudentTimeTable_List.aspx", result)
                 "portalCookies" -> {
                     val path = call.argument<String>("path") ?: "/"
                     if (!path.startsWith("/") || path.startsWith("//") || path.contains("://")) result.error("path", "Invalid portal path", null)
-                    else result.success(cookies.getCookie("https://uct.ombiel.co.uk" + path) ?: "")
+                    else readCookies("https://uct.ombiel.co.uk" + path, result)
                 }
                 "storePortalCookies" -> {
                     val path = call.argument<String>("path") ?: "/"
@@ -271,5 +285,10 @@ class MainActivity : FlutterFragmentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         RidgeLinks.onNewIntent(intent)
+    }
+
+    private companion object {
+        /** One thread for as long as the app runs, also when Android makes this activity anew. */
+        val cookieReader = Executors.newSingleThreadExecutor()
     }
 }

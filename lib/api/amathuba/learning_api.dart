@@ -2,17 +2,21 @@ import '../../data/amathuba/address_shape.dart';
 import '../../data/amathuba/amathuba_learning.dart';
 import '../transport/request_log.dart';
 import 'amathuba_client.dart';
+import 'page_trail.dart';
 
 export '../../data/amathuba/amathuba_learning.dart';
 
 /// Read-only queries extracted from Pulse and verified against UCT's tenant.
 extension AmathubaLearning on AmathubaClient {
-  Future<List<AmathubaCourse>> courses({bool preferCached = false}) =>
-      learningRead(
-        ('courses', null),
-        preferCached: preferCached,
-        fetch: _fetchCourses,
-      );
+  Future<List<AmathubaCourse>> courses({
+    bool preferCached = false,
+    Duration maxAge = const Duration(minutes: 5),
+  }) => learningRead(
+    ('courses', null),
+    preferCached: preferCached,
+    maxAge: maxAge,
+    fetch: _fetchCourses,
+  );
 
   /// The graph calls a course by an id of its own. Whoever asks Amathuba itself
   /// about it needs its number, and only the list of courses has both.
@@ -21,8 +25,15 @@ extension AmathubaLearning on AmathubaClient {
       logAnswer('course number', 'no course given');
       return null;
     }
-    final all = await courses(preferCached: true);
-    final course = all.where((course) => course.id == courseId).firstOrNull;
+    AmathubaCourse? of(List<AmathubaCourse> all) =>
+        all.where((course) => course.id == courseId).firstOrNull;
+    // A course keeps its number, so any list with the course in it will do.
+    var all = await courses(
+      preferCached: true,
+      maxAge: const Duration(hours: 12),
+    );
+    if (of(all) == null) all = await courses(preferCached: true);
+    final course = of(all);
     final number = course?.orgUnitId;
     logAnswer(
       'course number',
@@ -36,46 +47,39 @@ extension AmathubaLearning on AmathubaClient {
   }
 
   Future<List<AmathubaCourse>> _fetchCourses() async {
-    final result = <String, AmathubaCourse>{};
-    final cursors = <String>{};
-    String? next;
-    do {
-      final data = await graphql(
-        r'''query EnrollmentPage($id: String) {
+    final rows = await coursePages.walk('courses', _coursePage);
+    // A course that moved to the next page meanwhile is in there twice.
+    return {for (final course in rows) course.id: course}.values.toList()..sort(
+      (a, b) =>
+          a.active != b.active ? (a.active ? -1 : 1) : a.name.compareTo(b.name),
+    );
+  }
+
+  Future<TrailPage<AmathubaCourse>> _coursePage(String? place) async {
+    final data = await graphql(
+      r'''query EnrollmentPage($id: String) {
         enrollmentPage(id: $id) {
           enrollments { pinned notifications { assignmentsCount discussionsCount } organization { id name code homeUrl isActive hasGradesEnabled semester { name } } }
           next
         }
       }''',
-        {'id': next},
-        operationName: 'EnrollmentPage',
+      {'id': place},
+      operationName: 'EnrollmentPage',
+    );
+    final page = data['enrollmentPage'] as Map?;
+    final rows = page?['enrollments'];
+    if (rows is! List) {
+      throw const AmathubaException.of(
+        Trouble.noAnswer,
+        detail: 'No list of courses',
       );
-      final page = data['enrollmentPage'] as Map?;
-      final rows = page?['enrollments'];
-      if (rows is! List) {
-        throw const AmathubaException.of(
-          Trouble.noAnswer,
-          detail: 'No list of courses',
-        );
-      }
-      for (final row in rows) {
-        final course = AmathubaCourse.fromJson(
-          Map<String, dynamic>.from(row as Map),
-        );
-        result[course.id] = course;
-      }
-      next = page?['next'] as String?;
-      if (next != null && next.isEmpty) next = null;
-      if (next != null && !cursors.add(next)) {
-        throw const AmathubaException.of(
-          Trouble.noAnswer,
-          detail: 'The course list does not end',
-        );
-      }
-    } while (next != null);
-    return result.values.toList()..sort(
-      (a, b) =>
-          a.active != b.active ? (a.active ? -1 : 1) : a.name.compareTo(b.name),
+    }
+    return (
+      items: [
+        for (final row in rows)
+          AmathubaCourse.fromJson(Map<String, dynamic>.from(row as Map)),
+      ],
+      next: page?['next'] as String?,
     );
   }
 

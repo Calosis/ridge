@@ -430,6 +430,71 @@ void main() {
     portal.dispose();
   });
   test(
+    'Fees use the catalogue of this session, and ask for it when the address '
+    'has moved',
+    () async {
+      Map<String, dynamic> catalogue(String path) => {
+        'aekToolbars': [
+          {
+            'code': 'AEK71132',
+            'items': [
+              {'webUIMDCode': 'fee-screen'},
+            ],
+          },
+        ],
+        'webUIComponents': [
+          {'menuRefCode': 'fee-screen', 'path': path},
+        ],
+      };
+      final asked = <String>[];
+      final portal = portalWith((r) async {
+        asked.add('${r.method} ${r.url.path}');
+        if (r.url.path.endsWith('/startupmep/13307')) {
+          return jsonResponse(catalogue('/c/fee-new'));
+        }
+        if (r.url.path == '/c/fee-gone') return http.Response('', 404);
+        if (r.method == 'GET') {
+          return http.Response('<html><body data-t="t"></body></html>', 200);
+        }
+        return jsonResponse({'data': {}});
+      });
+      await portal.restore();
+      asked.clear();
+
+      portal.configureServices(catalogue('/c/fee-current'), current: true);
+      await portal.fees();
+      expect(asked, ['GET /c/fee-current', 'POST /c/fee-current']);
+
+      // UCT has moved it since.
+      asked.clear();
+      portal.configureServices(catalogue('/c/fee-gone'), current: true);
+      await portal.fees();
+      expect(asked, [
+        'GET /c/fee-gone',
+        'GET /campusm/startupmep/13307',
+        'GET /c/fee-new',
+        'POST /c/fee-new',
+      ]);
+      portal.dispose();
+    },
+  );
+  test('Fees do not trust a catalogue that the phone kept', () async {
+    final asked = <String>[];
+    final portal = portalWith((r) async {
+      asked.add(r.url.path);
+      return http.Response('', 503);
+    });
+    await portal.restore();
+    asked.clear();
+    portal.configureServices({
+      'aekToolbars': <Object>[],
+      'webUIComponents': <Object>[],
+    });
+    await expectLater(portal.fees(), throwsA(isA<PortalException>()));
+    expect(asked, ['/campusm/startupmep/13307']);
+    portal.dispose();
+  });
+  test(
     'A fee response cannot redirect a POST or cookies to another host',
     () async {
       var posts = 0;
@@ -658,6 +723,83 @@ void main() {
     await expectLater(pending, throwsA(isA<PortalException>()));
     portal.dispose();
   });
+  test('Cookies that arrive after a sign-out are not sent to UCT', () async {
+    final asked = <String>[];
+    Completer<String>? slow;
+    final portal = StudentPortal(
+      client: MockClient((r) async {
+        asked.add(r.url.path);
+        return jsonResponse({
+          'personID': 123,
+          'profileID': '13307',
+          'authUserInfo': {'profileGroupId': '11769'},
+          'firstname': 'Naledi',
+        });
+      }),
+      cookieReader: () async => slow?.future ?? 'test-session=opaque',
+      cookieClearer: () async {},
+    );
+    expect(await portal.restore(), isTrue);
+    asked.clear();
+    slow = Completer();
+    final pending = expectLater(
+      portal.grades('2026'),
+      throwsA(isA<PortalException>()),
+    );
+    final answer = slow;
+    slow = null;
+    await portal.signOut();
+    answer.complete('test-session=opaque');
+    await pending;
+    expect(asked, isNot(contains(contains('getGrades'))));
+    portal.dispose();
+  });
+  for (final (late, what) in [('student=first', 'old'), ('', 'no')]) {
+    test('Late, $what cookies of one student do nothing to the next', () async {
+      final sent = <(String, String?)>[];
+      Completer<String>? slow;
+      var cookies = 'student=first';
+      final portal = StudentPortal(
+        client: MockClient((r) async {
+          sent.add((r.url.path, r.headers['Cookie']));
+          final second = r.headers['Cookie'] == 'student=second';
+          return jsonResponse({
+            'personID': second ? 456 : 123,
+            'profileID': '13307',
+            'authUserInfo': {'profileGroupId': '11769'},
+            'firstname': second ? 'Second' : 'First',
+          });
+        }),
+        cookieReader: () async => slow?.future ?? cookies,
+        cookieClearer: () async => cookies = '',
+      );
+      expect(await portal.restore(), isTrue);
+
+      // The first student asks for grades, and whether they are signed in.
+      final answer = slow = Completer<String>();
+      final grades = expectLater(
+        portal.grades('2026'),
+        throwsA(isA<PortalException>()),
+      );
+      final restored = portal.restore();
+      await pumpEventQueue();
+      slow = null;
+      await portal.signOut();
+      cookies = 'student=second';
+      expect(await portal.restore(), isTrue);
+      expect(portal.personId, '456');
+      sent.clear();
+
+      answer.complete(late);
+      await grades;
+      expect(await restored, isFalse);
+      expect(sent.map((request) => request.$1), everyElement(contains('sso')));
+      expect(portal.session, StudentSession.active);
+      expect(portal.personId, '456');
+      expect(portal.firstName, 'Second');
+      portal.dispose();
+    });
+  }
   test('Rotated cookies preserve Expires commas and stay in the platform cookie store', () async {
     final written = <String>[];
     final portal = StudentPortal(

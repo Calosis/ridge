@@ -16,12 +16,17 @@ import '../transport/request_log.dart';
 import 'amathuba_web_files.dart';
 import 'auth_request.dart';
 import 'course_files.dart';
+import 'page_trail.dart';
+import 'request_time.dart';
 import 'told_read.dart';
 
 export '../../data/amathuba/amathuba_activity.dart';
 export '../../data/amathuba/amathuba_exception.dart';
 export '../../data/amathuba/org_unit.dart';
 export 'auth_request.dart';
+
+/// The work around [asOf], once it is here.
+typedef WorkSnapshot = ({DateTime asOf, Future<List<AmathubaActivity>> items});
 
 class AmathubaClient {
   AmathubaClient({
@@ -31,7 +36,7 @@ class AmathubaClient {
     this._publicFiles,
     this._webFiles,
     this._removeWebSignIn = removeAmathubaWebSignIn,
-  }) : _http = httpClient ?? keptBriefly(),
+  }) : _http = httpClient ?? keptBetweenTaps(),
        _storage = storage ?? const FlutterSecureStorage();
 
   static final instance = AmathubaClient();
@@ -73,7 +78,12 @@ class AmathubaClient {
     webAllowed: () => connected && _webSignInIsOurs,
   );
 
+  /// Where the pages of the student's course list are.
+  final coursePages = PageTrail();
+
   final _readCache = AmathubaReadCache();
+  WorkSnapshot? _work;
+  bool _workComing = false;
   late final _profileImageScope = AmathubaAuthRequest.randomValue();
   Future<Map<String, String>>? _versionRequest;
 
@@ -129,10 +139,7 @@ class AmathubaClient {
   Future<void> signIn(AmathubaAuthRequest request, Uri callback) async {
     final code = request.codeFrom(callback);
     _sessionRevision++;
-    _versionRequest = null;
-    _tokenRefresh = null;
-    _readCache.clear();
-    courseFiles.forget();
+    _forgetReads();
     await _token({
       'grant_type': 'authorization_code',
       'code': code,
@@ -143,12 +150,22 @@ class AmathubaClient {
 
   Future<void> _token(Map<String, String> fields) async {
     final session = _sessionRevision;
-    final response = await _http
-        .post(
-          Uri.https('auth.brightspace.com', '/core/connect/token'),
-          body: {'client_id': AmathubaAuthRequest.clientId, ...fields},
-        )
-        .timeout(const Duration(seconds: 30));
+    final time = RequestTime('sign-in')..asked();
+    final http.Response response;
+    try {
+      response = await _http
+          .post(
+            Uri.https('auth.brightspace.com', '/core/connect/token'),
+            body: {'client_id': AmathubaAuthRequest.clientId, ...fields},
+          )
+          .timeout(const Duration(seconds: 30));
+    } catch (error) {
+      time.failed(error);
+      rethrow;
+    }
+    time
+      ..began()
+      ..ended(response.statusCode, response.bodyBytes.length);
     if (session != _sessionRevision) {
       throw const AmathubaException.of(
         Trouble.superseded,
@@ -202,10 +219,7 @@ class AmathubaClient {
 
   Future<void> disconnect() async {
     _sessionRevision++;
-    _versionRequest = null;
-    _tokenRefresh = null;
-    _readCache.clear();
-    courseFiles.forget();
+    _forgetReads();
     _accessToken = null;
     _refreshToken = null;
     _tokenExpiresAt = null;
@@ -216,7 +230,44 @@ class AmathubaClient {
     }
   }
 
-  Future<List<AmathubaActivity>> activitySnapshot(DateTime now) async {
+  void _forgetReads() {
+    _versionRequest = null;
+    _tokenRefresh = null;
+    _work = null;
+    _readCache.clear();
+    coursePages.forget();
+    courseFiles.forget();
+  }
+
+  /// The work from two weeks before [now] until a week after it.
+  ///
+  /// The notices and the Amathuba tab want it at the same moment, when Ridge
+  /// starts and when it comes back. Whoever comes second gets the answer that
+  /// is on its way, with the moment it is about, or one that is not older than
+  /// [recent].
+  WorkSnapshot workSnapshot(DateTime now, {Duration recent = Duration.zero}) {
+    if (_work case final known? when connected) {
+      final age = now.difference(known.asOf);
+      if (_workComing || !age.isNegative && age < recent) return known;
+    }
+    final work = _work = (asOf: now, items: _loadWork(now));
+    bool current() => identical(_work?.items, work.items);
+    _workComing = true;
+    work.items.then(
+      (_) {
+        if (current()) _workComing = false;
+      },
+      onError: (_) {
+        if (current()) _work = null;
+      },
+    );
+    return work;
+  }
+
+  Future<List<AmathubaActivity>> activitySnapshot(DateTime now) =>
+      workSnapshot(now).items;
+
+  Future<List<AmathubaActivity>> _loadWork(DateTime now) async {
     final date = now.toUtc();
     String boundary(int days) =>
         date.add(Duration(days: days)).toIso8601String();
@@ -270,6 +321,9 @@ class AmathubaClient {
       rethrow;
     }
   }
+
+  /// What was read under [key] is not true any more.
+  void forgetRead((String, String?) key) => _readCache.forget(key);
 
   Future<List<AmathubaActivity>> activities({
     DateTime? now,
@@ -355,15 +409,40 @@ class AmathubaClient {
   }
 
   /// Asks again when the connection breaks off, within one deadline.
-  static Future<T> _reading<T>(Future<T> Function() read) {
+  static Future<T> _reading<T>(
+    RequestTime time,
+    Future<T> Function() read,
+  ) async {
     var late = false;
-    return readAgain(read, stopped: () => late).timeout(
-      const Duration(seconds: 30),
-      onTimeout: () {
-        late = true;
-        throw TimeoutException('Amathuba', const Duration(seconds: 30));
-      },
-    );
+    try {
+      return await readAgain(() {
+        time.asked();
+        return read();
+      }, stopped: () => late).timeout(
+        const Duration(seconds: 30),
+        onTimeout: () {
+          late = true;
+          throw TimeoutException('Amathuba', const Duration(seconds: 30));
+        },
+      );
+    } catch (error) {
+      time.failed(error);
+      rethrow;
+    }
+  }
+
+  /// The whole answer, within the same deadline.
+  Future<http.Response> _readWhole(
+    RequestTime time,
+    http.Request Function() request,
+  ) async {
+    final response = await _reading(time, () async {
+      final answer = await _http.send(request());
+      time.began();
+      return http.Response.fromStream(answer);
+    });
+    time.ended(response.statusCode, response.bodyBytes.length);
+    return response;
   }
 
   /// Shared authenticated read transport for the native Pulse query surfaces.
@@ -387,19 +466,22 @@ class AmathubaClient {
     _checkSession(session);
     final access = _accessToken;
     // Every query here only reads, whatever the method is called.
-    Future<http.Response> fetch() => _reading(
-      () => _http.post(
-        Uri.https('usergraph.api.brightspace.com', '/graphql'),
-        headers: {
-          'Authorization': 'Bearer $_accessToken',
-          'Content-Type': 'application/json',
-        },
-        body: jsonEncode({
-          'operationName': operationName,
-          'query': query,
-          'variables': variables,
-        }),
-      ),
+    Future<http.Response> fetch() => _readWhole(
+      RequestTime(operationName),
+      () =>
+          http.Request(
+              'POST',
+              Uri.https('usergraph.api.brightspace.com', '/graphql'),
+            )
+            ..headers.addAll({
+              'Authorization': 'Bearer $_accessToken',
+              'Content-Type': 'application/json',
+            })
+            ..body = jsonEncode({
+              'operationName': operationName,
+              'query': query,
+              'variables': variables,
+            }),
     );
     var response = await fetch();
     _checkSession(session);
@@ -420,7 +502,9 @@ class AmathubaClient {
       );
     }
 
+    final decoding = Stopwatch()..start();
     final json = jsonDecode(response.body) as Map<String, dynamic>;
+    logAnswer('decoding $operationName', '${decoding.elapsedMilliseconds}ms');
     if ((json['errors'] as List?)?.isNotEmpty == true || json['data'] is! Map) {
       throw AmathubaException.of(
         Trouble.noAnswer,
@@ -475,9 +559,15 @@ class AmathubaClient {
         return _http.send(request);
       }
 
-      final response = method == 'GET'
-          ? await _reading(ask)
-          : await ask().timeout(const Duration(seconds: 30));
+      final time = RequestTime.of(path);
+      final http.StreamedResponse response;
+      if (method == 'GET') {
+        response = await _reading(time, ask);
+      } else {
+        time.asked();
+        response = await ask().timeout(const Duration(seconds: 30));
+      }
+      time.began();
       if ((response.contentLength ?? 0) > maxBytes) {
         await response.stream.listen((_) {}).cancel();
         throw const AmathubaException(
@@ -496,6 +586,7 @@ class AmathubaClient {
         }
         bytes.add(chunk);
       }
+      time.ended(response.statusCode, bytes.length);
       _checkSession(session);
       return http.Response.bytes(
         bytes.takeBytes(),
@@ -559,6 +650,7 @@ class AmathubaClient {
     Future<http.StreamedResponse> send() {
       _checkSession(session);
       return _reading(
+        RequestTime('course file'),
         () => _http.send(
           http.Request('GET', address)
             ..followRedirects = false
@@ -613,13 +705,11 @@ class AmathubaClient {
   Future<Map<String, String>> _loadVersions() async {
     const path = '/d2l/api/versions/';
     final session = _sessionRevision;
-    final response = await _reading(
-      () => _http
-          .send(
-            http.Request('GET', Uri.https('amathuba.uct.ac.za', path))
-              ..followRedirects = false,
-          )
-          .then(http.Response.fromStream),
+    final response = await _readWhole(
+      RequestTime.of(path),
+      () =>
+          http.Request('GET', Uri.https('amathuba.uct.ac.za', path))
+            ..followRedirects = false,
     );
     final rows = switch (response.statusCode) {
       200 => jsonDecode(response.body),

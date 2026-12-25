@@ -2,7 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../api/portal/student_portal.dart';
-import '../theme/ridge_theme.dart';
+import '../api/transport/request_log.dart';
 import '../ui/campus_landscape.dart';
 import '../ui/ridge_components.dart';
 import 'campus_store.dart';
@@ -19,8 +19,23 @@ class _CampusBootstrapState extends State<CampusBootstrap> {
   late Future<CampusStore> loading = load();
 
   Future<CampusStore> load() async {
-    final store = CampusStore(await SharedPreferences.getInstance());
+    // Who was signed in here stands somewhere else on the phone than the rest,
+    // and takes about as long to read. Neither waits for the other.
+    final portal = StudentPortal()..recall();
+    final SharedPreferences preferences;
+    try {
+      preferences = await SharedPreferences.getInstance();
+    } catch (_) {
+      portal.dispose();
+      rethrow;
+    }
+    if (requestLogging) {
+      final saved = preferences.getKeys().map(preferences.get);
+      logStep('preferences', size: saved.join().length);
+    }
+    final store = CampusStore(preferences, portal: portal);
     await store.load();
+    logStep('everything saved');
 
     // The shell asks UCT about the session while it shows what is saved, and
     // the lock already knows from the saved account that there is something to
@@ -46,8 +61,8 @@ class _CampusBootstrapState extends State<CampusBootstrap> {
       if (snapshot.hasData) return RidgeApp(store: snapshot.data!);
       return MaterialApp(
         debugShowCheckedModeBanner: false,
-        theme: ridgeTheme(Brightness.light),
-        darkTheme: ridgeTheme(Brightness.dark),
+        theme: RidgeApp.lightTheme,
+        darkTheme: RidgeApp.darkTheme,
         home: Scaffold(
           body: Center(
             child: snapshot.hasError

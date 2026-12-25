@@ -231,11 +231,10 @@ class LibraryReadingListPage extends StatelessWidget {
                 context,
                 max: RidgeSpace.maxWide,
               ).copyWith(top: 6),
-              sliver: SliverLayoutBuilder(
-                builder: (context, box) {
+              sliver: RidgeSliverRoom(
+                builder: (context, room) {
                   final columns =
-                      box.crossAxisExtent /
-                          MediaQuery.textScalerOf(context).scale(1) >=
+                      room.width / MediaQuery.textScalerOf(context).scale(1) >=
                       620;
                   if (!columns) {
                     return RidgeSliverGroup(

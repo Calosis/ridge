@@ -10,6 +10,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../api/amathuba/amathuba_client.dart';
 import '../api/exams/exam_web_session.dart';
 import '../api/portal/student_portal.dart';
+import '../api/transport/request_log.dart';
 import '../core/device_security.dart';
 import '../core/exam_celebrations.dart';
 import '../data/campus/building.dart';
@@ -265,10 +266,16 @@ class CampusStore extends ChangeNotifier {
 
   Future<void> load() async {
     await Future.wait([
-      content.load(),
-      _shuttles.load(),
+      content.load().then((_) => logStep('university content')),
+      _shuttles.load().then((_) => logStep('Jammie times')),
       // Who was signed in here. Reads the phone and asks nobody.
-      studentPortal.recall().then((_) => classes.open()),
+      studentPortal
+          .recall()
+          .then((_) {
+            logStep('account');
+            return classes.open();
+          })
+          .then((_) => logStep('classes')),
     ]);
     content.addListener(_contentChanged);
   }

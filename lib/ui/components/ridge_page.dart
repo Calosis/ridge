@@ -754,16 +754,23 @@ class _HeaderDelegate extends SliverPersistentHeaderDelegate {
                 right: 0,
                 top: stretch - shrink * .55,
                 height: sceneHeight,
-                child: CampusLandscape(
-                  date: now,
-                  height: sceneHeight,
-                  weather: sky?.weather,
-                  campusLight: campusLight,
-                  stretch: stretch,
-                  pull: stretch.clamp(0, 100),
-                  view: page.view ?? LandscapeView.today,
-                  words: _words(MediaQuery.sizeOf(context).width),
-                  child: const SizedBox.shrink(),
+                // Nothing of it is seen through a closed veil.
+                child: TickerMode(
+                  enabled: closed < 1,
+                  child: Visibility.maintain(
+                    visible: closed < 1,
+                    child: CampusLandscape(
+                      date: now,
+                      height: sceneHeight,
+                      weather: sky?.weather,
+                      campusLight: campusLight,
+                      stretch: stretch,
+                      pull: stretch.clamp(0, 100),
+                      view: page.view ?? LandscapeView.today,
+                      words: _words(MediaQuery.sizeOf(context).width),
+                      child: const SizedBox.shrink(),
+                    ),
+                  ),
                 ),
               ),
               if (closed > 0)

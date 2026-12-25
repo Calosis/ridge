@@ -70,7 +70,7 @@ class _DiscussionPostsState extends State<AmathubaDiscussionPostsPage> {
   void initState() {
     super.initState();
     feed = _feed(widget.thread);
-    unawaited(feed.load(reset: true));
+    unawaited(feed.load(reset: true, preferCached: true));
     feed.addListener(_changed);
   }
 

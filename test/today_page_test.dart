@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter/semantics.dart'
     show CustomSemanticsAction, SemanticsAction;
+import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -26,10 +27,12 @@ import 'package:ridge/data/schedule/campus_briefing.dart';
 import 'package:ridge/data/study/focus_session.dart';
 import 'package:ridge/data/shuttles/shuttle_timetable.dart';
 import 'package:ridge/features/campus_info/academic_dates_page.dart';
+import 'package:ridge/features/notices/notices_bell.dart';
 import 'package:ridge/features/notices/notices_feed.dart';
 import 'package:ridge/features/notices/ridge_notice.dart';
 import 'package:ridge/features/shuttles/jammie_notes.dart' show jammieAdvice;
 import 'package:ridge/features/today/today_day.dart';
+import 'package:ridge/features/today/today_header.dart';
 import 'package:ridge/features/today/today_page.dart';
 import 'package:ridge/features/today/today_way.dart';
 import 'package:ridge/features/today/tiles/tile_dates.dart';
@@ -39,6 +42,7 @@ import 'package:ridge/features/today/today_arrangement.dart';
 import 'package:ridge/features/today/today_moment.dart';
 import 'package:ridge/theme/ridge_theme.dart';
 import 'package:ridge/ui/campus_landscape.dart';
+import 'package:ridge/ui/ridge_motion.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'support/campus_info_fixtures.dart';
@@ -167,6 +171,15 @@ void main() {
             storage: LiveStorage.memory(),
           ),
     );
+    // A phone without a sign-in at the exam site. Nobody would answer otherwise,
+    // and the reading waits for its whole time.
+    final messenger = tester.binding.defaultBinaryMessenger;
+    const session = MethodChannel('ridge/session');
+    messenger.setMockMethodCallHandler(
+      session,
+      (call) async => call.method == 'examCookies' ? '' : null,
+    );
+    addTearDown(() => messenger.setMockMethodCallHandler(session, null));
     briefing = _Briefing(store.studentPortal);
     weather = CampusWeatherController(
       client: MockClient(
@@ -546,9 +559,26 @@ void main() {
     final bell = find.bySemanticsLabel('Notices, 2 new');
     final place = tester.getCenter(bell);
     expect(place.dy, lessThan(60));
-    await tester.drag(find.byType(CustomScrollView), const Offset(0, -500));
-    await tester.pumpAndSettle();
-    expect(tester.getCenter(bell), place);
+    // The greeting came in once, and the number landed once.
+    final header = find.byType(TodayHeader);
+    List<State> parts() => [
+      tester.state(
+        find.descendant(of: header, matching: find.byType(RidgeEntrance)).first,
+      ),
+      tester.state(
+        find.descendant(
+          of: find.byType(NoticesBell),
+          matching: find.byType(TweenAnimationBuilder<double>),
+        ),
+      ),
+    ];
+    final before = parts();
+    for (final way in const [Offset(0, -500), Offset(0, 900)]) {
+      await tester.drag(find.byType(CustomScrollView), way);
+      await tester.pumpAndSettle();
+      expect(tester.getCenter(bell), place);
+      expect(parts(), before);
+    }
     semantics.dispose();
   });
 

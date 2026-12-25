@@ -1,6 +1,8 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:ridge/theme/ridge_theme.dart';
+import 'package:ridge/ui/campus_landscape.dart';
+import 'package:ridge/ui/landscape/landscape_clock.dart';
 import 'package:ridge/ui/ridge_components.dart';
 
 void main() {
@@ -146,5 +148,72 @@ void main() {
       expect(shown(), expected);
       expect(tester.takeException(), isNull);
     }
+  });
+
+  testWidgets('Rows that know their width are not built again by scrolling', (
+    tester,
+  ) async {
+    var built = 0;
+    Widget page(double width) => MaterialApp(
+      theme: ridgeTheme(Brightness.light),
+      home: Align(
+        alignment: Alignment.topLeft,
+        child: SizedBox(
+          width: width,
+          child: CustomScrollView(
+            slivers: [
+              RidgeSliverRoom(
+                builder: (context, room) => SliverList.builder(
+                  itemCount: 3,
+                  itemBuilder: (context, i) {
+                    built++;
+                    return SizedBox(height: 400, child: Text('${room.width}'));
+                  },
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    await tester.pumpWidget(page(300));
+    expect(find.text('300.0'), findsWidgets);
+
+    await tester.drag(find.byType(CustomScrollView), const Offset(0, -500));
+    await tester.pumpAndSettle();
+    expect(tester.getTopLeft(find.byType(SizedBox).last).dy, isNot(800));
+    expect(built, 3);
+
+    await tester.pumpWidget(page(200));
+    expect(find.text('300.0'), findsNothing);
+    expect(find.text('200.0'), findsWidgets);
+  });
+
+  testWidgets('The landscape rests while a folded tab header covers it', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: ridgeTheme(Brightness.light),
+        home: Material(
+          child: RidgePage.tab(
+            title: 'Hub',
+            children: [for (var i = 0; i < 80; i++) Text('Row $i')],
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(LandscapeClock.instance.runs, isTrue);
+    final landscape = tester.state(find.byType(CampusLandscape));
+
+    await tester.drag(find.byType(CustomScrollView), const Offset(0, -600));
+    await tester.pumpAndSettle();
+    expect(LandscapeClock.instance.runs, isFalse);
+
+    await tester.drag(find.byType(CustomScrollView), const Offset(0, 900));
+    await tester.pumpAndSettle();
+    expect(LandscapeClock.instance.runs, isTrue);
+    expect(tester.state(find.byType(CampusLandscape)), same(landscape));
   });
 }

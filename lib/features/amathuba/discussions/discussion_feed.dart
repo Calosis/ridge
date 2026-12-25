@@ -101,7 +101,8 @@ class DiscussionFeed extends ChangeNotifier {
     update(() => sendError = null);
   }
 
-  Future<void> load({bool reset = false}) async {
+  /// With [preferCached] the threads the list of topics has just read will do.
+  Future<void> load({bool reset = false, bool preferCached = false}) async {
     if (busy || _disposed) return;
 
     update(() {
@@ -115,6 +116,7 @@ class DiscussionFeed extends ChangeNotifier {
         topic.id,
         page: reset ? 1 : _page,
         threadId: thread?.threadId,
+        preferCached: preferCached,
       );
       update(() {
         if (reset) {

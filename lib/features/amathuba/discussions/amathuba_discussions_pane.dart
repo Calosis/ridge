@@ -146,7 +146,7 @@ class _DiscussionBrowserState extends State<_DiscussionBrowser> {
   @override
   void initState() {
     super.initState();
-    unawaited(_loadActivity());
+    unawaited(_loadActivity(preferCached: true));
   }
 
   @override
@@ -160,7 +160,10 @@ class _DiscussionBrowserState extends State<_DiscussionBrowser> {
     }
   }
 
-  Future<void> _loadActivity({bool forget = false}) async {
+  Future<void> _loadActivity({
+    bool forget = false,
+    bool preferCached = false,
+  }) async {
     final run = ++revision;
     if (forget || session != widget.client.sessionRevision) activity.clear();
     session = widget.client.sessionRevision;
@@ -168,14 +171,15 @@ class _DiscussionBrowserState extends State<_DiscussionBrowser> {
       for (final entry in widget.forums)
         for (final topic in _topics(entry) ?? const <AmathubaDiscussion>[])
           (entry.forum, topic),
-    ], (pair) => _loadTopic(pair.$1, pair.$2, run));
+    ], (pair) => _loadTopic(pair.$1, pair.$2, run, preferCached: preferCached));
   }
 
   Future<void> _loadTopic(
     AmathubaDiscussion forum,
     AmathubaDiscussion topic,
-    int run,
-  ) async {
+    int run, {
+    bool preferCached = false,
+  }) async {
     if (!mounted || run != revision) return;
     TopicActivity? result;
     try {
@@ -184,6 +188,7 @@ class _DiscussionBrowserState extends State<_DiscussionBrowser> {
           widget.orgUnitId,
           forum.id,
           topic.id,
+          preferCached: preferCached,
         ),
       );
     } catch (_) {
@@ -225,7 +230,8 @@ class _DiscussionBrowserState extends State<_DiscussionBrowser> {
         courseSeed: widget.courseSeed,
       ),
     );
-    await _loadTopic(forum, topic, run);
+    // The page of the topic has mostly just read it.
+    await _loadTopic(forum, topic, run, preferCached: true);
   }
 
   (String, String?) _answer(DateTime now) {

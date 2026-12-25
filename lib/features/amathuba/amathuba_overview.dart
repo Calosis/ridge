@@ -103,29 +103,41 @@ class AmathubaOverview extends StatelessWidget {
 
   Widget _due() {
     final work = controller.work;
-    if (_offline) return const SizedBox.shrink();
+    if (_offline && work.value == null) return const SizedBox.shrink();
+    final remembered = controller.workIsRemembered;
+    final checking = work.loading && (remembered || controller.workIsLate);
     return LearningSnapshot(
       work: work.value,
       now: controller.now(),
       loading: work.loading,
+      checking: checking,
+      remembered: remembered,
       error: work.value == null ? work.error : null,
-      oldSince: work.error == null ? null : work.synced,
+      oldSince: work.error != null || remembered || checking
+          ? work.synced
+          : null,
       onRetry: controller.refreshing ? null : controller.refresh,
-      courseOf: (item) => _courseById(item.courseId),
+      courseOf: _courseOf,
       onOpen: _openActivity,
       onWork: openWork,
     );
   }
 
-  AmathubaCourse? _courseById(String id) =>
-      controller.courses.value?.where((c) => c.id == id).firstOrNull;
+  /// Work that is only remembered knows the code of its course, and no more.
+  AmathubaCourse? _courseOf(AmathubaActivity item) => item.courseId.isEmpty
+      ? controller.currentCourses
+            .where((course) => learningCourseCode(course) == item.course)
+            .firstOrNull
+      : controller.courses.value
+            ?.where((course) => course.id == item.courseId)
+            .firstOrNull;
 
   /// The activity itself when Amathuba gives a page for it, otherwise the
   /// course it belongs to.
   void _openActivity(AmathubaActivity item) {
     if (activityPage(item) case final url?) {
       open(UctWebPage(title: item.title, url: url));
-    } else if (_courseById(item.courseId) case final course?) {
+    } else if (_courseOf(item) case final course?) {
       openCourse(course);
     } else {
       openWork(AmathubaWorkFilter.toDo);
@@ -495,7 +507,7 @@ class _SectionNote extends StatelessWidget {
 }
 
 extension on AmathubaOverviewSection<Object?> {
-  /// It did not load, and there is nothing from before in its place. An older
-  /// copy that is still good needs no word.
-  bool get missing => value == null && trouble != null;
+  /// It has not loaded since Ridge started. An older copy that is still good
+  /// needs no word, but courses from the last time do not say how old they are.
+  bool get missing => synced == null && trouble != null;
 }

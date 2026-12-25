@@ -239,10 +239,10 @@ class _ServiceDirectoryPageState extends State<ServiceDirectoryPage> {
     final chosen = RidgeListDetail.selected(context);
     return SliverPadding(
       padding: ridgeGutters(context).copyWith(top: 10),
-      sliver: SliverLayoutBuilder(
-        builder: (context, box) => SliverGrid.builder(
+      sliver: RidgeSliverRoom(
+        builder: (context, room) => SliverGrid.builder(
           gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-            crossAxisCount: (box.crossAxisExtent / (text > 24 ? 150 : 100))
+            crossAxisCount: (room.width / (text > 24 ? 150 : 100))
                 .floor()
                 .clamp(2, 6),
             mainAxisExtent: 78 + text * 2,

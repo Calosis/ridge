@@ -140,6 +140,46 @@ void main() {
     // All six independent windows start together; only the 401 is retried.
     expect(queries, 7);
   });
+  test('the log says how long a feed took, and nothing out of it', () async {
+    final lines = <String>[];
+    final client = await learningClient(
+      (r) async => learningResponse(
+        r.url.path == '/graphql'
+            ? {
+                'data': {'grade': 'secret'},
+              }
+            : [],
+      ),
+    );
+    await runZoned(
+      () async {
+        await client.graphql(r'query Grade($id: String) { grade(id: $id) }', {
+          'id': 'secret',
+        }, operationName: 'Grade');
+        await client.lms(
+          'GET',
+          '/d2l/api/le/1.95/4711/dropbox/folders/815/submissions/?name=secret',
+        );
+      },
+      zoneSpecification: ZoneSpecification(
+        print: (_, _, _, line) =>
+            lines.add(line.replaceAll(RegExp(r'\d+ms'), 'Nms')),
+      ),
+    );
+    // Silent, unless the app was built to find what is slow.
+    expect(
+      lines,
+      const bool.fromEnvironment('RIDGE_LOG')
+          ? [
+              'RIDGE answer request Grade: 200, began after Nms, '
+                  'ended after Nms, 27 bytes, attempt 1',
+              'RIDGE answer decoding Grade: Nms',
+              'RIDGE answer request le/#/#/dropbox/folders/#/submissions: 200, '
+                  'began after Nms, ended after Nms, 2 bytes, attempt 1',
+            ]
+          : isEmpty,
+    );
+  });
   test(
     'a late 401 reuses the token already renewed by another request',
     () async {

@@ -20,3 +20,22 @@ class AmathubaActivity {
   static Map? _organization(Map<String, dynamic> activity) =>
       (activity['source'] as Map?)?['organization'] as Map?;
 }
+
+/// Deadlines that Amathuba gave at [readAt], when Ridge ran before.
+class RememberedWork {
+  const RememberedWork(this.items, this.readAt);
+
+  final List<AmathubaActivity> items;
+  final DateTime readAt;
+
+  /// Without what is past its time: the student may have handed it in since.
+  /// Null when nothing is left, which never means that nothing is due.
+  RememberedWork? stillTrue(DateTime now) {
+    final left = [
+      for (final item in items)
+        if (item.due case final due? when !item.completed)
+          if (due.isAfter(now)) item,
+    ];
+    return left.isEmpty ? null : RememberedWork(left, readAt);
+  }
+}

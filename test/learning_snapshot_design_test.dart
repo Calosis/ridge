@@ -33,6 +33,7 @@ void main() {
     Size size = const Size(390, 700),
     double text = 1,
     Brightness brightness = Brightness.light,
+    bool settles = true,
   }) async {
     tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1;
@@ -52,7 +53,9 @@ void main() {
         ),
       ),
     );
-    await tester.pumpAndSettle();
+    settles
+        ? await tester.pumpAndSettle()
+        : await tester.pump(const Duration(seconds: 1));
   }
 
   for (final (name, size, text, brightness) in [
@@ -122,6 +125,85 @@ void main() {
     expect(find.text('0'), findsNothing);
     await tester.tap(find.text('Try again'));
     expect(retries, 1);
+  });
+
+  testWidgets('while the answer takes long, nobody hears that nothing is due', (
+    tester,
+  ) async {
+    LearningSnapshot waiting(
+      List<AmathubaActivity>? work, {
+      DateTime? readAt,
+      bool remembered = false,
+      bool loading = true,
+    }) => LearningSnapshot(
+      work: work,
+      now: _now,
+      onOpen: (_) {},
+      onWork: (_) {},
+      loading: loading,
+      checking: loading,
+      remembered: remembered,
+      oldSince: readAt,
+    );
+    final nothing = find.text('Nothing due in the next 7 days');
+    final looking = find.text('Still looking for your deadlines');
+    final yesterday = _now.subtract(const Duration(days: 1));
+
+    await show(tester, waiting(null), settles: false);
+    expect(looking, findsOneWidget);
+    expect(nothing, findsNothing);
+
+    // From the last time Ridge ran: what is past its time may be handed in, and
+    // what is not in it may be new.
+    await show(
+      tester,
+      waiting(remembered: true, readAt: yesterday, [
+        _activity('Handed in?', _now.subtract(const Duration(hours: 1))),
+        _activity('Essay', _now.add(const Duration(days: 9))),
+      ]),
+    );
+    expect(
+      find.text('Updated yesterday. Still checking for changes.'),
+      findsOneWidget,
+    );
+    expect(find.text('Essay'), findsOneWidget);
+    expect(find.text('Handed in?'), findsNothing);
+    expect(nothing, findsNothing);
+
+    await show(
+      tester,
+      waiting(remembered: true, readAt: yesterday, [
+        _activity('Handed in?', _now.subtract(const Duration(hours: 1))),
+      ]),
+      settles: false,
+    );
+    expect(looking, findsOneWidget);
+    expect(nothing, findsNothing);
+
+    // Without an answer the list stays, with its age and no promise.
+    await show(
+      tester,
+      waiting(loading: false, remembered: true, readAt: DateTime.now(), [
+        _activity('Essay', _now.add(const Duration(days: 9))),
+      ]),
+    );
+    expect(find.textContaining('Updated '), findsOneWidget);
+    expect(find.textContaining('checking'), findsNothing);
+    expect(find.text('Essay'), findsOneWidget);
+    expect(nothing, findsNothing);
+
+    // Amathuba said so, but days ago.
+    await show(
+      tester,
+      waiting(const [], readAt: _now.subtract(const Duration(days: 3))),
+    );
+    expect(nothing, findsNothing);
+    await show(
+      tester,
+      waiting(const [], readAt: _now.subtract(const Duration(minutes: 9))),
+    );
+    expect(nothing, findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('deadlines are listed by urgency with the time that is left', (

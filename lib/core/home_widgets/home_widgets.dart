@@ -111,9 +111,34 @@ class HomeWidgets with WidgetsBindingObserver {
     WidgetsBinding.instance.addObserver(this);
     _sources.addListener(_changed);
     coursework.addListener(_workChanged);
-    if (coursework.items != null) _workChanged();
+    if (coursework.items != null || coursework.ended) _workChanged();
+    _remind();
     _changed();
     unawaited(_loadHolidays());
+  }
+
+  /// Hands the deadlines in the file to the Amathuba tab, which shows them with
+  /// their age while it waits for Amathuba. Only to the student they are about.
+  void _remind() {
+    final work = _facts.work, readAt = _facts.workAt;
+    if (coursework.items != null ||
+        work == null ||
+        readAt == null ||
+        _facts.owner != _owner) {
+      return;
+    }
+    coursework.remembered.value = RememberedWork([
+      for (final item in work)
+        if (!item.own)
+          AmathubaActivity.fromJson({
+            'id': item.id,
+            'dueDate': item.due.toUtc().toIso8601String(),
+            'source': {
+              'name': item.title,
+              'organization': {'name': item.course},
+            },
+          }),
+    ], readAt);
   }
 
   /// Buses run other times on a public holiday, also on one declared for this
@@ -143,6 +168,7 @@ class HomeWidgets with WidgetsBindingObserver {
     // Signed out. Nothing that belonged to the account may be written again.
     _epoch = call.arguments as int;
     _facts = WidgetFacts(owner: _owner);
+    coursework.remembered.value = null;
     _written = null;
     _schedule(Duration.zero);
   }
@@ -173,6 +199,7 @@ class HomeWidgets with WidgetsBindingObserver {
     if (left) {
       _schedule(Duration.zero);
       // What is in memory may still be the last student's.
+      coursework.remembered.value = null;
       if (coursework.items != null) coursework.clear();
     }
     return left;

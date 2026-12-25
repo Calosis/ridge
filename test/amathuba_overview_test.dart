@@ -9,6 +9,7 @@ import 'package:ridge/core/home_widgets/coursework_feed.dart';
 import 'package:ridge/data/amathuba/amathuba_overview.dart';
 import 'package:ridge/features/amathuba/amathuba_account.dart';
 import 'package:ridge/features/amathuba/amathuba_updates_page.dart';
+import 'package:ridge/features/amathuba/courses/amathuba_course_page.dart';
 import 'package:ridge/features/amathuba/courses/amathuba_courses_page.dart';
 import 'package:ridge/features/amathuba/courses/course_marks.dart';
 import 'package:ridge/features/amathuba/amathuba_marks_page.dart';
@@ -56,7 +57,10 @@ Future<void> waitForDetails(AmathubaOverviewController overview) =>
       overview,
       () =>
           !overview.releasedMarksLoading &&
-          overview.forums.value != null &&
+          !overview.work.loading &&
+          // With unread discussions there is something better to say.
+          (overview.forums.value != null ||
+              overview.currentCourses.any((c) => c.discussionUpdates! > 0)) &&
           overview.groups.value != null &&
           !overview.forums.loading &&
           !overview.groups.loading,
@@ -66,9 +70,10 @@ Map<String, dynamic> overviewCourse(
   String id,
   int year, {
   bool pinned = false,
+  int discussions = 3,
 }) => {
   'pinned': pinned,
-  'notifications': {'assignmentsCount': 2, 'discussionsCount': 3},
+  'notifications': {'assignmentsCount': 2, 'discussionsCount': discussions},
   'organization': {
     'id': id,
     'name': 'CSC2001F $year | Computer Science',
@@ -103,7 +108,7 @@ const overviewActivities = [
   },
 ];
 
-http.Response overviewResponse(http.Request request) {
+http.Response overviewResponse(http.Request request, {int discussions = 0}) {
   if (request.url.path == '/graphql') {
     final body = jsonDecode(request.body) as Map;
     final data = switch (body['operationName']) {
@@ -111,7 +116,7 @@ http.Response overviewResponse(http.Request request) {
         'enrollmentPage': {
           'enrollments': [
             overviewCourse('old', 2025, pinned: true),
-            overviewCourse('current', 2026),
+            overviewCourse('current', 2026, discussions: discussions),
           ],
           'next': null,
         },
@@ -337,7 +342,6 @@ void main() {
     expect(overview.releasedMarks.single.grade.value!.value, '18 / 20');
     expect(overview.forums.value!.single.name, 'Practical questions');
     expect(overview.groups.value!.mine, hasLength(1));
-    expect(overview.currentCourses.single.discussionUpdates, 3);
     expect(overview.refreshPercent, 100);
     expect(overview.refreshing, isFalse);
   });
@@ -376,8 +380,9 @@ void main() {
         expect(overview.refreshing, isFalse);
         expect(overview.refreshPercent, 100);
         expect(overview.courses.value, isNotEmpty);
-        expect(overview.work.value, isNotEmpty);
         expect(overview.updates.value, isNotEmpty);
+        await overview.workSettled;
+        expect(overview.work.value, isNotEmpty);
         await waitForOverview(
           overview,
           () =>
@@ -422,16 +427,14 @@ void main() {
         await previewsReady.future.timeout(const Duration(seconds: 5));
         expect(overview.work.loading, isTrue);
         expect(overview.work.pending, isNotNull);
-        expect(
-          groupRequests,
-          unorderedEquals([
-            '/d2l/api/lp/1.64/123/groups/',
-            '/d2l/api/lp/1.64/123/groups/selfEnrollmentAvailable',
-          ]),
-        );
+        // Nobody asks which ones are open as long as there is one of their own.
+        expect(groupRequests, ['/d2l/api/lp/1.64/123/groups/']);
+        await refresh;
+        expect(overview.refreshPercent, 100);
+        expect(overview.work.loading, isTrue);
       } finally {
         activities.complete();
-        await refresh;
+        await overview.workSettled;
       }
       expect(overview.work.value, hasLength(3));
     },
@@ -504,6 +507,7 @@ void main() {
     } finally {
       courseResponse.complete();
       await refresh;
+      await overview.workSettled;
     }
     expect(versionsRequests, 1);
     expect(snapshotRequests, 1);
@@ -539,6 +543,7 @@ void main() {
     expect(overview.updates.error, isNull);
     expect(overview.updates.value, hasLength(2));
     expect(overview.courses.trouble, isNull);
+    await overview.workSettled;
     expect(overview.work.trouble, isNull);
     expect(overview.groups.value!.mine, hasLength(1));
     expect(overview.refreshing, isFalse);
@@ -556,6 +561,7 @@ void main() {
       final overview = AmathubaOverviewController(api, now: () => overviewNow);
       addTearDown(overview.dispose);
       await overview.refresh();
+      await overview.workSettled;
       expect(overview.work.value, isNull);
       expect(overview.work.error, isNotNull);
       expect(overview.courses.value, hasLength(2));
@@ -796,6 +802,90 @@ void main() {
     expect(find.text('Sign in to Amathuba'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
+  testWidgets('deadlines from the last time wait with the student', (
+    tester,
+  ) async {
+    final feed = CourseworkFeed.instance;
+    addTearDown(feed.clear);
+    final work = Completer<void>();
+    final api = (await tester.runAsync(
+      () => learningClient((request) async {
+        if (request.url.path == '/graphql' &&
+            jsonDecode(request.body)['operationName'] == 'ActivitiesSnapshot') {
+          await work.future;
+        }
+        return overviewResponse(request);
+      }),
+    ))!;
+    RememberedWork last() => RememberedWork([
+      AmathubaActivity.fromJson({
+        'id': 'remembered',
+        'dueDate': DateTime.now()
+            .toUtc()
+            .add(const Duration(days: 2))
+            .toIso8601String(),
+        'source': {
+          'name': 'Tutorial from yesterday',
+          'organization': {'name': 'CSC2001F'},
+        },
+      }),
+    ], DateTime.now().subtract(const Duration(days: 1)));
+    Future<void> load() async {
+      for (var i = 0; i < 15; i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 5)),
+        );
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+    }
+
+    feed.clear();
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: ridgeTheme(Brightness.light),
+        home: Scaffold(body: AmathubaPage(client: api, embedded: true)),
+      ),
+    );
+    await load();
+    // Everything else is here, and nothing turns any more.
+    expect(find.text('Your courses'), findsOneWidget);
+    expect(find.byKey(const ValueKey('ridge-refresh-indicator')), findsNothing);
+    expect(find.text('Still looking for your deadlines'), findsOneWidget);
+    expect(find.textContaining('Nothing due'), findsNothing);
+
+    // The widgets' file was read a moment later.
+    feed.remembered.value = last();
+    await load();
+    expect(find.text('Tutorial from yesterday'), findsOneWidget);
+    expect(
+      find.text('Updated yesterday. Still checking for changes.'),
+      findsOneWidget,
+    );
+    expect(feed.items, isNull);
+    // It has no page of its own yet, but a course.
+    await tester.tap(find.text('Tutorial from yesterday'));
+    await load();
+    expect(find.byType(AmathubaCoursePage), findsOneWidget);
+    await tester.tap(find.byTooltip('Back').hitTestable());
+    await load();
+
+    work.complete();
+    await load();
+    await tester.pumpAndSettle();
+    expect(find.text('Tutorial from yesterday'), findsNothing);
+    expect(find.textContaining('Still checking'), findsNothing);
+    expect(feed.items, hasLength(3));
+
+    // After a sign-out nothing brings them back.
+    await tester.tap(find.byTooltip('Amathuba options'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Sign out of Amathuba'));
+    await load();
+    feed.remembered.value = last();
+    await load();
+    expect(find.text('Tutorial from yesterday'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
   testWidgets('a connection that ended reads differently from none', (
     tester,
   ) async {
@@ -1031,7 +1121,9 @@ void main() {
         addTearDown(tester.view.resetPhysicalSize);
         addTearDown(tester.view.resetDevicePixelRatio);
         final overview = (await tester.runAsync(() async {
-          final api = await learningClient((r) async => overviewResponse(r));
+          final api = await learningClient(
+            (r) async => overviewResponse(r, discussions: 3),
+          );
           final overview = AmathubaOverviewController(
             api,
             now: () => overviewNow,

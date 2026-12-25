@@ -23,6 +23,8 @@ class LearningSnapshot extends StatelessWidget {
     required this.onWork,
     this.courseOf,
     this.loading = false,
+    this.checking = false,
+    this.remembered = false,
     this.error,
     this.oldSince,
     this.onRetry,
@@ -37,20 +39,32 @@ class LearningSnapshot extends StatelessWidget {
   final ValueChanged<AmathubaWorkFilter> onWork;
   final AmathubaCourse? Function(AmathubaActivity)? courseOf;
   final bool loading;
+
+  /// It has been [loading] for so long that it is worth a word.
+  final bool checking;
+
+  /// [work] is from the last time Ridge ran. It is what was due then, without
+  /// what is past its time by now, so it never says that nothing is due.
+  final bool remembered;
   final String? error;
 
-  /// When [work] was read, once that is so long ago that it could mislead.
+  /// When [work] was read, once that is worth knowing.
   final DateTime? oldSince;
   final VoidCallback? onRetry;
 
   @override
   Widget build(BuildContext context) {
-    final work = this.work;
-    if (work == null) {
+    final work = remembered
+        ? this.work?.where((item) => item.due?.isAfter(now) ?? false).toList()
+        : this.work;
+    if (work == null || remembered && work.isEmpty) {
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           const RidgeSection('Due next', first: true),
+          _Line(
+            checking ? const _Quiet('Still looking for your deadlines') : null,
+          ),
           if (error == null)
             loading
                 ? const _DueSkeleton()
@@ -74,6 +88,9 @@ class LearningSnapshot extends StatelessWidget {
     final shown = due.take(late.isEmpty ? 4 : 3).toList();
     final more = due.length - shown.length;
     final nothing = late.isEmpty && due.isEmpty;
+    final known =
+        !remembered &&
+        !(checking && oldSince != null && isOld(oldSince!, now, GoodFor.today));
     // The first deadline after those seven days, so that "nothing" has an end.
     final next =
         work
@@ -96,20 +113,23 @@ class LearningSnapshot extends StatelessWidget {
           action: 'All work',
           onAction: () => onWork(AmathubaWorkFilter.toDo),
         ),
-        if (oldSince case final readAt?)
-          Padding(
-            padding: const EdgeInsets.only(bottom: RidgeSpace.m),
-            child: RidgeUpdated(
-              readAt,
-              goodFor: GoodFor.today,
-              loading: loading,
-              onRetry: onRetry,
-            ),
+        _Line(switch (oldSince) {
+          null => null,
+          final readAt when checking => _Quiet(
+            '${updatedWords(uctTime(readAt), campusNow)}. '
+            'Still checking for changes.',
           ),
+          final readAt => RidgeUpdated(
+            readAt,
+            goodFor: GoodFor.today,
+            loading: loading,
+            onRetry: onRetry,
+          ),
+        }),
         RidgeGroup(
           inset: workRowInset,
           children: [
-            if (nothing)
+            if (nothing && known)
               RidgeRow(
                 leading: SizedBox(
                   width: 52,
@@ -164,6 +184,34 @@ class LearningSnapshot extends StatelessWidget {
     course: courseOf?.call(item),
     onTap: () => onOpen(item),
   );
+}
+
+/// The one line under the heading. The list moves to make room for it.
+class _Line extends StatelessWidget {
+  const _Line(this.child);
+
+  final Widget? child;
+
+  @override
+  Widget build(BuildContext context) => RidgeResize(
+    alignment: Alignment.topLeft,
+    child: child == null
+        ? const SizedBox(width: double.infinity)
+        : Padding(
+            padding: const EdgeInsets.only(bottom: RidgeSpace.m),
+            child: Align(alignment: Alignment.centerLeft, child: child),
+          ),
+  );
+}
+
+class _Quiet extends StatelessWidget {
+  const _Quiet(this.text);
+
+  final String text;
+
+  @override
+  Widget build(BuildContext context) =>
+      Text(text, style: context.type.micro.copyWith(color: context.rc.ink3));
 }
 
 class _DueSkeleton extends StatelessWidget {

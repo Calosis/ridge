@@ -3,12 +3,14 @@ import 'dart:async';
 import 'package:flutter/foundation.dart'
     show defaultTargetPlatform, TargetPlatform;
 import 'package:flutter/gestures.dart';
+import 'package:flutter/scheduler.dart' show SchedulerBinding;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:transition_lab/transition_lab.dart';
 
 import '../api/portal/student_portal.dart';
 import '../api/transport/reading.dart';
+import '../api/transport/request_log.dart';
 import '../core/calendar_reminders.dart';
 import '../core/campus_clock.dart';
 import '../core/course_names.dart';
@@ -105,6 +107,16 @@ class _CampusShellState extends State<CampusShell>
   Timer? alertTimer;
   Timer? _askTimer;
 
+  /// The tabs that have their page. Today comes on the screen by itself, and
+  /// the others are built behind it a moment later.
+  final _built = <int>{};
+  static const _later = [1, 3, 2];
+  Timer? _buildTimer;
+  static const _buildPause = Duration(milliseconds: 100);
+
+  /// How long they wait for whatever moves on the screen.
+  static const _buildLimit = Duration(seconds: 2);
+
   /// When UCT last said who is here, and which session that was about.
   DateTime? _lookedAt;
   int? _lookedFor;
@@ -163,10 +175,12 @@ class _CampusShellState extends State<CampusShell>
     _restoreLimit = Timer(const Duration(seconds: 3), _restored);
     _links.listen(openLink);
     WidgetsBinding.instance.addPostFrameCallback((_) async {
+      logStep(welcome ? 'welcome' : 'first page');
       _links.initial().then((link) {
         if (link != null) openLink(link);
       });
       _maybePreloadAmathuba();
+      _buildOthers();
       reminders.onOpen = () {
         if (mounted) {
           _leaveWelcome();
@@ -344,7 +358,8 @@ class _CampusShellState extends State<CampusShell>
   });
 
   void _leaveWelcome() {
-    setState(() => welcome = false);
+    if (welcome) setState(() => welcome = false);
+    _buildOthers();
     _syncWeather();
   }
 
@@ -430,6 +445,7 @@ class _CampusShellState extends State<CampusShell>
     alertTimer?.cancel();
     _askTimer?.cancel();
     _restoreLimit?.cancel();
+    _buildTimer?.cancel();
     _links.dispose();
     _scheduleLink.dispose();
     WidgetsBinding.instance.removeObserver(this);
@@ -579,11 +595,32 @@ class _CampusShellState extends State<CampusShell>
   /// How far a page moves while the shell turns to it.
   static const _turnDistance = 28.0;
 
-  Widget tab(int i, Widget child) {
+  /// Builds the pages behind Today one at a time, in a pause between frames.
+  /// Whoever goes to one before its turn gets it at once.
+  void _buildOthers([Duration waited = Duration.zero]) {
+    _buildTimer?.cancel();
+    if (!mounted || welcome || _built.containsAll(_later)) return;
+
+    _buildTimer = Timer(_buildPause, () {
+      final moving = SchedulerBinding.instance.transientCallbackCount > 0;
+      if (moving && waited < _buildLimit) {
+        return _buildOthers(waited + _buildPause);
+      }
+      for (final i in _later) {
+        if (_built.contains(i)) continue;
+        setState(() => _built.add(i));
+        break;
+      }
+      _buildOthers(waited);
+    });
+  }
+
+  Widget tab(int i, Widget Function() page) {
     final selected = index == i;
     final preview = previewIndex == i;
     final leaving = _leaving == i;
     final visible = selected || preview || leaving;
+    if (visible) _built.add(i);
     // The later page in the stack covers the other one, so it does the fading
     // whichever way the turn goes.
     final fades = _leaving != null && (selected ? i > _leaving! : i > index);
@@ -636,7 +673,12 @@ class _CampusShellState extends State<CampusShell>
                   active: (selected || preview) && !welcome,
                   immediate: preview || (selected && swipeEntry),
                   revision: entryRevisions[i],
-                  child: TickerMode(enabled: selected, child: child),
+                  child: TickerMode(
+                    enabled: selected,
+                    child: _built.contains(i) || i == 4
+                        ? page()
+                        : const SizedBox.shrink(),
+                  ),
                 ),
               ),
             ),
@@ -751,7 +793,7 @@ class _CampusShellState extends State<CampusShell>
       children: [
         tab(
           0,
-          TodayPage(
+          () => TodayPage(
             store: widget.store,
             briefing: briefing,
             scrollController: controllers[0],
@@ -767,7 +809,7 @@ class _CampusShellState extends State<CampusShell>
         ),
         tab(
           1,
-          SchedulePage(
+          () => SchedulePage(
             store: widget.store,
             examSync: widget.store.examSync,
             briefing: briefing,
@@ -779,14 +821,14 @@ class _CampusShellState extends State<CampusShell>
         ),
         tab(
           2,
-          LiveCampusPage(
+          () => LiveCampusPage(
             store: widget.store,
             onMapPointerDown: (pointer) => mapPointer = pointer,
           ),
         ),
         tab(
           3,
-          HubPage(
+          () => HubPage(
             store: widget.store,
             scrollController: controllers[3],
             onAmathuba: () => select(4),
@@ -796,7 +838,7 @@ class _CampusShellState extends State<CampusShell>
         ),
         tab(
           4,
-          amathubaOpened || _preloadAmathuba
+          () => amathubaOpened || _preloadAmathuba
               ? AmathubaPage(
                   key: ValueKey(amathubaRevision),
                   embedded: true,

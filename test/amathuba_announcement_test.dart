@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -9,6 +10,7 @@ import 'package:ridge/api/amathuba/learning_api.dart';
 import 'package:ridge/data/amathuba/address_shape.dart';
 import 'package:ridge/data/amathuba/course_address.dart';
 import 'package:ridge/data/amathuba/lasting_pictures.dart';
+import 'package:ridge/features/amathuba/amathuba_updates_page.dart';
 import 'package:ridge/features/amathuba/announcement_content.dart';
 import 'package:ridge/features/amathuba/reading/learning_prose.dart';
 import 'package:ridge/features/amathuba/reading/lecturer_picture.dart';
@@ -242,6 +244,69 @@ void main() {
       );
       await settle(tester);
     }
+
+    testWidgets('the files are asked for together with the words', (
+      tester,
+    ) async {
+      final words = Completer<void>(), asked = <String>[];
+      var fails = true;
+      final course = _amathuba(
+        (_) async => learningResponse(_news(77, _title, files: ['Note.pdf'])),
+        asked: asked,
+      );
+      final client = (await tester.runAsync(
+        () => learningClient((request) async {
+          if (request.url.path != '/graphql' ||
+              (jsonDecode(request.body) as Map)['operationName'] ==
+                  'EnrollmentPage') {
+            return course(request);
+          }
+          await words.future;
+          return fails
+              ? http.Response('', 503)
+              : learningResponse({
+                  'data': {
+                    'announcement': {'id': '77', 'title': _title},
+                  },
+                });
+        }),
+      ))!;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: ridgeTheme(Brightness.light),
+          home: AmathubaAnnouncementPage(
+            id: '77',
+            client: client,
+            update: AmathubaUpdate.fromJson({
+              'id': 'update',
+              'message': _title,
+              'announcementId': '77',
+              'organization': {'id': graphId(123), 'name': 'Course'},
+            }),
+          ),
+        ),
+      );
+      // Waiting for the words, and the skeleton never settles.
+      for (var i = 0; i < 8; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 20)),
+        );
+      }
+      expect(asked, ['/d2l/api/le/1.95/123/news/77']);
+      expect(find.text('Note.pdf'), findsNothing);
+
+      // Without the words the files are no page either, and nothing breaks.
+      words.complete();
+      await settle(tester);
+      expect(find.text('Note.pdf'), findsNothing);
+      expect(tester.takeException(), isNull);
+
+      fails = false;
+      await tester.tap(find.text('Try again'));
+      await settle(tester);
+      expect(find.text('Note.pdf'), findsOneWidget);
+    });
 
     testWidgets('a file opens in Ridge', (tester) async {
       final asked = <String>[];

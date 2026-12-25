@@ -242,7 +242,7 @@ class _CampusMarkerLayerState extends State<CampusMarkerLayer> {
 }
 
 /// Jammie stops: square, so they never read as places, and drawn under them.
-class CampusStopLayer extends StatelessWidget {
+class CampusStopLayer extends StatefulWidget {
   const CampusStopLayer({
     super.key,
     required this.stops,
@@ -255,46 +255,63 @@ class CampusStopLayer extends StatelessWidget {
   final ValueChanged<JourneyStop> onSelect;
 
   @override
+  State<CampusStopLayer> createState() => _CampusStopLayerState();
+}
+
+class _CampusStopLayerState extends State<CampusStopLayer> {
+  ({List<JourneyStop> stops, String? selected, bool small})? _inputs;
+  late MarkerLayer _layer;
+
+  @override
   Widget build(BuildContext context) {
-    final small = MapCamera.of(context).zoom < 14.5;
-    return MarkerLayer(
-      rotate: true,
-      markers: [
-        // The chosen stop is drawn last, above its neighbours.
-        for (final stop in [
-          ...stops.where((stop) => stop.id != selected),
-          ...stops.where((stop) => stop.id == selected),
-        ])
-          if (stop.point case final point?)
-            Marker(
-              // Published stops may repeat an id, but never an entry.
-              key: ObjectKey(stop),
-              point: LatLng(point.latitude, point.longitude),
-              width: 44,
-              height: 44,
-              child: Tooltip(
-                message:
-                    '${stop.name} · ${stop.landmark ? 'Exact spot not known' : 'Jammie stop'}',
-                excludeFromSemantics: true,
-                child: Semantics(
-                  container: true,
-                  selected: stop.id == selected,
-                  child: RidgePress(
-                    label:
-                        '${stop.name}, ${stop.landmark ? 'exact spot not known' : 'Jammie stop'}',
-                    depth: .88,
-                    onTap: () => onSelect(stop),
-                    child: CampusPin(
-                      kind: CampusKind.stop,
-                      selected: stop.id == selected,
-                      hollow: stop.landmark,
-                      small: small,
+    final inputs = (
+      stops: widget.stops,
+      selected: widget.selected,
+      small: MapCamera.of(context).zoom < 14.5,
+    );
+    // The camera moves with every frame of a drag, and the pins only with it.
+    if (inputs != _inputs) {
+      _inputs = inputs;
+      _layer = MarkerLayer(
+        rotate: true,
+        markers: [
+          // The chosen stop is drawn last, above its neighbours.
+          for (final stop in [
+            ...inputs.stops.where((stop) => stop.id != inputs.selected),
+            ...inputs.stops.where((stop) => stop.id == inputs.selected),
+          ])
+            if (stop.point case final point?)
+              Marker(
+                // Published stops may repeat an id, but never an entry.
+                key: ObjectKey(stop),
+                point: LatLng(point.latitude, point.longitude),
+                width: 44,
+                height: 44,
+                child: Tooltip(
+                  message:
+                      '${stop.name} · ${stop.landmark ? 'Exact spot not known' : 'Jammie stop'}',
+                  excludeFromSemantics: true,
+                  child: Semantics(
+                    container: true,
+                    selected: stop.id == inputs.selected,
+                    child: RidgePress(
+                      label:
+                          '${stop.name}, ${stop.landmark ? 'exact spot not known' : 'Jammie stop'}',
+                      depth: .88,
+                      onTap: () => widget.onSelect(stop),
+                      child: CampusPin(
+                        kind: CampusKind.stop,
+                        selected: stop.id == inputs.selected,
+                        hollow: stop.landmark,
+                        small: inputs.small,
+                      ),
                     ),
                   ),
                 ),
               ),
-            ),
-      ],
-    );
+        ],
+      );
+    }
+    return _layer;
   }
 }

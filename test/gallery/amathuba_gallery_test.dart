@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/gestures.dart';
@@ -6,11 +7,13 @@ import 'package:http/http.dart' as http;
 import 'package:material_ui/material_ui.dart';
 import 'package:ridge/api/amathuba/amathuba_client.dart';
 import 'package:ridge/api/amathuba/learning_api.dart';
+import 'package:ridge/core/home_widgets/coursework_feed.dart';
 import 'package:ridge/data/amathuba/amathuba_overview.dart';
 import 'package:ridge/data/study/mark_plan.dart';
 import 'package:ridge/features/amathuba/amathuba_marks_page.dart';
 import 'package:ridge/features/amathuba/amathuba_work_page.dart';
 import 'package:ridge/features/amathuba/amathuba_updates_page.dart';
+import 'package:ridge/features/amathuba/course_labels.dart';
 import 'package:ridge/features/amathuba/courses/amathuba_course_page.dart';
 import 'package:ridge/features/amathuba/courses/amathuba_courses_page.dart';
 import 'package:ridge/features/amathuba/courses/course_marks.dart';
@@ -190,7 +193,10 @@ const _courseGrades = {
   '4': [('p1', 'Essay 1', '64%', '')],
 };
 
-enum _Case { rich, quiet, failing }
+enum _Case { rich, quiet, failing, slow }
+
+/// Holds back the deadlines of [_Case.slow].
+var _slow = Completer<void>();
 
 Future<AmathubaClient> _client(_Case Function() state) => learningClient((
   request,
@@ -201,6 +207,10 @@ Future<AmathubaClient> _client(_Case Function() state) => learningClient((
   if (path == '/graphql') {
     final body = jsonDecode(request.body) as Map;
     final variables = body['variables'] as Map? ?? const {};
+    if (state() == _Case.slow &&
+        body['operationName'] == 'ActivitiesSnapshot') {
+      await _slow.future;
+    }
     return learningResponse({
       'data': switch (body['operationName']) {
         'EnrollmentPage' => {
@@ -391,6 +401,44 @@ void main() {
     await tester.runAsync(offline.disconnect);
     await pumpGallery(tester, tab(offline), brightness: brightness);
     await shoot(tester, 'amathuba-tab-connect-$look');
+  });
+
+  galleryTest('amathuba tab waiting for the deadlines', (
+    tester,
+    brightness,
+    look,
+  ) async {
+    final feed = CourseworkFeed.instance;
+    addTearDown(feed.clear);
+    _slow = Completer();
+    final api = await client(tester, () => _Case.slow);
+    await pumpGallery(tester, tab(api), brightness: brightness, settle: false);
+    for (var i = 0; i < 30; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 4)),
+      );
+    }
+    await shoot(tester, 'amathuba-tab-waiting-first-$look');
+    feed.remembered.value = RememberedWork([
+      for (final item in _work.take(5))
+        AmathubaActivity.fromJson({
+          ...item,
+          'source': {
+            'name': (item['source'] as Map)['name'],
+            'organization': {
+              'name': courseLabel(
+                ((item['source'] as Map)['organization'] as Map)['name']
+                    as String,
+              ).code,
+            },
+          },
+        }),
+    ], _now.subtract(const Duration(days: 1)));
+    await _settle(tester);
+    await shoot(tester, 'amathuba-tab-waiting-$look');
+    _slow.complete();
+    await _settle(tester);
   });
 
   galleryTest('amathuba tab small', (tester, brightness, look) async {

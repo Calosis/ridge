@@ -62,7 +62,24 @@ class _AmathubaPageState extends State<AmathubaPage>
   late final overview = AmathubaOverviewController(
     client,
     deferDetails: widget.preload,
+    lastCourses: () => KnownCourses.instance.all,
+    lastWork: _lastWork,
   );
+  final _coursework = CourseworkFeed.instance;
+
+  /// The sign-in is the one from the last time, and what is remembered is about
+  /// the same student.
+  bool _sameStudent = false;
+
+  RememberedWork? _lastWork() {
+    if (!_sameStudent) return null;
+    // The notices may have been first.
+    final items = _coursework.items, synced = _coursework.synced;
+    return items == null || synced == null
+        ? _coursework.remembered.value
+        : RememberedWork(items, synced);
+  }
+
   bool restoring = true;
 
   /// Amathuba worked here and the student did not disconnect it. Without a
@@ -77,6 +94,7 @@ class _AmathubaPageState extends State<AmathubaPage>
     WidgetsBinding.instance.addObserver(this);
     overview.addListener(_shareWork);
     overview.addListener(_shareNames);
+    _coursework.remembered.addListener(overview.recallWork);
     if (widget.embedded) {
       overview.addListener(_answerRequest);
       requestedActivity.addListener(_answerRequest);
@@ -95,6 +113,7 @@ class _AmathubaPageState extends State<AmathubaPage>
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     requestedActivity.removeListener(_answerRequest);
+    _coursework.remembered.removeListener(overview.recallWork);
     overview.dispose();
     super.dispose();
   }
@@ -107,27 +126,32 @@ class _AmathubaPageState extends State<AmathubaPage>
       overview.showDetails();
       if (!restoring) unawaited(_identify());
       if (!restoring && client.connected && overview.needsRefresh) {
-        unawaited(overview.refresh());
+        unawaited(overview.refresh(asked: false));
       }
     }
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed &&
-        !widget.preload &&
-        client.connected &&
-        overview.needsRefresh) {
-      overview.refresh();
+    if (state != AppLifecycleState.resumed || !client.connected) return;
+
+    if (widget.preload) {
+      // The notices want the same answer in a moment, and share it.
+      unawaited(overview.warmUp());
+    } else if (overview.needsRefresh) {
+      unawaited(overview.refresh(asked: false));
     }
   }
 
   Future<void> restore() async {
     try {
+      // Off the phone, and only once it is known whose they are.
+      final known = KnownCourses.instance.load();
       await client.restore();
-      _wasConnected = client.connected;
+      _wasConnected = _sameStudent = client.connected;
+      if (client.connected) await known;
       if (mounted && client.connected) {
-        unawaited(overview.refresh());
+        unawaited(overview.refresh(asked: false));
         unawaited(_identify());
       }
       // Only now is it known. While restoring, and when that fails, the last
@@ -148,7 +172,12 @@ class _AmathubaPageState extends State<AmathubaPage>
   /// Today and Schedule call a course what Amathuba calls it.
   void _shareNames() {
     final courses = overview.courses.value;
-    if (courses == null || identical(courses, _named)) return;
+    // Those from the last time are already known, and say nothing new.
+    if (courses == null ||
+        overview.courses.synced == null ||
+        identical(courses, _named)) {
+      return;
+    }
     _named = courses;
     KnownCourses.instance.publish(overview.orderedCourses);
     CourseNames.instance.fromAmathuba({
@@ -164,15 +193,16 @@ class _AmathubaPageState extends State<AmathubaPage>
     final work = overview.workPreview, synced = overview.work.synced;
     if (work != null && synced != null && synced != _shared) {
       _shared = synced;
-      CourseworkFeed.instance.publish(work, synced);
-    } else if (_shared != null && !client.connected) {
+      _coursework.publish(work, synced);
+    } else if (!client.connected && (_shared != null || _sameStudent)) {
       _stopSharing();
     }
   }
 
   void _stopSharing() {
     _shared = null;
-    CourseworkFeed.instance.clear();
+    _sameStudent = false;
+    _coursework.clear();
     // Whoever signs in next may be a different student.
     unawaited(AmathubaAccount.instance.ended());
   }
@@ -227,7 +257,11 @@ class _AmathubaPageState extends State<AmathubaPage>
   Future<void> connect() async {
     final signedIn = await signInToAmathuba(context, client);
     if (mounted && signedIn) {
+      // Also when the last sign-in could not be read, and nobody said yet that
+      // it is over.
+      if (_sameStudent || _coursework.items == null) _coursework.clear();
       setState(() {
+        _sameStudent = false;
         connectionError = null;
         _wasConnected = true;
       });
@@ -311,7 +345,17 @@ class _AmathubaPageState extends State<AmathubaPage>
   /// The student asked. Sections without anything to show say so themselves.
   Future<void> _refresh() async {
     await overview.refresh();
-    if (!mounted || overview.lastSynced == null) return;
+    if (!mounted) return;
+    if (overview.work.loading) {
+      // The page is ready without the deadlines, and so is the mountain.
+      unawaited(overview.workSettled.then((_) => _tellTrouble()));
+    } else {
+      _tellTrouble();
+    }
+  }
+
+  void _tellTrouble() {
+    if (!mounted || overview.refreshing || overview.lastSynced == null) return;
     final trouble =
         overview.work.trouble ??
         overview.courses.trouble ??

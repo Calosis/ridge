@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import '../../data/amathuba/address_shape.dart';
 import '../../data/amathuba/brightspace_json.dart';
 import '../../data/amathuba/course_tools_models.dart';
@@ -22,12 +24,12 @@ typedef AnnouncementNews = ({
 /// from the news of the course.
 extension AmathubaAnnouncementFiles on AmathubaClient {
   /// [courseId] is that of an update, [title] how the announcement is
-  /// recognised. An answer always means that Amathuba said which files there
-  /// are, also when there are none.
+  /// recognised, which may still be on its way. An answer always means that
+  /// Amathuba said which files there are, also when there are none.
   Future<AnnouncementNews> announcementNews(
     String courseId,
     String id, {
-    required String title,
+    required FutureOr<String> title,
     bool preferCached = false,
   }) => learningRead(
     ('announcementNews', '$courseId:$id'),
@@ -46,7 +48,7 @@ extension AmathubaAnnouncementFiles on AmathubaClient {
   Future<AnnouncementNews> _find(
     String courseId,
     String id,
-    String title,
+    FutureOr<String> title,
   ) async {
     logAnswer(
       'announcement id',
@@ -74,7 +76,7 @@ extension AmathubaAnnouncementFiles on AmathubaClient {
           understand: _NewsItem.of,
         );
         // The number could be that of something else.
-        if (item.called(title)) return answer(item);
+        if (item.called(await title)) return answer(item);
         logAnswer('announcement by id', 'another title');
       } on AmathubaException catch (error) {
         // For the same reason a refusal says nothing yet.
@@ -84,12 +86,13 @@ extension AmathubaAnnouncementFiles on AmathubaClient {
       }
     }
 
+    final wanted = _NewsItem.plain(await title);
     final same = await toldRead(
       'announcements of the course',
       read: () async => lms('GET', await lmsPath('le', '$course/news/')),
       understand: (answer) =>
           brightspaceRows(answer)
-              .where((row) => _NewsItem.titleOf(row) == _NewsItem.plain(title))
+              .where((row) => _NewsItem.titleOf(row) == wanted)
               .map(_NewsItem.of)
               .toList(),
     );

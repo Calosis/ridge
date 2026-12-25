@@ -2,7 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:dio/dio.dart';
-import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/io_client.dart';
 
@@ -19,8 +19,92 @@ http.Client keptBriefly() {
   if (client is! IOClient) return client;
 
   client.close();
-  return IOClient(HttpClient()..idleTimeout = const Duration(seconds: 4));
+  return _shortLived();
 }
+
+IOClient _shortLived() =>
+    IOClient(HttpClient()..idleTimeout = const Duration(seconds: 4));
+
+/// The same for a service that is mostly read, and one tap after another. A new
+/// connection costs a student on campus about 0.4 seconds.
+///
+/// What is asked inside [readAgain], and so can be asked again, keeps its
+/// connections between two taps, until Ridge goes to the background. Everything
+/// else, above all what is sent once and never again, has connections of its
+/// own that are only [keptBriefly].
+http.Client keptBetweenTaps() {
+  final client = http.Client();
+  if (client is! IOClient) return client;
+
+  client.close();
+  return _KeptClient();
+}
+
+class _KeptClient extends http.BaseClient with WidgetsBindingObserver {
+  static const _betweenTaps = Duration(seconds: 30);
+
+  final _once = _shortLived();
+
+  /// The connections for reading, and the client that sends over them.
+  (HttpClient, IOClient)? _reading;
+  bool _watching = false;
+  bool _closed = false;
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    if (_closed || Zone.current[_mayRepeat] != true || !_inUse) {
+      return _once.send(request);
+    }
+
+    if (!_watching) {
+      _watching = true;
+      WidgetsBinding.instance.addObserver(this);
+    }
+    final reading = _reading ??= _open();
+    try {
+      return await reading.$2.send(request);
+    } catch (error) {
+      // Where one is dead the others mostly are too, and the next attempt must
+      // not go through them one by one.
+      if (identical(reading.$1, _reading?.$1) && brokeOff(error)) _letGo();
+      rethrow;
+    }
+  }
+
+  static (HttpClient, IOClient) _open() {
+    final connections = HttpClient()..idleTimeout = _betweenTaps;
+    return (connections, IOClient(connections));
+  }
+
+  static bool get _inUse => switch (WidgetsBinding.instance.lifecycleState) {
+    null || AppLifecycleState.resumed || AppLifecycleState.inactive => true,
+    _ => false,
+  };
+
+  /// Closes every connection that nobody is using, and the others when their
+  /// answer is complete.
+  void _letGo() {
+    _reading?.$1.idleTimeout = const Duration(milliseconds: 1);
+    _reading = null;
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (!_inUse) _letGo();
+  }
+
+  @override
+  void close() {
+    _closed = true;
+    if (_watching) WidgetsBinding.instance.removeObserver(this);
+    _once.close();
+    _reading?.$2.close();
+    _reading = null;
+  }
+}
+
+/// Marks the zone of a request that is asked again when it breaks off.
+const _mayRepeat = #ridgeMayRepeat;
 
 /// Pauses before a read that broke off is asked again. The first is none: most
 /// of the time an old connection was gone, and a new one works. The others are
@@ -47,7 +131,7 @@ Future<T> readAgain<T>(
 }) async {
   for (var tried = 0; ; tried++) {
     try {
-      final answer = await read();
+      final answer = await runZoned(read, zoneValues: {_mayRepeat: true});
       Connection.instance._set(false);
       return answer;
     } catch (error) {

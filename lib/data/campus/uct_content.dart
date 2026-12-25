@@ -150,13 +150,13 @@ class UctContent extends ChangeNotifier {
         as String?;
   }
 
-  void _apply(UctContentSnapshot snapshot) {
+  void _apply(UctContentSnapshot snapshot, {bool current = false}) {
     config = snapshot.config;
     features = snapshot.features;
     guides = snapshot.guides;
     maps = snapshot.maps;
     positions = snapshot.positions;
-    portal.configureServices(config);
+    portal.configureServices(config, current: current);
   }
 
   Future<void> load() async {
@@ -273,7 +273,7 @@ class UctContent extends ChangeNotifier {
           sessionGeneration != portal.generation) {
         return;
       }
-      _apply(prepared.snapshot);
+      _apply(prepared.snapshot, current: true);
       updatedAt = checkedAt;
       await preferences.setString(_cacheKey, prepared.cache);
       _retry = null;

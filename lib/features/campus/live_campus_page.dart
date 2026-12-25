@@ -846,6 +846,9 @@ class _LiveCampusPageState extends State<LiveCampusPage>
         builder: (context, box) {
           _measure(_Space.of(context, box.biggest));
           final map = activeMap;
+          final tiles = _map(context);
+          final shown = Visibility.maintain(child: tiles);
+          final covered = Visibility.maintain(visible: false, child: tiles);
           final beside = this.beside;
           final side = beside ? space.panel : space.size.width;
           // The rounded corners and cameras of a phone on its side.
@@ -855,7 +858,16 @@ class _LiveCampusPageState extends State<LiveCampusPage>
           );
           return Stack(
             children: [
-              Positioned.fill(key: const ValueKey('map'), child: _map(context)),
+              Positioned.fill(
+                key: const ValueKey('map'),
+                // It lives on, but is not drawn, once the page has closed over
+                // it.
+                child: AnimatedBuilder(
+                  animation: sheet,
+                  builder: (context, _) =>
+                      beside || _covered < 1 ? shown : covered,
+                ),
+              ),
               if (beside)
                 Positioned(
                   key: const ValueKey('controls'),
@@ -1008,23 +1020,25 @@ class _LiveCampusPageState extends State<LiveCampusPage>
   Widget _page(BuildContext context) => IgnorePointer(
     child: AnimatedBuilder(
       animation: sheet,
-      builder: (context, _) {
-        final max = math.max(1.0, space.size.height - _topBar);
-        final from = sheet.has(SheetRest.half) && !_hasSubject
-            ? sheet.heightOf(SheetRest.half)
-            : math.max(max * .7, sheet.heightOf(SheetRest.peek));
-        // Closed a little before the top, so nothing shows round its corners.
-        final t = ((sheet.value - from) / math.max(1, (max - from) * .8)).clamp(
-          0.0,
-          1.0,
-        );
-        return ColoredBox(
-          color: context.rc.canvas.withValues(alpha: t),
-          child: const SizedBox.expand(),
-        );
-      },
+      builder: (context, _) => ColoredBox(
+        color: context.rc.canvas.withValues(alpha: _covered),
+        child: const SizedBox.expand(),
+      ),
     ),
   );
+
+  /// How much of the map [_page] has taken away, from 0 to 1.
+  double get _covered {
+    final max = math.max(1.0, space.size.height - _topBar);
+    final from = sheet.has(SheetRest.half) && !_hasSubject
+        ? sheet.heightOf(SheetRest.half)
+        : math.max(max * .7, sheet.heightOf(SheetRest.peek));
+    // Closed a little before the top, so nothing shows round its corners.
+    return ((sheet.value - from) / math.max(1, (max - from) * .8)).clamp(
+      0.0,
+      1.0,
+    );
+  }
 
   Widget _notice() => Padding(
     padding: EdgeInsets.fromLTRB(

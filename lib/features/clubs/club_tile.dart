@@ -138,13 +138,11 @@ class SliverClubGrid extends StatelessWidget {
   final bool settled;
 
   @override
-  Widget build(BuildContext context) => SliverLayoutBuilder(
-    builder: (context, constraints) {
+  Widget build(BuildContext context) => RidgeSliverRoom(
+    builder: (context, room) {
       const gap = RidgeSpace.m;
       final wide = MediaQuery.textScalerOf(context).scale(_narrowest);
-      final columns = ((constraints.crossAxisExtent + gap) / (wide + gap))
-          .floor()
-          .clamp(1, 6);
+      final columns = ((room.width + gap) / (wide + gap)).floor().clamp(1, 6);
       return SliverList.builder(
         itemCount: (count / columns).ceil(),
         itemBuilder: (context, row) => RidgeEntrance(

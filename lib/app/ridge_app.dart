@@ -13,8 +13,8 @@ class RidgeApp extends StatelessWidget {
   final CampusStore store;
 
   static final _navigator = GlobalKey<NavigatorState>();
-  static final _lightTheme = ridgeTheme(Brightness.light);
-  static final _darkTheme = ridgeTheme(Brightness.dark);
+  static final lightTheme = ridgeTheme(Brightness.light);
+  static final darkTheme = ridgeTheme(Brightness.dark);
 
   @override
   Widget build(BuildContext context) => ValueListenableBuilder<ThemeMode>(
@@ -24,8 +24,8 @@ class RidgeApp extends StatelessWidget {
       title: 'Ridge',
       navigatorKey: _navigator,
       debugShowCheckedModeBanner: false,
-      theme: _lightTheme,
-      darkTheme: _darkTheme,
+      theme: lightTheme,
+      darkTheme: darkTheme,
       themeMode: mode,
       builder: (context, child) => RidgePackageTheme(
         child: ExamCelebrationScope(

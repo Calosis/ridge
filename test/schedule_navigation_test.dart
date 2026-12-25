@@ -3,6 +3,7 @@ import 'package:ridge/core/campus_clock.dart';
 import 'package:ridge/data/portal/student_models.dart';
 import 'package:ridge/data/schedule/campus_briefing.dart';
 import 'package:ridge/features/schedule/schedule_page.dart';
+import 'package:ridge/features/schedule/schedule_week_strip.dart';
 import 'package:ridge/theme/ridge_theme.dart';
 import 'package:ridge/ui/ridge_components.dart';
 import 'package:material_ui/material_ui.dart';
@@ -186,6 +187,59 @@ void main() {
     expect(find.byType(RidgeSheet), findsNothing);
     await tester.pumpWidget(const SizedBox());
     link.dispose();
+    clock.dispose();
+    scroll.dispose();
+    briefing.dispose();
+    portal.dispose();
+  });
+
+  testWidgets('a swipe builds one day, and the title follows into a month', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(412, 892);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final portal = OctoberPortal()..authenticated = true;
+    final briefing = CampusBriefing(portal);
+    final scroll = ScrollController();
+    final clock = CampusClock()..value = DateTime.utc(2026, 10, 29, 12);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: ridgeTheme(Brightness.light),
+        home: ClockScope(
+          clock: clock,
+          child: Scaffold(
+            body: SchedulePage(
+              briefing: briefing,
+              scrollController: scroll,
+              onSignIn: () {},
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    Future<void> swipe() async {
+      await tester.timedDragFrom(
+        const Offset(360, 600),
+        const Offset(-300, 0),
+        const Duration(milliseconds: 200),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    ScheduleWeekStrip strip() => tester.widget(find.byType(ScheduleWeekStrip));
+    final before = strip();
+    await swipe();
+    expect(find.text('Tomorrow'), findsOneWidget);
+    expect(strip(), same(before), reason: 'The page was built again.');
+    await swipe();
+    expect(find.text('Saturday 31'), findsOneWidget);
+    expect(find.text('October'), findsOneWidget);
+    await swipe();
+    expect(find.text('Sunday 1'), findsOneWidget);
+    expect(find.text('November'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
     clock.dispose();
     scroll.dispose();
     briefing.dispose();

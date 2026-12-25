@@ -216,6 +216,71 @@ void main() {
     expect(phone.document, contains('Quiz 4'));
   });
 
+  group('deadlines from the last time', () {
+    Future<void> restart({bool ended = false}) async {
+      // Ridge runs once. What ran before must not write any more.
+      for (final widgets in open) {
+        widgets.dispose();
+      }
+      open.clear();
+      coursework.publish([quiz('Quiz 4')], DateTime.now().toUtc());
+      final first = await start();
+      await phone.until((text) => text.contains('Quiz 4'));
+      first.dispose();
+      open.clear();
+      coursework = CourseworkFeed();
+      if (ended) coursework.clear();
+    }
+
+    test('are for the Amathuba tab, until it has an answer', () async {
+      await restart();
+      var heard = 0;
+      coursework.addListener(() => heard++);
+      await start();
+      final last = coursework.remembered.value!;
+      expect(last.items.single.title, 'Quiz 4');
+      expect(last.items.single.course, contains('CSC2002S'));
+      expect(last.items.single.url, isNull);
+      expect(DateTime.now().difference(last.readAt).inMinutes, 0);
+      // Home, the tasks and the notices know as little as before.
+      expect(coursework.items, isNull);
+      expect(heard, 0);
+
+      coursework.publish(const [], DateTime.now().toUtc());
+      expect(coursework.remembered.value, isNull);
+    });
+
+    test('are never those of somebody else', () async {
+      await restart();
+      portal.become(StudentSession.active, who: '1002');
+      await start();
+      expect(coursework.remembered.value, isNull);
+      await phone.until((text) => !text.contains('Quiz 4'));
+    });
+
+    test('go on sign-out and with another account', () async {
+      await restart();
+      await start();
+      expect(coursework.remembered.value, isNotNull);
+      await phone.signOut();
+      expect(coursework.remembered.value, isNull);
+
+      phone.document = null;
+      await restart();
+      await start();
+      expect(coursework.remembered.value, isNotNull);
+      portal.become(StudentSession.active, who: '1002');
+      expect(coursework.remembered.value, isNull);
+    });
+
+    test('are gone when Amathuba turned out to have ended first', () async {
+      await restart(ended: true);
+      await start();
+      expect(coursework.remembered.value, isNull);
+      await phone.until((text) => !text.contains('Quiz 4'));
+    });
+  });
+
   test('a sign-out leaves nothing behind', () async {
     await start();
     coursework.publish([quiz('Quiz 4')], DateTime.now().toUtc());

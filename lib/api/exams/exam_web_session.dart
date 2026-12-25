@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
@@ -9,6 +10,7 @@ import '../../data/exams/exam_entry.dart';
 import '../../data/exams/exam_sync.dart';
 import '../../data/exams/exam_timetable.dart';
 import '../../data/portal/portal_exception.dart';
+import '../transport/request_log.dart';
 import 'exam_http_session.dart';
 
 // Use the site's own controls so Web Forms postbacks keep their session state.
@@ -94,8 +96,16 @@ const _advanceExamPage = r'''
 /// A top-level WebView navigation shares SSO cookies without iframe cookie rules.
 /// Reads HTML only on the exact exam origin; never reads Microsoft login forms.
 class WebExamSession implements ExamSession, ExamAgreeing {
-  WebExamSession() {
-    controller = WebViewController()
+  WebExamSession({ExamHttpSession? http}) : _http = http ?? ExamHttpSession();
+
+  /// The page, once plain requests were not enough. Starting a web view holds
+  /// up all of Ridge for a moment, and most of the time nobody needs it.
+  ValueListenable<WebViewController?> get page => _page;
+  final _page = ValueNotifier<WebViewController?>(null);
+
+  WebViewController _open() {
+    logStep('exam page needed');
+    return WebViewController()
       ..setJavaScriptMode(JavaScriptMode.unrestricted)
       ..setUserAgent(uctBrowserUserAgent)
       ..setNavigationDelegate(
@@ -131,14 +141,13 @@ class WebExamSession implements ExamSession, ExamAgreeing {
       );
   }
 
-  late final WebViewController controller;
   final _result = Completer<String>();
   bool _closed = false;
   Timer? _timeout;
   Timer? _signInCheck;
   bool _openedTimetable = false;
   bool _acceptedPolicy = false;
-  final ExamHttpSession _http = ExamHttpSession();
+  final ExamHttpSession _http;
 
   /// The page has signed the student in again, and plain requests had their
   /// second chance.
@@ -169,6 +178,7 @@ class WebExamSession implements ExamSession, ExamAgreeing {
       // Not signed in there yet, or not any more: the shared Microsoft session
       // can do that without the student.
       if (!_closed && !_result.isCompleted) {
+        final controller = _page.value = _open();
         await controller.loadRequest(Uri.parse(examStudentUrl));
       }
     } catch (error) {
@@ -198,8 +208,9 @@ class WebExamSession implements ExamSession, ExamAgreeing {
   Future<void> _finished(String address) async {
     if (_closed || _result.isCompleted) return;
 
+    final controller = _page.value;
     final uri = Uri.tryParse(address);
-    if (uri == null || !isUctSignInAddress(uri)) {
+    if (controller == null || uri == null || !isUctSignInAddress(uri)) {
       return;
     }
 
@@ -300,11 +311,13 @@ class WebExamSession implements ExamSession, ExamAgreeing {
 
     _closed = true;
     _http.close();
-    unawaited(
-      controller
-          .loadRequest(Uri.parse('about:blank'))
-          .catchError((Object _) {}),
-    );
+    if (_page.value case final controller?) {
+      unawaited(
+        controller
+            .loadRequest(Uri.parse('about:blank'))
+            .catchError((Object _) {}),
+      );
+    }
     _timeout?.cancel();
     _signInCheck?.cancel();
     if (!_result.isCompleted) {

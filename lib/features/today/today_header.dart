@@ -414,36 +414,46 @@ class _TodayHeaderDelegate extends SliverPersistentHeaderDelegate {
         color: colors.canvas,
         child: ClipRect(
           child: Stack(
+            // Keyed, because the veil and the small title come and go while
+            // scrolling. Without keys everything after them would be made anew,
+            // and arrive once more.
             children: [
               // The foot of the mountain stays on the edge of the page, so the
               // two never come apart while scrolling.
               Positioned(
+                key: const ValueKey('scene'),
                 left: 0,
                 right: 0,
                 top: stretch - shrink,
                 height: sceneHeight,
                 child: TickerMode(
                   enabled: closed < 1,
-                  child: CampusLandscape(
-                    date: now,
-                    weather: kind,
-                    height: sceneHeight,
-                    campusLight: campusLight,
-                    parallax: shrink.clamp(0, 200),
-                    stretch: stretch,
-                    pull: stretch.clamp(0, 100),
-                    words: words,
-                    child: const SizedBox.shrink(),
+                  // Nothing of it is seen through a closed veil.
+                  child: Visibility.maintain(
+                    visible: closed < 1,
+                    child: CampusLandscape(
+                      date: now,
+                      weather: kind,
+                      height: sceneHeight,
+                      campusLight: campusLight,
+                      parallax: shrink.clamp(0, 200),
+                      stretch: stretch,
+                      pull: stretch.clamp(0, 100),
+                      words: words,
+                      child: const SizedBox.shrink(),
+                    ),
                   ),
                 ),
               ),
               if (closed > 0)
                 Positioned.fill(
+                  key: const ValueKey('veil'),
                   child: ColoredBox(
                     color: colors.canvas.withValues(alpha: closed),
                   ),
                 ),
               Positioned(
+                key: const ValueKey('greeting'),
                 left: gutters.left,
                 right: gutters.right,
                 top: top + 6 + stretch - (reduced ? shrink : shrink * .7),
@@ -457,6 +467,7 @@ class _TodayHeaderDelegate extends SliverPersistentHeaderDelegate {
               ),
               if (bar > 0)
                 Positioned(
+                  key: const ValueKey('title'),
                   left: gutters.left,
                   top: top,
                   height: _bar,
@@ -479,6 +490,7 @@ class _TodayHeaderDelegate extends SliverPersistentHeaderDelegate {
                   ),
                 ),
               Positioned(
+                key: const ValueKey('actions'),
                 right: gutters.right - 4,
                 top: top + stretch,
                 height: _bar,
@@ -499,6 +511,7 @@ class _TodayHeaderDelegate extends SliverPersistentHeaderDelegate {
                 ),
               ),
               Positioned(
+                key: const ValueKey('line'),
                 left: 0,
                 right: 0,
                 bottom: 0,

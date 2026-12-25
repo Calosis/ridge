@@ -260,6 +260,78 @@ class _RenderColumns extends RenderBox
       defaultHitTestChildren(result, position: position);
 }
 
+/// Builds a sliver for the room it gets, as with the columns of a grid.
+///
+/// Use this and not [SliverLayoutBuilder], which also hears how far the page
+/// has scrolled, and so builds every row again for every pixel.
+class RidgeSliverRoom
+    extends AbstractLayoutBuilder<({double width, double height})> {
+  const RidgeSliverRoom({super.key, required this.builder});
+
+  /// The width of the sliver, and the height of the view it scrolls in.
+  @override
+  final Widget Function(
+    BuildContext context,
+    ({double width, double height}) room,
+  )
+  builder;
+
+  @override
+  RenderAbstractLayoutBuilderMixin<
+    ({double width, double height}),
+    RenderSliver
+  >
+  createRenderObject(BuildContext context) => _RenderSliverRoom();
+}
+
+class _RenderSliverRoom extends RenderSliver
+    with
+        RenderObjectWithChildMixin<RenderSliver>,
+        RenderObjectWithLayoutCallbackMixin,
+        RenderAbstractLayoutBuilderMixin<
+          ({double width, double height}),
+          RenderSliver
+        > {
+  @override
+  ({double width, double height}) get layoutInfo => (
+    width: constraints.crossAxisExtent,
+    height: constraints.viewportMainAxisExtent,
+  );
+
+  @override
+  void performLayout() {
+    runLayoutCallback();
+    child?.layout(constraints, parentUsesSize: true);
+    geometry = child?.geometry ?? SliverGeometry.zero;
+  }
+
+  @override
+  double childMainAxisPosition(RenderObject child) => 0;
+
+  // The child lies exactly where this does.
+  @override
+  void applyPaintTransform(RenderObject child, Matrix4 transform) {}
+
+  @override
+  void paint(PaintingContext context, Offset offset) {
+    if (child?.geometry?.visible ?? false) context.paintChild(child!, offset);
+  }
+
+  @override
+  bool hitTestChildren(
+    SliverHitTestResult result, {
+    required double mainAxisPosition,
+    required double crossAxisPosition,
+  }) =>
+      child != null &&
+      child!.geometry!.hitTestExtent > 0 &&
+      child!.hitTest(
+        result,
+        mainAxisPosition: mainAxisPosition,
+        crossAxisPosition: crossAxisPosition,
+      );
+}
+
 /// A list that opens its items beside it when there is room, and over it when
 /// there is not.
 ///

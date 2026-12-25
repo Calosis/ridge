@@ -33,15 +33,15 @@ class FakePageWebView extends PlatformWebViewController {
   /// The site begins to answer.
   void begins(String url) {
     _visited.add(url);
-    _delegate.started!(url);
-    _delegate.address!(UrlChange(url: url));
+    _delegate.started?.call(url);
+    _delegate.address?.call(UrlChange(url: url));
   }
 
   /// A page from its first byte to its last.
   void arrives(String url, {String title = ''}) {
     begins(url);
     this.title = title;
-    _delegate.progress!(100);
+    _delegate.progress?.call(100);
     _delegate.finished!(url);
   }
 
@@ -65,6 +65,9 @@ class FakePageWebView extends PlatformWebViewController {
 
   @override
   Future<void> reload() async => asked.add('reload');
+
+  @override
+  Future<String?> currentUrl() async => _visited.lastOrNull;
 
   @override
   Future<bool> canGoBack() async => _visited.length > 1;

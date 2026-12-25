@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:phosphor_icons/phosphor_icons.dart';
 
 import '../../api/amathuba/amathuba_client.dart';
+import '../../api/amathuba/announcement_files_api.dart';
 import '../../api/amathuba/learning_api.dart';
 import '../../core/campus_clock.dart';
 import '../../data/portal/student_models.dart' show uctTime;
@@ -328,7 +329,7 @@ Widget? updatePage(AmathubaUpdate update, AmathubaClient client) =>
       _ => null,
     };
 
-class AmathubaAnnouncementPage extends StatelessWidget {
+class AmathubaAnnouncementPage extends StatefulWidget {
   const AmathubaAnnouncementPage({
     super.key,
     required this.id,
@@ -340,7 +341,34 @@ class AmathubaAnnouncementPage extends StatelessWidget {
   final AmathubaUpdate? update;
   final AmathubaClient? client;
 
-  AmathubaClient get _api => client ?? AmathubaClient.instance;
+  @override
+  State<AmathubaAnnouncementPage> createState() => _AnnouncementState();
+}
+
+class _AnnouncementState extends State<AmathubaAnnouncementPage> {
+  String get id => widget.id;
+  AmathubaUpdate? get update => widget.update;
+  AmathubaClient get _api => widget.client ?? AmathubaClient.instance;
+
+  Future<AnnouncementNews>? _news;
+
+  /// The words and the files are kept in two places, and neither has to wait
+  /// for the other.
+  Future<AmathubaAnnouncement> _open() {
+    final announcement = _api.announcement(id, preferCached: true);
+    _news = _api.announcementNews(
+      update?.courseId ?? '',
+      id,
+      title: announcement.then((announcement) => announcement.title),
+      preferCached: true,
+    )..ignore();
+    return announcement;
+  }
+
+  Future<AmathubaAnnouncement> _again() {
+    _news = null;
+    return _api.announcement(id);
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -353,8 +381,8 @@ class AmathubaAnnouncementPage extends StatelessWidget {
       paint: look?.paint,
       seed: look?.seed,
       header: look?.byline(PhosphorIconsFill.megaphoneSimple),
-      load: () => _api.announcement(id),
-      loadInitial: () => _api.announcement(id, preferCached: true),
+      load: _again,
+      loadInitial: _open,
       content: (announcement) => [
         const SizedBox(height: RidgeSpace.l),
         AnnouncementContent(
@@ -362,6 +390,7 @@ class AmathubaAnnouncementPage extends StatelessWidget {
           courseId: update?.courseId ?? '',
           id: id,
           announcement: announcement,
+          coming: _news,
           words: lecturerHtmlIsEmpty(announcement.body)
               ? const LearningBlank(
                   title: 'No text',

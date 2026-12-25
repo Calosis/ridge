@@ -46,7 +46,29 @@ class _AmathubaMarksPageState extends State<AmathubaMarksPage> {
   @override
   void initState() {
     super.initState();
+    _listed = overview.courses.value;
+    overview.addListener(_coursesChanged);
     _loadCourses(preferCached: true);
+  }
+
+  @override
+  void dispose() {
+    overview.removeListener(_coursesChanged);
+    super.dispose();
+  }
+
+  List<AmathubaCourse>? _listed;
+
+  /// The list can be the one from the last time, and grow while this is open.
+  void _coursesChanged() {
+    final courses = overview.courses.value;
+    if (identical(courses, _listed)) return;
+    _listed = courses;
+    if (overview.currentCourses.any(
+      (c) => c.gradesEnabled && !results.containsKey(c.id),
+    )) {
+      _loadCourses(preferCached: true);
+    }
   }
 
   Future<void> refresh() async {
@@ -83,7 +105,9 @@ class _AmathubaMarksPageState extends State<AmathubaMarksPage> {
         _CourseGrades result;
         try {
           result = (
-            grades: await client.grades(course.id, preferCached: preferCached),
+            grades: await overview.room.later(
+              () => client.grades(course.id, preferCached: preferCached),
+            ),
             trouble: null,
           );
         } catch (e) {

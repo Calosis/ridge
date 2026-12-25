@@ -277,6 +277,47 @@ void main() {
     expect(page.hasMore, isFalse);
   });
 
+  test('the newest threads are read once, until the student writes', () async {
+    var reads = 0, writes = 0, status = 200;
+    final api = await learningClient((r) async {
+      r.method == 'GET' ? reads++ : writes++;
+      return r.method == 'GET'
+          ? learningResponse([postFixture(7)])
+          : learningResponse(postFixture(8), status: status);
+    });
+    Future<void> read({bool preferCached = true, int page = 1}) =>
+        api.discussionPosts(
+          orgUnit(123),
+          '2',
+          '3',
+          page: page,
+          preferCached: preferCached,
+        );
+    Future<void> write() => api.createDiscussionPost(
+      orgUnit(123),
+      '2',
+      '3',
+      subject: 'Question',
+      message: 'Which venue?',
+    );
+
+    await read();
+    await read();
+    expect(reads, 1, reason: 'the list of topics has just read it');
+    await read(preferCached: false);
+    await read(page: 2);
+    await read(page: 2);
+    expect(reads, 4);
+    await write();
+    await read();
+    expect(reads, 5);
+    // Nobody knows whether this one arrived.
+    status = 503;
+    await expectLater(write(), throwsA(isA<AmathubaException>()));
+    await read();
+    expect((reads, writes), (6, 2));
+  });
+
   test('discussion photos share an authenticated request and suppress anonymous IDs', () async {
     var reads = 0;
     final api = await learningClient((request) async {
@@ -401,6 +442,27 @@ void main() {
       );
     },
   );
+  test(
+    'one line about groups asks for the open ones only without own',
+    () async {
+      for (final own in [true, false]) {
+        final asked = <String>[];
+        final api = await learningClient((r) async {
+          asked.add(r.url.pathSegments.lastWhere((part) => part.isNotEmpty));
+          final mine = asked.last == 'groups';
+          return learningResponse({
+            'Objects': [if (own || !mine) groupFixture(mine ? 8 : 9)],
+            'Next': null,
+          });
+        });
+        final groups = await api.courseGroups(orgUnit(123), brief: true);
+        expect(groups.mine, hasLength(own ? 1 : 0));
+        expect(groups.available, hasLength(own ? 0 : 1));
+        expect(asked, ['groups', if (!own) 'selfEnrollmentAvailable']);
+      }
+    },
+  );
+
   test(
     'unavailable join list retains enrolled groups and category restrictions',
     () async {

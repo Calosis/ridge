@@ -349,14 +349,11 @@ class _MailDetailPageState extends State<MailDetailPage> {
           sliver: SliverToBoxAdapter(child: _above(message, content)),
         ),
         if (content is MailDesign)
-          SliverLayoutBuilder(
-            builder: (context, constraints) => SliverToBoxAdapter(
+          RidgeSliverRoom(
+            builder: (context, room) => SliverToBoxAdapter(
               child: SizedBox(
                 key: webKey,
-                height:
-                    constraints.viewportMainAxisExtent -
-                    MediaQuery.paddingOf(context).top -
-                    56,
+                height: room.height - MediaQuery.paddingOf(context).top - 56,
                 child: MailHtmlView(
                   document: webPage(content),
                   paper: paper,

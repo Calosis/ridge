@@ -130,7 +130,11 @@ class StudentPortal extends ChangeNotifier {
     return first.isEmpty ? displayName?.split(' ').first : first;
   }
 
-  void configureServices(Map<String, dynamic> config) {
+  /// UCT's catalogue of services. [current] when UCT has just sent it in this
+  /// session, and it does not come from the phone.
+  void configureServices(Map<String, dynamic> config, {bool current = false}) {
+    if (current) _catalogue = (generation: _generation, config: config);
+
     final integrations = config['integrations'];
     if (integrations is! Map) return;
 
@@ -139,6 +143,8 @@ class StudentPortal extends ChangeNotifier {
     if (RegExp(r'^\d+$').hasMatch(grades)) gradesProductId = grades;
     if (RegExp(r'^\d+$').hasMatch(outlook)) outlookIntegrationProfile = outlook;
   }
+
+  ({int generation, Map<String, dynamic> config})? _catalogue;
 
   List<StudentEvent> examEvents = [];
   DateTime? examsUpdated;
@@ -485,10 +491,15 @@ class StudentPortal extends ChangeNotifier {
     }
 
     final generationAtStart = _generation;
+    final asked = Stopwatch()..start();
     final cookies = await _cookieReader(path);
+    if (asked.elapsedMilliseconds > 8) logStep('cookies', took: asked.elapsed);
     if (requireCookies && cookies.isEmpty) {
       if (!_signingOut && generationAtStart == _generation) _expire();
       throw const PortalException.of(Trouble.signIn);
+    }
+    if (requireSession && generationAtStart != _generation) {
+      throw const PortalException.of(Trouble.superseded, requiresLogin: true);
     }
     final uri = Uri.parse(portalOrigin)
         .replace(path: path, queryParameters: query);
@@ -796,6 +807,12 @@ class StudentPortal extends ChangeNotifier {
       primaryAuthentication: false,
     );
     final bytes = response.bodyBytes;
+    logStep(
+      'content ${address.path.split('/').elementAtOrNull(2)}'
+      '${response.headers.containsKey('etag') ? ', etag' : ''}'
+      '${response.headers.containsKey('last-modified') ? ', dated' : ''}',
+      size: bytes.length,
+    );
     return bytes.length >= 64 * 1024
         ? compute(_decodeContentJson, bytes)
         : _decodeContentJson(bytes);
@@ -987,7 +1004,26 @@ class StudentPortal extends ChangeNotifier {
   }
 
   Future<dynamic> fees() async {
-    final metadata = await _json('/campusm/startupmep/$studentProfileId');
+    // The catalogue is the biggest answer UCT has, and Ridge reads it anyway
+    // while it is open. Its address for the fees is good for this session.
+    if (_catalogue case (:final generation, :final config)
+        when generation == _generation) {
+      try {
+        return await _feesFrom(config);
+      } on PortalException catch (error) {
+        if (error.requiresLogin ||
+            error.trouble != Trouble.noAnswer ||
+            error.detail == 'Timeout') {
+          rethrow;
+        }
+        // It may have moved since.
+        _catalogue = null;
+      }
+    }
+    return _feesFrom(await _json('/campusm/startupmep/$studentProfileId'));
+  }
+
+  Future<dynamic> _feesFrom(Object? metadata) async {
     if (metadata is! Map) {
       throw const PortalException.of(
         Trouble.noAnswer,

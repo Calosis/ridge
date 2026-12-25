@@ -114,6 +114,9 @@ class _SchedulePageState extends State<SchedulePage>
   /// The student's own entries on that day when it was opened.
   Set<String?> _ownThen = const {};
 
+  /// The day whose month is in the title.
+  DateTime? _titled;
+
   /// The [eventId] to open when its day has loaded.
   String? _awaited;
   ScheduleFilter filter = ScheduleFilter.all;
@@ -288,11 +291,23 @@ class _SchedulePageState extends State<SchedulePage>
       animate: !context.reduceMotion && TickerMode.valuesOf(context).enabled,
     );
     if (travel.day != from) _chosen = null;
-    _landed(travel.day);
+    setState(() {});
+    _settle(travel.day);
   }
 
-  void _landed(DateTime day) {
-    setState(() {});
+  /// After a swipe both days and the strip are there already. Where they stand
+  /// alone, only the title may still need a new month.
+  void _swiped(DateTime day) {
+    final titled = _titled;
+    if (_shape != _Shape.phone ||
+        day.month != titled?.month ||
+        day.year != titled?.year) {
+      setState(() {});
+    }
+    _settle(day);
+  }
+
+  void _settle(DateTime day) {
     if (ScheduleCalendar.weekOf(day) != calendar.week) calendar.showWeek(day);
     // A new day starts at its beginning, without unfolding the header.
     final box = _pager.currentContext?.findRenderObject();
@@ -446,7 +461,7 @@ class _SchedulePageState extends State<SchedulePage>
       _year = widget.store?.live.academicYear;
       final now = ClockScope.now(context);
       final sync = widget.examSync;
-      final day = travel.day;
+      final day = _titled = travel.day;
       final month = campusMonths[day.month - 1];
       final week = _shape == _Shape.week;
       return RidgePage.tab(
@@ -461,6 +476,7 @@ class _SchedulePageState extends State<SchedulePage>
         onRefresh: _visitor
             ? null
             : () async {
+                final day = travel.day;
                 if (_session == StudentSession.unconfirmed &&
                     !await widget.briefing.portal.restore()) {
                   if (_session == StudentSession.unconfirmed) {
@@ -701,7 +717,7 @@ class _SchedulePageState extends State<SchedulePage>
             key: _pager,
             travel: travel,
             minHeight: height,
-            onLanded: _landed,
+            onLanded: _swiped,
             ready: (day) => _on(day).loaded,
             builder: (day) => builder(day, height),
           );
