@@ -45,8 +45,10 @@ class ReadingRoomPainter extends CustomPainter {
   }
 
   /// The colour with which the wall begins at the top, to carry it on upwards.
-  Color get wallTop =>
-      mixed(_wall, Colors.black, light.sky.isDark ? .22 : .03 + .19 * _night);
+  /// In the dark theme it runs out into the page's indigo, above the lamps.
+  Color get wallTop => light.sky.nightLook
+      ? mixed(_wall, const Color(0xFF1E1930), .52)
+      : mixed(_wall, Colors.black, light.sky.isDark ? .22 : .03 + .19 * _night);
 
   /// Warm under the lamps. Without them it takes the blue of the evening.
   Color get _wood => open

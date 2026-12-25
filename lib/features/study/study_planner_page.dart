@@ -297,7 +297,7 @@ class _Length extends StatelessWidget {
       constraints: const BoxConstraints(minHeight: 44),
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
       decoration: ShapeDecoration(
-        color: paint.onSolid.withValues(alpha: .16),
+        color: paint.onSolid.withValues(alpha: context.isNight ? .11 : .16),
         shape: ridgeShape(RidgeRadius.control),
       ),
       child: Center(

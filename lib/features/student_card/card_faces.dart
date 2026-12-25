@@ -50,15 +50,16 @@ class CardPaper extends StatelessWidget {
       decoration: ShapeDecoration(
         color: context.rc.surface,
         shape: ridgeShape(radius),
-        shadows: [
-          BoxShadow(
-            color: context.rc.shadow.withValues(
-              alpha: context.isNight ? .3 : .1,
-            ),
-            blurRadius: 28,
-            offset: const Offset(0, 12),
-          ),
-        ],
+        // At night a card stands out by being lighter, like every other.
+        shadows: context.isNight
+            ? null
+            : [
+                BoxShadow(
+                  color: context.rc.shadow.withValues(alpha: .1),
+                  blurRadius: 28,
+                  offset: const Offset(0, 12),
+                ),
+              ],
       ),
       child: child,
     ),

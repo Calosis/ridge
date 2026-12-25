@@ -6,7 +6,7 @@ import '../../theme/ridge_theme.dart';
 /// OpenStreetMap's tiles, redrawn in Ridge's pigments with one colour matrix.
 ///
 /// By day white becomes paper and black becomes navy ink, at half the colour.
-/// At night lightness is exchanged, so paper turns to the navy of the evening
+/// At night lightness is exchanged, so paper turns to the indigo of the evening
 /// sky and labels to pale ink, while parks stay green and water stays blue.
 class CampusTiles extends StatefulWidget {
   const CampusTiles({super.key, required this.onError, this.provider});
@@ -41,8 +41,8 @@ final _day = _tint(
 );
 
 final _night = _tint(
-  white: const [17, 30, 51],
-  black: const [226, 232, 244],
+  white: const [36, 32, 56],
+  black: const [242, 230, 226],
   chroma: .19,
 );
 

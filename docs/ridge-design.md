@@ -6,7 +6,7 @@ Ridge should feel like one place: the campus under Table Mountain, at the time o
 
 1. **One mountain.** Table Mountain's skyline is traced from elevation data and lit by the real Cape Town sun. Home shows the whole panorama; the other tabs look at a different part of it. It appears on tab headers, the welcome screen, loading and empty states, and in the painted scenes: on Home, in the academic year, and in the window of the desk that asks for a sign-in. Nowhere else.
 2. **Paper and ink, with pigment.** Cream paper, peak-navy ink, soft cards. Colour comes in muted pigments and belongs to the student's own things: a course, a Jammie route, a pinned service. The same course has the same pigment on every screen.
-3. **Day and night swap the same two colours.** Day is navy ink on cream. Night is cream ink on the navy of the evening sky, never grey. Every screen is designed in both.
+3. **Day is paper, night is the blue hour.** Day is navy ink on cream. Night is cream ink on the indigo of the sky behind the mountain just after sunset, never grey and never black. Every screen is designed in both, and neither is worked out from the other.
 4. **The answer first.** A student opens a screen with a question ("where is my next class?"). The answer is the biggest thing on it. Everything else is one step quieter, and settings or metadata are one tap away.
 
 ## Colour
@@ -19,12 +19,16 @@ Use `context.rc`. Never a literal.
 | `sunk` | Wells: tracks, skeletons, inset fields on a card |
 | `line` | Hairlines between rows |
 | `ink` / `ink2` / `ink3` | Primary / supporting / incidental text and icons |
-| `primary`, `onPrimary` | Filled actions and selection. Navy by day, cream by night |
-| `link` | The same idea as text or an icon |
+| `primary`, `onPrimary` | Filled actions and selection. Navy by day, warm sand by night |
+| `link` | The same idea as text or an icon. Navy by day, lavender by night |
 | `sun`, `onSun` | **The present moment only**: now line, live class, countdown, today's date |
 | `amber` | Caution, always with a warning icon |
 | `signal` | Errors, destructive actions, Campus Protection |
 | `paint(hue)` / `coursePaint(code)` | `solid` block with `onSolid` text, `tone` for text and icons, `wash` behind `tone` |
+
+At night, light means near: a card is lighter than the page, a sheet lighter than the card, in even steps of one indigo. That does the work of the shadow by day. The seven pigments are equally light and equally strong, so no course calls louder than another, and only `sun` is allowed to glow. The night is worked out in OKLCH (`lib/theme/oklch.dart`), where equal numbers look equal. Text reaches 4.5:1 on everything it stands on, `ink3` too; `test/night_colours_test.dart` checks that.
+
+The skies follow the theme as well. In the dark theme the daytime is painted as dusk, with plum haze at the foot of the mountain (`CampusSky.nightLook`), because a bright blue noon above a dark page looks like a hole in it. The real sunrise and sunset keep their colours.
 
 A large area of pigment is never flat. It is a `RidgeCover`, the countdown on Home, or the one class that is on now (`RidgeClassCard`, `RidgeDaySheet`), and layers of cut paper on it show the stretch of the ridge that belongs to that course. Everything else is paper with small marks that say something, such as `RidgeCourseMark`.
 

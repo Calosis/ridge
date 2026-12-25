@@ -60,7 +60,8 @@ class RidgeButton extends StatelessWidget {
       RidgeButtonStyle.quiet => (Colors.transparent, c.link),
       RidgeButtonStyle.danger => (RidgeColors.safetyRed, Colors.white),
       RidgeButtonStyle.onPaint => (
-        Colors.white.withValues(alpha: .18),
+        // The deeper paint of the night keeps white words at 4.5:1 with this.
+        Colors.white.withValues(alpha: context.isNight ? .11 : .18),
         Colors.white,
       ),
     };

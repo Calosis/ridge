@@ -72,9 +72,9 @@ OutlinedBorder ridgeShape(double radius, {BorderSide side = BorderSide.none}) =>
       borderRadius: BorderRadius.circular(radius),
     );
 
-ThemeData ridgeTheme(Brightness brightness) {
+ThemeData ridgeTheme(Brightness brightness, {RidgeColors? colors}) {
   final dark = brightness == Brightness.dark;
-  final c = dark ? RidgeColors.night : RidgeColors.day;
+  final c = colors ?? (dark ? RidgeColors.night : RidgeColors.day);
   final t = RidgeText(c);
   final scheme =
       ColorScheme.fromSeed(
@@ -278,15 +278,16 @@ ThemeData ridgeTheme(Brightness brightness) {
     ),
     snackBarTheme: SnackBarThemeData(
       backgroundColor: c.ink,
-      // The toast is ink, so it takes the link colour of the other palette.
-      actionTextColor: (dark ? RidgeColors.day : RidgeColors.night).link,
+      actionTextColor: dark ? RidgeColors.day.link : RidgeColors.toastLink,
       contentTextStyle: t.label.copyWith(color: c.canvas),
       behavior: SnackBarBehavior.floating,
       elevation: 0,
       shape: ridgeShape(RidgeRadius.control),
     ),
     switchTheme: SwitchThemeData(
-      thumbColor: const WidgetStatePropertyAll(Colors.white),
+      thumbColor: WidgetStatePropertyAll(
+        dark ? c.paint(RidgeHue.fynbos).onSolid : Colors.white,
+      ),
       trackOutlineColor: const WidgetStatePropertyAll(Colors.transparent),
       trackColor: WidgetStateProperty.resolveWith(
         (s) => s.contains(WidgetState.selected)

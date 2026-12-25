@@ -23,10 +23,15 @@ class CampusSky {
     required this.text,
     required this.stars,
     this._afterDark,
+    this.nightLook = false,
   });
 
   /// The same hour in the dark theme. Null where the two are the same.
   final CampusSky? _afterDark;
+
+  /// Painted for the dark theme, at whatever hour. By day it is the blue hour
+  /// there, so that the header belongs to the page it stands on.
+  final bool nightLook;
 
   /// The sky from the zenith to the horizon. Text sits between [top] and
   /// [mid], which stay readable against [text] at every hour.
@@ -69,6 +74,7 @@ class CampusSky {
     afterDark: a._afterDark == null && b._afterDark == null
         ? null
         : mix(a._afterDark ?? a, b._afterDark ?? b, t),
+    nightLook: t < .5 ? a.nightLook : b.nightLook,
   );
 
   CampusSky _map(
@@ -89,10 +95,11 @@ class CampusSky {
     sun: sun,
     text: text,
     stars: stars ?? this.stars,
+    nightLook: nightLook,
   );
 
   /// Nudges the sky behind the greeting until the text on it is readable.
-  CampusSky _readable() => CampusSky(
+  CampusSky _readable({bool? nightLook}) => CampusSky(
     top: behindText(top),
     mid: behindText(mid),
     bottom: bottom,
@@ -105,6 +112,7 @@ class CampusSky {
     text: text,
     stars: stars,
     afterDark: _afterDark,
+    nightLook: nightLook ?? this.nightLook,
   );
 
   /// The nearest colour to [color] on which [text] is still readable, on the
@@ -123,10 +131,11 @@ class CampusSky {
     return color;
   }
 
-  /// The same hour for the theme underneath. In the dark theme the day is
-  /// painted in navy, so that the header belongs to the page it stands on.
+  /// The same hour for the theme underneath, see [nightLook].
   CampusSky forAppearance(Brightness brightness) =>
-      brightness == Brightness.light ? this : (_afterDark ?? this)._readable();
+      brightness == Brightness.light
+      ? this
+      : (_afterDark ?? this)._readable(nightLook: true);
 
   CampusSky forWeather(CampusWeatherKind? weather) {
     final cover = weather?.cloudCover ?? 0;
@@ -138,7 +147,12 @@ class CampusSky {
     final grey = !dark
         ? (storm ? const Color(0xFF93A1B2) : const Color(0xFFB9C4CE))
         : day
-        ? (storm ? const Color(0xFF26364C) : const Color(0xFF37495F))
+        ? switch (nightLook) {
+            true => storm ? const Color(0xFF323148) : const Color(0xFF464358),
+            false => storm ? const Color(0xFF26364C) : const Color(0xFF37495F),
+          }
+        : nightLook
+        ? const Color(0xFF242437)
         : const Color(0xFF1B283B);
     // A few clouds leave a blue sky; only full cover turns it grey.
     final strength =
@@ -167,7 +181,8 @@ class CampusSky {
       cloud == other.cloud &&
       sun == other.sun &&
       text == other.text &&
-      stars == other.stars;
+      stars == other.stars &&
+      nightLook == other.nightLook;
 
   @override
   int get hashCode => Object.hash(
@@ -182,6 +197,7 @@ class CampusSky {
     sun,
     text,
     stars,
+    nightLook,
   );
 
   /// A fixed navy sky, for students who turn the campus light off.
@@ -197,6 +213,19 @@ class CampusSky {
     sun: Color(0xFFFFF1CF),
     text: Color(0xFFF4EFE7),
     stars: 0,
+    afterDark: CampusSky(
+      top: Color(0xFF1E2247),
+      mid: Color(0xFF30356B),
+      bottom: Color(0xFF7E6C9B),
+      back: Color(0xFF5F5B8F),
+      ridge: Color(0xFF424277),
+      light: Color(0xFFACA5BE),
+      shade: Color(0xFF292D56),
+      cloud: Color(0xFFB1B2CE),
+      sun: Color(0xFFFFEBC0),
+      text: Color(0xFFF4EFE7),
+      stars: 0,
+    ),
   );
 
   static const _night = CampusSky(
@@ -211,6 +240,19 @@ class CampusSky {
     sun: Color(0xFFF3EBD8),
     text: Color(0xFFEEF1F5),
     stars: 1,
+    afterDark: CampusSky(
+      top: Color(0xFF0A0B1A),
+      mid: Color(0xFF1D1F3F),
+      bottom: Color(0xFF4A4D7E),
+      back: Color(0xFF343762),
+      ridge: Color(0xFF161831),
+      light: Color(0xFF959DD5),
+      shade: Color(0xFF0C0D1C),
+      cloud: Color(0xFF60658E),
+      sun: Color(0xFFF3EBD8),
+      text: Color(0xFFEEF1F5),
+      stars: 1,
+    ),
   );
   static const _firstLight = CampusSky(
     top: Color(0xFF0A1022),
@@ -277,15 +319,15 @@ class CampusSky {
     text: Color(0xFF0F1C2E),
     stars: 0,
     afterDark: CampusSky(
-      top: Color(0xFF15345A),
-      mid: Color(0xFF2C5681),
-      bottom: Color(0xFF8FAACB),
-      back: Color(0xFF56779C),
-      ridge: Color(0xFF2A4A6F),
-      light: Color(0xFFB4BECC),
-      shade: Color(0xFF15304F),
-      cloud: Color(0xFFC3CEDA),
-      sun: Color(0xFFFFF3DA),
+      top: Color(0xFF23274F),
+      mid: Color(0xFF3E457E),
+      bottom: Color(0xFFB67E9B),
+      back: Color(0xFF735D8B),
+      ridge: Color(0xFF463E6D),
+      light: Color(0xFFDFBEB6),
+      shade: Color(0xFF212549),
+      cloud: Color(0xFFCEC4CB),
+      sun: Color(0xFFFFE3AD),
       text: Color(0xFFF5EEE2),
       stars: 0,
     ),
@@ -303,15 +345,15 @@ class CampusSky {
     text: Color(0xFF0F1C2E),
     stars: 0,
     afterDark: CampusSky(
-      top: Color(0xFF0F2E54),
-      mid: Color(0xFF215283),
-      bottom: Color(0xFF77A3C6),
-      back: Color(0xFF507DA5),
-      ridge: Color(0xFF264E80),
-      light: Color(0xFF9DBDD8),
-      shade: Color(0xFF102F56),
-      cloud: Color(0xFFB7CEE1),
-      sun: Color(0xFFF6FAFF),
+      top: Color(0xFF1E214A),
+      mid: Color(0xFF3A4081),
+      bottom: Color(0xFFB57E9B),
+      back: Color(0xFF735D8D),
+      ridge: Color(0xFF463F70),
+      light: Color(0xFFDBBCBB),
+      shade: Color(0xFF20234F),
+      cloud: Color(0xFFCBC2D2),
+      sun: Color(0xFFFDE4B5),
       text: Color(0xFFF5EEE2),
       stars: 0,
     ),
@@ -329,15 +371,15 @@ class CampusSky {
     text: Color(0xFF0F1C2E),
     stars: 0,
     afterDark: CampusSky(
-      top: Color(0xFF15325D),
-      mid: Color(0xFF2F5480),
-      bottom: Color(0xFFA3A4C6),
-      back: Color(0xFF66789E),
-      ridge: Color(0xFF314C78),
-      light: Color(0xFFCDB6B4),
-      shade: Color(0xFF182F57),
-      cloud: Color(0xFFD2C5B9),
-      sun: Color(0xFFFFEDC6),
+      top: Color(0xFF222552),
+      mid: Color(0xFF444280),
+      bottom: Color(0xFFCC848C),
+      back: Color(0xFF825A83),
+      ridge: Color(0xFF4E3F6E),
+      light: Color(0xFFEBBFAE),
+      shade: Color(0xFF23234E),
+      cloud: Color(0xFFD6C1C0),
+      sun: Color(0xFFFFE0A6),
       text: Color(0xFFF5EEE2),
       stars: 0,
     ),

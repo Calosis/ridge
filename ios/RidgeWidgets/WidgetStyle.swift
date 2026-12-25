@@ -21,12 +21,12 @@ struct Look {
     painted ? Color(argb: dark ? night : day) : Color.white.opacity(plain)
   }
 
-  var canvas: Color { own(0xFFF4_EFE7, 0xFF10_1B2A, plain: 0) }
-  var surface: Color { own(0xFFFF_FCF7, 0xFF1A_2839, plain: 0.1) }
-  var line: Color { own(0xFFE0_D7C9, 0xFF30_425A, plain: 0.3) }
-  var ink: Color { own(0xFF0F_1C2E, 0xFFF5_EEE2, plain: 1) }
-  var ink2: Color { own(0xFF4A_5464, 0xFFBE_C1C4, plain: 0.85) }
-  var ink3: Color { own(0xFF65_6C79, 0xFF98_A2AE, plain: 0.7) }
+  var canvas: Color { own(0xFFF4_EFE7, 0xFF19_1A2D, plain: 0) }
+  var surface: Color { own(0xFFFF_FCF7, 0xFF2B_2C47, plain: 0.1) }
+  var line: Color { own(0xFFE0_D7C9, 0xFF43_4462, plain: 0.3) }
+  var ink: Color { own(0xFF0F_1C2E, 0xFFF5_EAE0, plain: 1) }
+  var ink2: Color { own(0xFF4A_5464, 0xFFD1_C6D4, plain: 0.85) }
+  var ink3: Color { own(0xFF65_6C79, 0xFFB6_B3CB, plain: 0.7) }
 
   func tone(_ paint: WidgetPaint) -> Color {
     painted ? Color(argb: pick(paint).tone) : .white

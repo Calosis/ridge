@@ -82,7 +82,7 @@ class SafetyPage extends StatefulWidget {
 
 class _SafetyPageState extends State<SafetyPage>
     with SingleTickerProviderStateMixin {
-  static final _night = ridgeTheme(Brightness.dark);
+  static final _byDay = ridgeTheme(Brightness.dark, colors: RidgeColors.safety);
 
   late final AnimationController hold = AnimationController(
     vsync: this,
@@ -158,7 +158,7 @@ class _SafetyPageState extends State<SafetyPage>
 
   @override
   Widget build(BuildContext context) => Theme(
-    data: _night,
+    data: context.isNight ? Theme.of(context) : _byDay,
     child: AnnotatedRegion<SystemUiOverlayStyle>(
       value: SystemUiOverlayStyle.light.copyWith(
         statusBarColor: Colors.transparent,

@@ -1,4 +1,8 @@
+import 'dart:math' as math;
+
 import 'package:material_ui/material_ui.dart';
+
+import 'oklch.dart';
 
 /// Paint for things that belong to the student: courses, routes, services.
 ///
@@ -31,8 +35,8 @@ class RidgePaint {
   Color get onSolid2 => onSolid.withValues(alpha: .88);
 }
 
-/// Semantic colours. Day is navy ink on cream paper; night is cream ink on the
-/// navy of the evening sky. The same two pigments, exchanged.
+/// Semantic colours. Day is navy ink on cream paper. Night is cream ink on the
+/// indigo of the sky behind the mountain, just after sunset.
 @immutable
 class RidgeColors extends ThemeExtension<RidgeColors> {
   const RidgeColors({
@@ -110,8 +114,22 @@ class RidgeColors extends ThemeExtension<RidgeColors> {
 
   /// Block colours, in [RidgeHue] order. White text clears 4.5:1 on each.
   final List<Color> solids;
+
+  /// How much of a tone is in its wash by day. At night see [washOf].
   final double washStrength;
 
+  /// An action on a toast by day, where the toast is ink.
+  static const toastLink = Color(0xFFF0CF9A);
+
+  /// Campus Protection is dark by day too, in quieter colours than [night].
+  static final safety = night.copyWith(
+    raised: const Color(0xFF23344A),
+    line: const Color(0xFF30425A),
+    scrim: const Color(0xA6060C14),
+    ink: const Color(0xFFF5EEE2),
+    ink2: const Color(0xFFBEC1C4),
+    ink3: const Color(0xFF98A2AE),
+  );
   static const safetyBackground = Color(0xFF16090C);
   static const safetyRed = Color(0xFFD3302A);
 
@@ -152,41 +170,44 @@ class RidgeColors extends ThemeExtension<RidgeColors> {
     washStrength: .11,
   );
 
+  /// The blue hour. Every step up from the page is the same step lighter, and
+  /// all hues are equally light and strong, so that none calls out. Worked out
+  /// in [Oklch]: change a colour there, not by eye.
   static const night = RidgeColors(
-    canvas: Color(0xFF101B2A),
-    surface: Color(0xFF1A2839),
-    raised: Color(0xFF23344A),
-    sunk: Color(0xFF0C1521),
-    line: Color(0xFF30425A),
-    ink: Color(0xFFF5EEE2),
-    ink2: Color(0xFFBEC1C4),
-    ink3: Color(0xFF98A2AE),
-    primary: Color(0xFFF0E4CF),
-    onPrimary: Color(0xFF14202F),
-    link: Color(0xFFF0CF9A),
-    sun: Color(0xFFF5BC5C),
-    onSun: Color(0xFF14202F),
-    amber: Color(0xFFF0B57C),
-    signal: Color(0xFFFF8B7E),
-    scrim: Color(0xA6060C14),
-    shadow: Color(0x59000000),
-    atlantic: Color(0xFF9FC1EA),
-    protea: Color(0xFFF0A0B6),
-    fynbos: Color(0xFF9FCFAC),
-    erica: Color(0xFFC6B5EB),
-    kelp: Color(0xFF92CDC8),
-    disa: Color(0xFFF0AE90),
-    restio: Color(0xFFD8CB94),
+    canvas: Color(0xFF191A2D),
+    surface: Color(0xFF2B2C47),
+    raised: Color(0xFF353554),
+    sunk: Color(0xFF121324),
+    line: Color(0xFF434462),
+    ink: Color(0xFFF5EAE0),
+    ink2: Color(0xFFD1C6D4),
+    ink3: Color(0xFFB6B3CB),
+    primary: Color(0xFFF2D5B7),
+    onPrimary: Color(0xFF1B1B32),
+    link: Color(0xFFC2C3F8),
+    sun: Color(0xFFFFB352),
+    onSun: Color(0xFF1B1B32),
+    amber: Color(0xFFF4A875),
+    signal: Color(0xFFFA8F90),
+    scrim: Color(0xB30A0916),
+    shadow: Color(0x59080814),
+    atlantic: Color(0xFFA9C6F5),
+    protea: Color(0xFFEFB1BF),
+    fynbos: Color(0xFF9ED4B1),
+    erica: Color(0xFFCABBEF),
+    kelp: Color(0xFF89D4D6),
+    disa: Color(0xFFEFB69F),
+    restio: Color(0xFFDEC792),
     solids: [
-      Color(0xFF34629F),
-      Color(0xFFAE4A69),
-      Color(0xFF3A7556),
-      Color(0xFF6A56A2),
-      Color(0xFF30747A),
-      Color(0xFFB45835),
-      Color(0xFF846A27),
+      Color(0xFF3F61A3),
+      Color(0xFF96445C),
+      Color(0xFF34724E),
+      Color(0xFF6B5596),
+      Color(0xFF197173),
+      Color(0xFFA74E27),
+      Color(0xFF806023),
     ],
-    washStrength: .24,
+    washStrength: .11,
   );
 
   List<Color> get _tones => [
@@ -207,24 +228,41 @@ class RidgeColors extends ThemeExtension<RidgeColors> {
 
   /// A neutral fill for tags and secondary buttons. Translucent at night, so
   /// that it shows on the page, on cards and on sheets alike.
-  Color get neutralFill => _night ? ink.withValues(alpha: .10) : sunk;
+  Color get neutralFill => _night ? const Color(0x1CBFBBF5) : sunk;
 
   bool get _night => canvas.computeLuminance() < .2;
 
   /// The tinted background that belongs behind a tone used as text.
   ///
-  /// Night tones are pale, so blending them directly gives grey. Their hue is
-  /// deepened first, which keeps tints rich against the dark surface.
+  /// At night tones are pale, and a little of one over the card gives grey. So
+  /// the tint is the same hue again, one step above the card.
   Color washOf(Color tone) {
-    var pigment = tone;
-    if (_night) {
-      final hsl = HSLColor.fromColor(tone);
-      pigment = hsl
-          .withSaturation((hsl.saturation * .9).clamp(0, 1))
-          .withLightness(.46)
-          .toColor();
+    if (!_night) {
+      return Color.alphaBlend(tone.withValues(alpha: washStrength), surface);
     }
-    return Color.alphaBlend(pigment.withValues(alpha: washStrength), surface);
+    final paper = oklchOf(surface);
+    final (l: _, :c, :h) = oklchOf(tone);
+    // What says something neutral is a lighter sheet of the page's own indigo.
+    if (tone == link || c < .036) {
+      return oklch((l: paper.l + .058, c: .062, h: paper.h));
+    }
+    final yellow = h > 60 && h < 112;
+    // Green, teal and brown weigh more in the dark than blue and violet do.
+    final weight = switch (h) {
+      > 130 && < 225 => .74,
+      > 30 && < 112 => .8,
+      _ => 1.0,
+    };
+    return Color.lerp(
+      oklch((
+        l: paper.l + .098,
+        c: math.min(c * .86, .068) * weight,
+        // Dark yellow is olive, so it turns to amber.
+        h: yellow ? 62 + (h - 60) * .35 : h,
+      )),
+      surface,
+      .26,
+    )!;
   }
 
   /// A stable hue for a course code or route, shared by every feature.
@@ -247,7 +285,41 @@ class RidgeColors extends ThemeExtension<RidgeColors> {
   Color course(String code) => coursePaint(code).tone;
 
   @override
-  RidgeColors copyWith() => this;
+  RidgeColors copyWith({
+    Color? raised,
+    Color? line,
+    Color? ink,
+    Color? ink2,
+    Color? ink3,
+    Color? scrim,
+  }) => RidgeColors(
+    canvas: canvas,
+    surface: surface,
+    raised: raised ?? this.raised,
+    sunk: sunk,
+    line: line ?? this.line,
+    ink: ink ?? this.ink,
+    ink2: ink2 ?? this.ink2,
+    ink3: ink3 ?? this.ink3,
+    primary: primary,
+    onPrimary: onPrimary,
+    link: link,
+    sun: sun,
+    onSun: onSun,
+    amber: amber,
+    signal: signal,
+    scrim: scrim ?? this.scrim,
+    shadow: shadow,
+    atlantic: atlantic,
+    protea: protea,
+    fynbos: fynbos,
+    erica: erica,
+    kelp: kelp,
+    disa: disa,
+    restio: restio,
+    solids: solids,
+    washStrength: washStrength,
+  );
 
   @override
   RidgeColors lerp(covariant RidgeColors? other, double t) {

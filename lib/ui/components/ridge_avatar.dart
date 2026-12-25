@@ -87,7 +87,9 @@ class RidgeAvatar extends StatelessWidget {
         child: Container(
           width: size,
           height: size,
-          color: paint?.solid ?? Colors.white.withValues(alpha: .18),
+          color:
+              paint?.solid ??
+              Colors.white.withValues(alpha: context.isNight ? .11 : .18),
           child: Stack(
             fit: StackFit.expand,
             children: [

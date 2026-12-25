@@ -248,11 +248,15 @@ class RidgeDock extends StatelessWidget {
               filter: ImageFilter.blur(sigmaX: 14, sigmaY: 14),
               child: DecoratedBox(
                 decoration: BoxDecoration(
+                  // So dense at night that the labels can be read above a pale
+                  // button too.
                   color: dark
-                      ? context.rc.surface.withValues(alpha: .48)
+                      ? context.rc.surface.withValues(alpha: .78)
                       : Colors.white.withValues(alpha: .38),
                   border: Border.all(
-                    color: Colors.white.withValues(alpha: dark ? .18 : .45),
+                    color: dark
+                        ? context.rc.neutralFill.withValues(alpha: .22)
+                        : Colors.white.withValues(alpha: .45),
                   ),
                   borderRadius: BorderRadius.circular(radius),
                 ),
@@ -380,10 +384,12 @@ class RidgeDock extends StatelessWidget {
             child: DecoratedBox(
               decoration: BoxDecoration(
                 color: dark
-                    ? Colors.white.withValues(alpha: .14)
+                    ? context.rc.neutralFill.withValues(alpha: .20)
                     : context.rc.primary.withValues(alpha: .09),
                 border: Border.all(
-                  color: Colors.white.withValues(alpha: dark ? .16 : .65),
+                  color: dark
+                      ? context.rc.neutralFill.withValues(alpha: .24)
+                      : Colors.white.withValues(alpha: .65),
                 ),
                 borderRadius: BorderRadius.circular(_radius - _inset),
               ),
