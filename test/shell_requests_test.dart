@@ -270,4 +270,23 @@ void main() {
     expect(counts(), after);
     await close(tester, store);
   });
+
+  testWidgets('while UCT is out of reach and other pages answer, it asks now '
+      'and then, not without end', (tester) async {
+    final store = await start(tester);
+    uct = (_) => throw http.ClientException('No connection');
+    now = now.add(const Duration(minutes: 1));
+    await tester.pump(const Duration(minutes: 1));
+    await settle(tester);
+
+    final before = asked.length;
+    for (var i = 0; i < 60; i++) {
+      now = now.add(const Duration(seconds: 1));
+      await tester.pump(const Duration(seconds: 1));
+    }
+    await settle(tester);
+    expect(asked.length, greaterThan(before), reason: 'it keeps trying');
+    expect(asked.length - before, lessThan(60));
+    await close(tester, store);
+  });
 }

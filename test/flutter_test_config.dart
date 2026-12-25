@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter_test/flutter_test.dart';
 import 'package:ridge/api/transport/reading.dart';
 
 /// Runs around every test file below this folder.
@@ -9,5 +10,6 @@ import 'package:ridge/api/transport/reading.dart';
 /// is asked again once and at once. `buffered_request_test` has the real pauses.
 Future<void> testExecutable(FutureOr<void> Function() testMain) async {
   readPauses = const [Duration.zero];
+  setUp(Connection.instance.forget);
   await testMain();
 }

@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:clock/clock.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter/widgets.dart';
 import 'package:http/http.dart' as http;
@@ -132,7 +133,7 @@ Future<T> readAgain<T>(
   for (var tried = 0; ; tried++) {
     try {
       final answer = await runZoned(read, zoneValues: {_mayRepeat: true});
-      Connection.instance._set(false);
+      Connection.instance._answered();
       return answer;
     } catch (error) {
       if (!brokeOff(error) || stopped()) rethrow;
@@ -173,6 +174,35 @@ class Connection extends ChangeNotifier {
   /// The last request found no way through.
   bool get lost => _lost;
   bool _lost = false;
+
+  /// When requests last got through again.
+  DateTime? _backAt;
+
+  /// Shorter than the 15 seconds after which Ridge asks UCT again by itself.
+  static const _calm = Duration(seconds: 10);
+
+  /// One service can be out of reach while others answer. Each of those answers
+  /// would look like the way back, and everything that waits would ask again
+  /// and find the same one silent, over and over. So the way back is good news
+  /// only once in a while.
+  void _answered() {
+    if (!_lost) return;
+
+    final now = clock.now();
+    if (_backAt case final at?) {
+      final since = now.difference(at);
+      if (!since.isNegative && since < _calm) return;
+    }
+    _backAt = now;
+    _set(false);
+  }
+
+  /// Between tests, which all share [instance].
+  @visibleForTesting
+  void forget() {
+    _lost = false;
+    _backAt = null;
+  }
 
   void _set(bool lost) {
     if (lost == _lost) return;

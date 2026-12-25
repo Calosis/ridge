@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -124,5 +125,32 @@ void main() {
       timeout: _soon,
     );
     expect((reply.statusCode, asked), (503, 1));
+  });
+
+  test('one service that is gone does not look like coming back online', () {
+    fakeAsync((time) {
+      final noticed = <bool>[];
+      void note() => noticed.add(Connection.instance.lost);
+      Connection.instance.addListener(note);
+
+      void ask({required bool answers}) {
+        readAgain(
+          () async => answers ? 1 : throw http.ClientException('No way'),
+          stopped: () => false,
+        ).then<void>((_) {}, onError: (_) {});
+        time.elapse(const Duration(milliseconds: 100));
+      }
+
+      for (var i = 0; i < 20; i++) {
+        ask(answers: false);
+        ask(answers: true);
+      }
+      expect(noticed, [true, false, true]);
+
+      time.elapse(const Duration(seconds: 10));
+      ask(answers: true);
+      expect(noticed, [true, false, true, false]);
+      Connection.instance.removeListener(note);
+    });
   });
 }
