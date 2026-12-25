@@ -18,9 +18,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Install Flutter 3.50.1
+      - name: Install Flutter 3.50.4
         run: |
-          git clone --branch 3.50.1 --depth 1 https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
+          git clone --branch 3.50.4 --depth 1 https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
           test "$(git -C "$RUNNER_TEMP/flutter" rev-parse HEAD)" = ae9b586f34a8443573f82ef57c3bf914a908cbf7
           echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
       - name: Resolve dependencies

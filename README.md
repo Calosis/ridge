@@ -66,7 +66,7 @@ You need to sign in for your classes, exams, results, fees and notices, and also
 
 ## Try it
 
-There is no download yet, so you have to build the app yourself. You need [Flutter](https://docs.flutter.dev/get-started/install) 3.50.1. Run `flutter doctor` to see whether anything is missing.
+There is no download yet, so you have to build the app yourself. You need [Flutter](https://docs.flutter.dev/get-started/install) 3.50.4. Run `flutter doctor` to see whether anything is missing.
 
 ```sh
 git clone https://github.com/Calosis/ridge.git
