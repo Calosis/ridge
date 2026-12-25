@@ -3,18 +3,17 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 import 'package:phosphor_icons/phosphor_icons.dart';
 
-import '../../core/campus_clock.dart' show campusDays;
 import '../../data/campus/campus_weather.dart';
-import '../../data/campus_info/campus_words.dart' show daysFrom;
 import '../../data/portal/student_models.dart' show clockTime;
 import '../../data/trouble.dart';
 import '../../theme/ridge_theme.dart';
-import '../../ui/campus_weather.dart' show isLight, skyWords;
+import '../../ui/campus_weather.dart' show skyWords;
 import '../../ui/common.dart' show openLink;
 import '../../ui/landscape/weather_sky.dart';
 import '../../ui/ridge_components.dart';
 import '../../ui/ridge_skeleton.dart';
 import 'today_forecast.dart';
+import 'weather_hours.dart';
 
 /// The next day on the chosen campus, hour by hour.
 Future<void> showWeather(
@@ -177,40 +176,50 @@ class _Hours extends StatelessWidget {
   Widget build(BuildContext context) {
     final hours = reading.ahead(now, count: 24);
     final next = hours.take(13).toList();
-    final winds = windChanges(hours);
+    final parts = dayParts(hours, now, sunsets: reading.sunsets);
+    // What is left of this day or this night belongs under the sky of now.
+    final rest = parts.firstOrNull?.begins == null ? parts.firstOrNull : null;
+    final range = rangeAhead(reading, now);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        _SkyNow(reading, hours.first, now: now),
-        const SizedBox(height: RidgeSpace.l),
-        Text(
-          unbroken(forecastWords(next)),
-          semanticsLabel: forecastWords(next),
-          style: context.type.heading,
+        RidgeCard(
+          padding: EdgeInsets.zero,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              _SkyNow(reading, hours.first, now: now),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 14, 16, 12),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      unbroken(forecastWords(next)),
+                      semanticsLabel: forecastWords(next),
+                      style: context.type.heading,
+                    ),
+                    const SizedBox(height: RidgeSpace.s),
+                    if (range case (:final day, :final low, :final high))
+                      Text('$low° to $high° $day', style: context.type.label),
+                    if (windWords(next) case final wind?)
+                      Text(
+                        unbroken('Wind ${wind.replaceFirst('About', 'about')}'),
+                        style: context.type.label,
+                      ),
+                  ],
+                ),
+              ),
+              if (rest != null) ...[
+                Divider(height: 1, thickness: 1, color: context.rc.line),
+                HourRows(rest),
+              ],
+            ],
+          ),
         ),
-        const SizedBox(height: RidgeSpace.m),
-        RidgeFacts([
-          if (rangeAhead(reading, now) case (
-            :final day,
-            :final low,
-            :final high,
-          ))
-            RidgeFact(
-              label: '${day[0].toUpperCase()}${day.substring(1)}',
-              value: '$low° to $high°',
-            ),
-          if (windWords(next) case final wind?)
-            RidgeFact(label: 'Wind', value: wind),
-        ]),
-        const SizedBox(height: RidgeSpace.m),
-        for (final (i, hour) in hours.indexed.skip(1)) ...[
-          if (hour.time.hour == 0)
-            RidgeSection(
-              daysFrom(now, hour.time) == 1
-                  ? 'Tomorrow'
-                  : campusDays[hour.time.weekday - 1],
-            ),
-          _HourRow(hour, wind: winds[i]),
+        for (final part in parts.skip(rest == null ? 0 : 1)) ...[
+          const SizedBox(height: RidgeSpace.m),
+          DayPartCard(part),
         ],
         const SizedBox(height: RidgeSpace.m),
         Text(
@@ -248,109 +257,54 @@ class _SkyNow extends StatelessWidget {
     final sky = rainWords(hour) ?? skyWords(hour.kind, now);
     final sunset = reading.sunsetAfter(now);
     return MergeSemantics(
-      child: ClipPath(
-        clipper: ShapeBorderClipper(shape: ridgeShape(RidgeRadius.card)),
-        child: Stack(
-          children: [
-            Positioned.fill(
-              child: WeatherSky(scene: scene, lane: _lane),
-            ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, _lane, 16, 12),
-              child: SkyInk(
-                scene.ink,
-                builder: (context, ink) => SizedBox(
-                  width: double.infinity,
-                  child: Wrap(
-                    alignment: WrapAlignment.spaceBetween,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    spacing: RidgeSpace.m,
-                    children: [
-                      Wrap(
-                        spacing: RidgeSpace.m,
-                        crossAxisAlignment: WrapCrossAlignment.center,
-                        children: [
-                          Text(
-                            '${reading.temperature}°',
-                            semanticsLabel:
-                                'Now ${reading.temperature} degrees',
-                            style: context.type.figure(52).copyWith(color: ink),
-                          ),
-                          if (sky != null)
-                            Text(
-                              sky,
-                              style: context.type.lead.copyWith(color: ink),
-                            ),
-                        ],
-                      ),
-                      if (sunset != null)
+      child: Stack(
+        children: [
+          Positioned.fill(
+            child: WeatherSky(scene: scene, lane: _lane),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, _lane, 16, 12),
+            child: SkyInk(
+              scene.ink,
+              builder: (context, ink) => SizedBox(
+                width: double.infinity,
+                child: Wrap(
+                  alignment: WrapAlignment.spaceBetween,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  spacing: RidgeSpace.m,
+                  children: [
+                    Wrap(
+                      spacing: RidgeSpace.m,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
                         Text(
-                          'Sunset ${clockTime(sunset)}',
-                          style: context.type.label.copyWith(color: ink),
+                          '${reading.temperature}°',
+                          semanticsLabel: 'Now ${reading.temperature} degrees',
+                          style: context.type.figure(52).copyWith(color: ink),
                         ),
-                    ],
-                  ),
+                        if (sky != null)
+                          Text(
+                            sky,
+                            style: context.type.lead.copyWith(color: ink),
+                          ),
+                      ],
+                    ),
+                    if (sunset != null)
+                      Text(
+                        'Sunset ${clockTime(sunset)}',
+                        style: context.type.label.copyWith(color: ink),
+                      ),
+                  ],
                 ),
               ),
             ),
-          ],
-        ),
+          ),
+        ],
       ),
     );
   }
 
   static const _lane = 60.0;
-}
-
-class _HourRow extends StatelessWidget {
-  const _HourRow(this.hour, {required this.wind});
-
-  final CampusHour hour;
-
-  /// What the wind does from this hour on. Null while it stays as it was.
-  final String? wind;
-
-  @override
-  Widget build(BuildContext context) {
-    final c = context.rc;
-    final light = isLight(hour.time);
-    return MergeSemantics(
-      child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 7),
-        child: Row(
-          children: [
-            SizedBox(
-              width: MediaQuery.textScalerOf(context).scale(52),
-              child: Text(
-                clockTime(hour.time),
-                style: context.type.figure(16, tabular: true),
-              ),
-            ),
-            Icon(
-              weatherIcon(hour.kind, hour.time),
-              size: 26,
-              color: light ? c.kelp : c.atlantic,
-            ),
-            const SizedBox(width: RidgeSpace.m),
-            Expanded(
-              child: Text(
-                [
-                  ?rainWords(hour) ?? skyWords(hour.kind, hour.time),
-                  ?wind,
-                ].join(', '),
-                style: context.type.label,
-              ),
-            ),
-            const SizedBox(width: RidgeSpace.m),
-            Text(
-              '${hour.temperature.round()}°',
-              style: context.type.figure(20),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
 }
 
 class _Waiting extends StatelessWidget {
@@ -369,20 +323,4 @@ class _Waiting extends StatelessWidget {
       ],
     ),
   );
-}
-
-IconData weatherIcon(CampusWeatherKind? kind, DateTime time) {
-  final light = isLight(time);
-  return switch (kind) {
-    CampusWeatherKind.clear =>
-      light ? PhosphorIconsDuotone.sun : PhosphorIconsDuotone.moonStars,
-    CampusWeatherKind.partlyCloudy =>
-      light ? PhosphorIconsDuotone.cloudSun : PhosphorIconsDuotone.cloudMoon,
-    CampusWeatherKind.fog => PhosphorIconsDuotone.cloudFog,
-    CampusWeatherKind.drizzle ||
-    CampusWeatherKind.rain => PhosphorIconsDuotone.cloudRain,
-    CampusWeatherKind.snow => PhosphorIconsDuotone.cloudSnow,
-    CampusWeatherKind.thunderstorm => PhosphorIconsDuotone.cloudLightning,
-    CampusWeatherKind.overcast || null => PhosphorIconsDuotone.cloud,
-  };
 }

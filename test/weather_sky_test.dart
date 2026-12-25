@@ -124,8 +124,8 @@ void main() {
     // The tile on a phone of 360, also with text twice as large, and the head
     // of the sheet. Behind the words means everywhere below the open sky.
     const places = [
-      (Size(318, 138), SkyHours.lane),
-      (Size(318, 184), SkyHours.lane),
+      (Size(318, 147), SkyHours.lane),
+      (Size(318, 205), SkyHours.lane),
       (Size(320, 132), 60.0),
     ];
     final worst = <String, (double, String)>{};
@@ -215,7 +215,7 @@ void main() {
   test('Rain falls through a sky only when it is forecast', () async {
     // Two moments of rain differ below the clouds. Without rain nothing moves
     // there.
-    const size = Size(318, 138);
+    const size = Size(318, 147);
     final at = DateTime.utc(2026, 12, 22, 12, 20);
     Future<bool> moves(String name) async {
       final scene = SkyScene(_hours[name]!, at, Brightness.light);
@@ -237,7 +237,7 @@ void main() {
   });
 
   test('The more it rains, the heavier the sky, and never black', () async {
-    const size = Size(318, 138);
+    const size = Size(318, 147);
     for (final hour in const [2, 13]) {
       for (final brightness in Brightness.values) {
         // The light of the open strip, where the clouds are.
@@ -271,7 +271,7 @@ void main() {
   });
 
   test('Snow does not fall out of rain clouds', () async {
-    const size = Size(318, 138);
+    const size = Size(318, 147);
     final at = DateTime.utc(2026, 7, 14, 12);
     Future<double> light(String name) async => _rows(
       await _pixels(
@@ -290,7 +290,7 @@ void main() {
   });
 
   test('Under a closed sky the light runs out one way', () async {
-    const size = Size(318, 138);
+    const size = Size(318, 147);
     for (final hour in const [2, 8, 13, 19]) {
       for (final brightness in Brightness.values) {
         final scene = SkyScene(
@@ -319,7 +319,7 @@ void main() {
         Brightness.light,
       ),
       SkyHours.lane,
-    ).place(const Size(320, 138));
+    ).place(const Size(320, 147));
 
     expect(sun(6).dx, lessThan(60));
     expect(sun(12, 45).dx, closeTo(160, 8));
@@ -471,7 +471,7 @@ void main() {
               child: Center(
                 child: SizedBox(
                   width: 320,
-                  height: 138,
+                  height: 147,
                   child: WeatherSky(
                     scene: SkyScene(
                       hour,

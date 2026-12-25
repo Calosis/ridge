@@ -6,11 +6,13 @@ import 'package:phosphor_icons/phosphor_icons.dart';
 import '../../../data/campus/campus_weather.dart';
 import '../../../data/portal/student_models.dart' show clockTime;
 import '../../../theme/ridge_theme.dart';
+import '../../../ui/campus_weather.dart' show skyWords;
 import '../../../ui/landscape/weather_sky.dart';
 import '../../../ui/ridge_components.dart';
 import '../../../ui/ridge_skeleton.dart';
 import '../today_forecast.dart';
 import '../today_weather.dart';
+import '../weather_hours.dart' show WeatherIcon;
 import 'tile_frame.dart';
 
 /// The weather on the campus the student chose: the next hours standing in
@@ -159,8 +161,8 @@ class CampusWeatherTile extends StatelessWidget {
   );
 }
 
-/// As many of the next hours as there is room for, under the sky of the one
-/// that is running. Large text gets fewer of them.
+/// The sky of now as a picture, and under it on the plain card the next hours
+/// in straight rows. As many as there is room for, so large text gets fewer.
 class SkyHours extends StatelessWidget {
   const SkyHours({
     super.key,
@@ -175,45 +177,77 @@ class SkyHours extends StatelessWidget {
   /// Of this moment, as in the header of the page.
   final int temperature;
 
-  /// The open sky over the hours.
+  /// The open sky over the words.
   static const lane = 48.0;
 
-  static double heightOf(TextScaler scaler) => lane + 44 + scaler.scale(46);
+  static double _sky(TextScaler scaler) => lane + scaler.scale(42) + 12;
+
+  static double heightOf(TextScaler scaler) =>
+      _sky(scaler) + 14 + scaler.scale(16) + 7 + 24 + 6 + scaler.scale(22) + 3;
 
   @override
   Widget build(BuildContext context) {
+    final type = context.type;
     final scaler = MediaQuery.textScalerOf(context);
     final scene = SkyScene(hours.first, now, Theme.of(context).brightness);
-    return Stack(
-      fit: StackFit.expand,
+    final words = rainWords(hours.first) ?? skyWords(hours.first.kind, now);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        WeatherSky(scene: scene, lane: lane),
-        Padding(
-          padding: const EdgeInsets.only(top: lane, bottom: 14),
-          child: LayoutBuilder(
-            builder: (context, box) {
-              final width = box.maxWidth;
-              final column = math.max(48.0, scaler.scale(44));
-              final first = math.min(30 + scaler.scale(66), width - column);
-              final count = 1 + ((width - first) / column).floor();
-              return SkyInk(
-                scene.ink,
-                builder: (context, ink) => Row(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    SizedBox(
-                      width: first,
-                      child: Padding(
-                        padding: const EdgeInsets.only(left: 16),
-                        child: _Now(temperature: temperature, ink: ink),
+        SizedBox(
+          height: _sky(scaler),
+          child: Stack(
+            children: [
+              Positioned.fill(
+                child: WeatherSky(scene: scene, lane: lane),
+              ),
+              Positioned(
+                left: 16,
+                right: 16,
+                bottom: 12,
+                child: SkyInk(
+                  scene.ink,
+                  builder: (context, ink) => Row(
+                    crossAxisAlignment: CrossAxisAlignment.baseline,
+                    textBaseline: TextBaseline.alphabetic,
+                    children: [
+                      Text(
+                        '$temperature°',
+                        style: type.figure(42).copyWith(color: ink, height: 1),
                       ),
-                    ),
-                    for (final hour in hours.skip(1).take(count - 1))
-                      Expanded(child: _Hour(hour, ink: ink)),
-                  ],
+                      const SizedBox(width: RidgeSpace.s),
+                      if (words != null)
+                        Expanded(
+                          child: Text(
+                            words,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: type.lead.copyWith(color: ink),
+                          ),
+                        ),
+                    ],
+                  ),
                 ),
-              );
-            },
+              ),
+            ],
+          ),
+        ),
+        Expanded(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(8, 14, 8, 0),
+            child: LayoutBuilder(
+              builder: (context, box) {
+                final column = math.max(50.0, scaler.scale(46));
+                final count = math.max(1, (box.maxWidth / column).floor());
+                return Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    for (final hour in hours.skip(1).take(count))
+                      Expanded(child: _Hour(hour)),
+                  ],
+                );
+              },
+            ),
           ),
         ),
       ],
@@ -221,46 +255,22 @@ class SkyHours extends StatelessWidget {
   }
 }
 
-/// Its line with the time and its line with the temperature continue those of
-/// the hours beside it.
-class _Now extends StatelessWidget {
-  const _Now({required this.temperature, required this.ink});
-
-  final int temperature;
-  final Color ink;
-
-  @override
-  Widget build(BuildContext context) => Column(
-    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-    crossAxisAlignment: CrossAxisAlignment.start,
-    children: [
-      Text('Now', style: context.type.micro.copyWith(color: ink)),
-      Text(
-        '$temperature°',
-        style: context.type.figure(40).copyWith(color: ink),
-      ),
-    ],
-  );
-}
-
 class _Hour extends StatelessWidget {
-  const _Hour(this.hour, {required this.ink});
+  const _Hour(this.hour);
 
   final CampusHour hour;
-  final Color ink;
 
   @override
   Widget build(BuildContext context) => Column(
-    mainAxisAlignment: MainAxisAlignment.spaceBetween,
     children: [
-      Text(
-        clockTime(hour.time),
-        style: context.type.micro.copyWith(color: ink),
-      ),
-      Icon(weatherIcon(hour.kind, hour.time), size: 22, color: ink),
+      Text(clockTime(hour.time), maxLines: 1, style: context.type.micro),
+      const SizedBox(height: 7),
+      WeatherIcon(hour, size: 24),
+      const SizedBox(height: 6),
       Text(
         '${hour.temperature.round()}°',
-        style: context.type.figure(17).copyWith(color: ink),
+        maxLines: 1,
+        style: context.type.figure(18),
       ),
     ],
   );

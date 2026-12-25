@@ -187,7 +187,8 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('25°'), findsWidgets);
     expect(find.text('Partly cloudy'), findsWidgets);
-    expect(find.text('Sunset 19:57'), findsOneWidget);
+    // In the sky of now, and where tonight begins.
+    expect(find.text('Sunset 19:57'), findsNWidgets(2));
     await tester.scrollUntilVisible(
       find.text('Weather by Open-Meteo'),
       300,
