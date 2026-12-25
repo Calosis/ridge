@@ -28,6 +28,8 @@ import 'package:ridge/data/shuttles/shuttle_timetable.dart';
 import 'package:ridge/data/student_card/student_card.dart';
 import 'package:ridge/features/amathuba/amathuba_overview.dart';
 import 'package:ridge/features/campus/live_campus_page.dart';
+import 'package:ridge/features/campus_info/academic_dates_page.dart';
+import 'package:ridge/features/campus_info/campus_events_page.dart';
 import 'package:ridge/features/campus_info/library_hours_page.dart';
 import 'package:ridge/features/clubs/clubs_page.dart';
 import 'package:ridge/features/exams/exams_page.dart';
@@ -36,6 +38,7 @@ import 'package:ridge/features/mail/outlook_page.dart';
 import 'package:ridge/features/schedule/schedule_page.dart';
 import 'package:ridge/features/shuttles/shuttles_page.dart';
 import 'package:ridge/features/student_card/student_card_page.dart';
+import 'package:ridge/features/today/tiles/tile_weather.dart';
 import 'package:ridge/features/today/today_page.dart';
 import 'package:ridge/theme/ridge_theme.dart';
 import 'package:ridge/ui/campus_landscape.dart';
@@ -75,7 +78,7 @@ const _iphone = String.fromEnvironment('RIDGE_IPHONE_PICTURES');
 final _now = DateTime.utc(2026, 10, 20, 10, 12);
 final _instant = _now.subtract(const Duration(hours: 2));
 
-const _name = 'Thandiwe Example';
+const _name = 'Matthew Example';
 const _phone = Size(384, 832);
 
 /// Tall enough for the pins on Home.
@@ -642,6 +645,16 @@ Future<Widget> _libraries(WidgetTester tester) async {
   return LibraryHoursPage(store: await _studentStore(live: live));
 }
 
+Future<Widget> _dates(WidgetTester tester) async => AcademicDatesPage(
+  store: await _studentStore(live: await academicYearLive(at: _instant)),
+);
+
+Future<Widget> _events(WidgetTester tester) async {
+  final live = todayLive(_now);
+  await tester.runAsync(() => readCampusInfo(live));
+  return CampusEventsPage(store: await _studentStore(live: live));
+}
+
 Future<Widget> _clubs(WidgetTester tester) async {
   final store = await campusStore(live: clubsLive());
   addTearDown(store.dispose);
@@ -656,14 +669,16 @@ Future<Widget> _card(WidgetTester tester) async {
   SharedPreferences.setMockInitialValues({});
   final preferences = await SharedPreferences.getInstance();
   CardVault().install();
-  final portal = CardPortal()..open('14');
+  final portal = CardPortal()..open('14', name: _name);
+  final sources = FakeCardSources(portal)
+    ..mail = () async => 'XMPMAT001@myuct.ac.za';
   final store = CampusStore(
     preferences,
     portal: portal,
     card: StudentCard(
       preferences,
       portal,
-      sources: FakeCardSources(portal),
+      sources: sources,
       now: () => _instant,
     ),
   );
@@ -682,6 +697,7 @@ Future<ui.Image> _draw(
   double corner = 34,
   double sharpness = 1.3,
   (String, {double at})? heading,
+  Future<void> Function()? then,
 }) async {
   final child = await page(tester);
   final clock = CampusClock()..value = _now;
@@ -721,6 +737,10 @@ Future<ui.Image> _draw(
     await tester.pumpAndSettle();
   }
   if (heading case (final text, :final at)) await _scrollTo(tester, text, at);
+  if (then != null) {
+    await then();
+    await tester.pumpAndSettle();
+  }
   expect(tester.takeException(), isNull);
   final image = await _capture(tester, sharpness);
   await tester.pumpWidget(const SizedBox());
@@ -814,12 +834,26 @@ void main() {
     'campus': _campus,
     'clubs': _clubs,
     'card': _card,
+    'dates': _dates,
+    'libraries': _libraries,
+    'events': _events,
   };
   for (final MapEntry(key: name, value: page) in pages.entries) {
     picture(name, (tester) async {
       await _save(tester, await _draw(tester, page), name);
     });
   }
+
+  picture('weather', (tester) async {
+    final image = await _draw(
+      tester,
+      _home,
+      look: Brightness.dark,
+      heading: ('On campus', at: 247),
+      then: () => tester.tap(find.byType(SkyHours)),
+    );
+    await _save(tester, image, 'weather');
+  });
 
   // The scene of the welcome page, as wide as the README. The dassie sits on it
   // by day and the owl by night.
@@ -853,8 +887,8 @@ void main() {
     });
   }
 
-  // Home from its first screen down to the posters, and the libraries at the
-  // end. The background is clear, so that it suits both looks of GitHub.
+  // Home by day and by night, from its first screen down to the posters. The
+  // background is clear, so that it suits both looks of GitHub.
   picture('home', (tester) async {
     final phones = [
       await _draw(tester, _home, size: _tallPhone, sharpness: 1.7),
@@ -872,14 +906,14 @@ void main() {
         size: _tallPhone,
         look: Brightness.dark,
         sharpness: 1.7,
-        heading: ('Coming up', at: 112),
       ),
       await _draw(
         tester,
-        _libraries,
+        _home,
         size: _tallPhone,
         look: Brightness.dark,
         sharpness: 1.7,
+        heading: ('Coming up', at: 112),
       ),
     ];
     await pumpGallery(

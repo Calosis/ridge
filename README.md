@@ -5,7 +5,7 @@
 
 Ridge is an app for students at the University of Cape Town. Open it in the morning and it tells you which class is next, where it is and when the Jammie leaves. Your Amathuba work, your mail and the campus map are a tap away.
 
-<img src="docs/screenshots/home.png" alt="Four phones: Home in the morning, the Jammie, weather and libraries further down, the events that are coming up, and the opening hours of the libraries at night">
+<img src="docs/screenshots/home.png" alt="Four phones with Home: the day with the class that is on now, the Jammie and the weather further down, the same page in the dark theme, and the events that are coming up">
 
 The light on the mountain follows the time of day in Cape Town. The animal sitting on Ridge's name is a dassie, and after dark an owl takes its place.
 
@@ -31,6 +31,15 @@ Ridge isn't made or run by UCT, and it is still being worked on. [What isn't fin
 **Get around.** Choose the stop where you catch the Jammie and see when the next ones leave, or let Ridge plan the trip. The map finds buildings, computer labs and parking, and shows you the way.
 
 **Find out how things work.** Which library is open now, and until when? How do I get onto the Wi-Fi, print something or pay my fees? Ridge reads the answers from UCT's own pages and says where they come from. There are also events, term dates, and a list of clubs and societies with what they cost to join.
+
+<table>
+<tr>
+<td align="center" width="25%"><img src="docs/screenshots/dates.png" alt="Academic dates, with the days until exams start and Jameson Hall in spring"><br>Academic dates</td>
+<td align="center" width="25%"><img src="docs/screenshots/libraries.png" alt="The libraries that are open now, sorted by when they close"><br>Library hours</td>
+<td align="center" width="25%"><img src="docs/screenshots/weather.png" alt="The weather on Upper Campus, hour by hour"><br>Weather</td>
+<td align="center" width="25%"><img src="docs/screenshots/events.png" alt="Events at UCT in the next months"><br>Events</td>
+</tr>
+</table>
 
 **Keep your student number at hand.** It is on a card in the app, ready to copy. Exams and doors still need the real card.
 

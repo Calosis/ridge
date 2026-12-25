@@ -10,14 +10,14 @@ import 'package:ridge/data/live/live_storage.dart';
 /// study days from 28 October and exams from 2 November.
 ///
 /// Nothing is asked of the network. Set [read] to false for a phone that has
-/// never been able to read the two pages.
-Future<LiveData> academicYearLive({bool read = true}) async {
+/// never been able to read the two pages. They were read [at] this moment.
+Future<LiveData> academicYearLive({bool read = true, DateTime? at}) async {
   final storage = LiveStorage.memory();
   Future<void> save(LiveSource<Object> source, String page) => storage.write(
     source.id,
     SavedReply(
       address: source.uri,
-      checkedAt: DateTime.now().toUtc(),
+      checkedAt: at ?? DateTime.now().toUtc(),
       bytes: utf8.encode(
         '<html><body><main><div class="region-content">$page</div></main>'
         '</body></html>',
@@ -31,6 +31,7 @@ Future<LiveData> academicYearLive({bool read = true}) async {
   return LiveData(
     storage: storage,
     client: MockClient((_) async => throw Exception('No connection')),
+    now: at == null ? DateTime.now : () => at,
   );
 }
 
