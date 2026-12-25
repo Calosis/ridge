@@ -7,6 +7,7 @@ import '../../../theme/ridge_theme.dart';
 import '../../../ui/landscape/posters/poster_painter.dart';
 import '../../../ui/ridge_components.dart';
 import '../../../ui/ridge_live.dart';
+import '../../campus_info/event_pictures.dart';
 import '../coming_kind.dart';
 import '../coming_words.dart';
 import '../today_facts.dart';

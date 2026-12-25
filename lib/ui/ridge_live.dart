@@ -162,12 +162,20 @@ class LiveSourceLine extends StatelessWidget {
 /// In place of information that Ridge has no copy of: why, and the page that
 /// has it. Shows nothing while there is a copy or one is on its way.
 class LiveMissingNote extends StatelessWidget {
-  const LiveMissingNote(this.feed, {super.key, required this.what});
+  const LiveMissingNote(
+    this.feed, {
+    super.key,
+    required this.what,
+    this.onRetry,
+  });
 
   final LiveFeed feed;
 
   /// What is missing: "Library hours".
   final String what;
+
+  /// Asks again, when this speaks for more than [feed].
+  final VoidCallback? onRetry;
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
@@ -204,7 +212,7 @@ class LiveMissingNote extends StatelessWidget {
                     label: 'Try again',
                     variant: RidgeButtonStyle.tonal,
                     small: true,
-                    onPressed: feed.refresh,
+                    onPressed: onRetry ?? feed.refresh,
                   ),
                   official,
                 ],

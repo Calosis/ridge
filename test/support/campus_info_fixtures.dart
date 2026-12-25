@@ -576,6 +576,49 @@ List<String> academicMonths() => [
   ),
 ];
 
+/// The summer before them, as UCT has it: public holidays, supplementary exams,
+/// results and registration.
+List<String> summerMonths() => [
+  monthTable(
+    2026,
+    12,
+    programme: {
+      for (final day in [16, 25, 26]) day: 'Public holiday',
+    },
+    others: {
+      16: 'Day of Reconciliation',
+      25: 'Christmas Day',
+      26: 'Day of Goodwill',
+    },
+  ),
+  monthTable(
+    2027,
+    1,
+    programme: {
+      1: 'Public holiday',
+      for (final day in [11, 12, 13, 14, 15]) day: 'Supps &amp; DE',
+      22: 'ALL Supp/DE results on system',
+      for (final day in [25, 26, 27, 28, 29])
+        day: 'Orientation &amp; registration',
+    },
+    others: {1: "New Year's Day"},
+  ),
+  monthTable(
+    2027,
+    2,
+    programme: {
+      for (final day in [1, 2, 3, 4, 5]) day: 'Orientation &amp; registration',
+      ...dayRun(2027, 2, 8, 28, 'Teaching day'),
+    },
+  ),
+];
+
+/// Both years, from the middle of the summer vacation on.
+http.Response summerCalendar() => http.Response.bytes(
+  utf8.encode(academicPage([...summerMonths(), ...academicMonths()])),
+  200,
+);
+
 // Events.
 
 const eventKinds = {

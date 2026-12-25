@@ -13,13 +13,17 @@ import 'package:ridge/features/campus_info/campus_events_page.dart';
 import 'package:ridge/features/campus_info/campus_info_page.dart';
 import 'package:ridge/features/campus_info/computer_labs_page.dart';
 import 'package:ridge/features/campus_info/library_hours_page.dart';
+import 'package:ridge/features/campus_info/poster_piece.dart';
 import 'package:ridge/features/campus_info/reading_room.dart';
 import 'package:ridge/features/campus_info/uct_files_page.dart';
 import 'package:ridge/features/campus_info/wellness_page.dart';
+import 'package:ridge/features/today/coming_kind.dart';
+import 'package:ridge/features/today/today_facts.dart';
 import 'package:ridge/theme/ridge_theme.dart';
 import 'package:ridge/ui/landscape/library_scene.dart';
 import 'package:ridge/ui/landscape/scene_light.dart';
 import 'package:ridge/ui/ridge_components.dart';
+import 'package:ridge/ui/ridge_skeleton.dart';
 import 'package:ridge/ui/ridge_viewer.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -83,7 +87,9 @@ void main() {
     expect(find.text('Libraries'), findsOneWidget);
     expect(find.text('Open until midnight'), findsOneWidget);
     expect(find.text('Botany’s open greenhouse'), findsOneWidget);
-    expect(find.text('1st quarter, until 19 March'), findsOneWidget);
+    expect(find.text('1st quarter'), findsOneWidget);
+    expect(find.text('8 February to 19 March\u00a0· 6 weeks'), findsOneWidget);
+    expect(find.text('3 days until the vacation'), findsOneWidget);
     for (final (action, title) in [
       ('All hours', 'Library hours'),
       ('All events', 'Events'),
@@ -307,6 +313,20 @@ void main() {
     expect(find.text('March'), findsOneWidget);
     expect(find.text('Finding sources, fast'), findsOneWidget);
     expect(find.text('Student film week'), findsOneWidget);
+    for (final event in store.live.events.value.valueOrNull!.events) {
+      final piece = find.descendant(
+        of: find.ancestor(
+          of: find.text(event.title),
+          matching: find.byType(RidgePress),
+        ),
+        matching: find.byType(PosterPiece),
+      );
+      expect(
+        tester.widget<PosterPiece>(piece).poster.kind,
+        comingKind(ComingEvent(event)),
+        reason: '${event.title} has another poster on Home',
+      );
+    }
 
     await tester.tap(find.text('Libraries'));
     await tester.pumpAndSettle();
@@ -522,8 +542,8 @@ void main() {
     double top(Finder finder) => tester.getTopLeft(finder).dy;
     final exams = find.text('Exams').evaluate().length;
     expect(exams, greaterThanOrEqualTo(3), reason: 'the filter and two rows');
-    final second = find.text('Wednesday to Monday 8 November');
-    expect(find.text('Wednesday to Monday 7 June'), findsOneWidget);
+    final second = find.text('Wed to Mon 8 November');
+    expect(find.text('Wed to Mon 7 June'), findsOneWidget);
     expect(second, findsOneWidget);
     expect(top(second), greaterThan(top(find.text('4th quarter'))));
     expect(find.textContaining('Some dates are missing'), findsNothing);
@@ -564,8 +584,19 @@ void main() {
       find.text(
         'Some dates are missing here. For exams, check UCT’s own calendar.',
       ),
-      findsNWidgets(2),
-      reason: 'in the 3rd and the 4th quarter',
+      findsNWidgets(4),
+      reason: 'in both quarters after June and the vacations beside them',
+    );
+    final exams = find.widgetWithText(RidgeChip, 'Exams');
+    await tester.ensureVisible(exams);
+    await tester.pumpAndSettle();
+    await tester.tap(exams);
+    await tester.pumpAndSettle();
+    expect(find.text('2nd quarter'), findsNothing);
+    expect(
+      find.textContaining('Some dates are missing here'),
+      findsOneWidget,
+      reason: 'the exams in October are not among them',
     );
   });
 
@@ -576,7 +607,7 @@ void main() {
     await show(tester, AcademicDatesPage(store: store));
     expect(find.text('Good Friday'), findsOneWidget);
     expect(find.text('Mid-year vacation'), findsOneWidget, reason: 'of 2027');
-    await tester.tap(find.text('Show earlier dates'));
+    await tester.tap(find.text('Earlier dates'));
     await tester.pumpAndSettle();
     expect(find.text('Mid-year vacation'), findsNWidgets(2));
 
@@ -602,12 +633,12 @@ void main() {
   ) async {
     await load(tester, now: DateTime.utc(2026, 12, 22, 14));
     await show(tester, AcademicDatesPage(store: store));
-    expect(find.text('Vacation, until 7 February'), findsOneWidget);
+    expect(find.text('Vacation'), findsOneWidget);
     expect(
-      find.text('2027'),
-      findsNWidgets(2),
-      reason: 'over the drawn year, and once over its dates',
+      find.text('19 December to 7 February\u00a0· 7 weeks'),
+      findsOneWidget,
     );
+    expect(find.text('2027'), findsOneWidget, reason: 'over its dates');
     expect(find.text('2026'), findsNothing);
     expect(find.text('1st quarter'), findsOneWidget);
   });
@@ -677,7 +708,100 @@ void main() {
     await show(tester, AcademicDatesPage(store: store));
     expect(find.text('2nd quarter'), findsWidgets);
     expect(find.text('Good Friday'), findsNothing);
-    expect(find.text('Couldn’t load exam dates and holidays'), findsOneWidget);
+    final missing = find.text('Couldn’t load exam dates and holidays');
+    expect(missing, findsOneWidget);
+    expect(
+      tester.getTopLeft(missing).dy,
+      lessThan(tester.getTopLeft(find.text('2nd quarter').first).dy),
+      reason: 'a quarter without exams is not to be believed',
+    );
+
+    final exams = find.widgetWithText(RidgeChip, 'Exams');
+    await tester.ensureVisible(exams);
+    await tester.pumpAndSettle();
+    await tester.tap(exams);
+    await tester.pumpAndSettle();
+    expect(find.text('2nd quarter'), findsNothing);
+    expect(missing, findsOneWidget);
+    expect(find.text('No dates ahead'), findsNothing);
+  });
+
+  testWidgets('no quarter looks empty while its dates are still loading', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({});
+    clock = StoppedClock(campusInfoNow);
+    late CampusStore half;
+    await tester.runAsync(() async {
+      half = CampusStore(
+        await SharedPreferences.getInstance(),
+        live: campusInfoLive(),
+      );
+      await half.live.terms.open();
+    });
+    tester.view.physicalSize = const Size(412, 2400);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      ClockScope(
+        clock: clock,
+        child: MaterialApp(
+          theme: ridgeTheme(Brightness.light),
+          home: AcademicDatesPage(store: half),
+        ),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(
+      find.textContaining('until the vacation', findRichText: true),
+      findsOneWidget,
+      reason: 'the answer at the top is known already',
+    );
+    expect(find.byType(RidgeLoadingCards), findsOneWidget);
+    expect(find.text('2nd quarter'), findsNothing);
+    await tester.pumpWidget(const SizedBox());
+    half.dispose();
+    await tester.pump(const Duration(minutes: 2));
+  });
+
+  testWidgets('without either page it is said once, and both are asked again', (
+    tester,
+  ) async {
+    var answers = false;
+    var asked = 0;
+    await load(
+      tester,
+      instead: {
+        for (final source in [termsSource, academicDaysSource])
+          '${source.uri}': () {
+            asked++;
+            if (!answers) return http.Response('', 503);
+            return http.Response.bytes(
+              utf8.encode(source == termsSource ? termsPage() : academicPage()),
+              200,
+            );
+          },
+      },
+    );
+    await show(tester, AcademicDatesPage(store: store));
+    expect(find.textContaining('Couldn’t load'), findsOneWidget);
+    expect(find.text('2nd quarter'), findsNothing);
+
+    answers = true;
+    asked = 0;
+    await tester.tap(find.text('Try again'));
+    // A page is read off the main thread, which takes real time.
+    for (var i = 0; i < 100; i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 50)),
+      );
+      await tester.pump(const Duration(milliseconds: 50));
+      if (find.text('Good Friday').evaluate().isNotEmpty) break;
+    }
+    await tester.pumpAndSettle();
+    expect(asked, 2);
+    expect(find.textContaining('Couldn’t load'), findsNothing);
+    expect(find.text('Good Friday'), findsOneWidget);
   });
 
   testWidgets('a closed service point gives no hours', (tester) async {

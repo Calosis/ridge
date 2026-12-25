@@ -21,6 +21,7 @@ import 'computer_labs_page.dart';
 import 'event_line.dart';
 import 'library_hours_page.dart';
 import 'wellness_page.dart';
+import 'year_chapter_card.dart';
 
 /// "What's on": the libraries today, the next events, and where the academic
 /// year is. Each part opens a page with all of it.
@@ -248,8 +249,7 @@ class _Dates extends StatelessWidget {
               ),
               if (year == null && (terms is LiveWaiting || days is LiveWaiting))
                 const RidgeLoadingCards(),
-              if (year != null)
-                AcademicYearCard(year: year, now: now, onTap: open),
+              if (year != null) YearNowCard(year: year, now: now, onTap: open),
               if (year == null) LiveMissingNote(live.terms, what: 'Term dates'),
               LiveSourceLine(live.terms),
               if (terms is! LiveCopy) LiveSourceLine(live.academicDays),

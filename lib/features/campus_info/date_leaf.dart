@@ -11,17 +11,29 @@ class DateLeaf extends StatelessWidget {
     super.key,
     this.isToday = false,
     this.isOver = false,
-    this.lifted = false,
+    this.plain = false,
+    this.words,
   });
 
   final DateTime day;
   final bool isToday;
   final bool isOver;
 
-  /// On a line that is highlighted itself.
-  final bool lifted;
+  /// Without the leaf, except for today's: in a long list, where the days read
+  /// as one column.
+  final bool plain;
+
+  /// Under the number, when a heading above has the month: the weekday.
+  final String? words;
 
   static const width = 46.0;
+  static const _largest = 1.4;
+
+  /// The width at the size of the text here, to leave its place empty.
+  static double widthIn(BuildContext context) =>
+      MediaQuery.textScalerOf(context)
+          .clamp(maxScaleFactor: _largest)
+          .scale(width);
 
   @override
   Widget build(BuildContext context) {
@@ -32,7 +44,7 @@ class DateLeaf extends StatelessWidget {
         ? c.ink2
         : c.ink;
     return MediaQuery.withClampedTextScaling(
-      maxScaleFactor: 1.4,
+      maxScaleFactor: _largest,
       child: Builder(
         builder: (context) => Container(
           width: MediaQuery.textScalerOf(context).scale(width),
@@ -40,8 +52,8 @@ class DateLeaf extends StatelessWidget {
           decoration: ShapeDecoration(
             color: isToday
                 ? c.sun
-                : lifted
-                ? c.surface
+                : plain
+                ? Colors.transparent
                 : c.neutralFill,
             shape: ridgeShape(RidgeRadius.tile),
           ),
@@ -53,7 +65,8 @@ class DateLeaf extends StatelessWidget {
                 style: context.type.figure(21).copyWith(color: ink),
               ),
               Text(
-                campusMonths[day.month - 1].substring(0, 3),
+                words ?? campusMonths[day.month - 1].substring(0, 3),
+                maxLines: 1,
                 style: context.type.micro.copyWith(
                   color: isToday ? c.onSun : c.ink2,
                 ),

@@ -4,11 +4,12 @@ import 'package:material_ui/material_ui.dart';
 
 import '../art_cache.dart';
 import 'date_posters.dart';
+import 'holiday_posters.dart';
 import 'outdoor_posters.dart';
 import 'poster_scene.dart';
 import 'room_posters.dart';
 
-export 'poster_scene.dart' show Poster, PosterKind;
+export 'poster_scene.dart' show Poster, PosterKind, posterHeight;
 
 /// One poster at the height it is given, however wide.
 class PosterPainter extends CustomPainter {
@@ -23,13 +24,18 @@ class PosterPainter extends CustomPainter {
       ? const Color(0xFF10253F)
       : const Color(0xFFFFFAEE);
 
-  /// By their look and width: the same picture serves every day of it.
-  static final _cache = <(Object, double), ui.Picture>{};
+  /// By their look and width: the same picture serves every day of it. Enough
+  /// for the posters on a page and those of the page before.
+  static final _cache = PictureCache<(Object, double)>(32);
 
   static PosterScene _scene(Poster poster, {required bool dark}) =>
       switch (poster.kind) {
         PosterKind.festive => FestivePoster(poster, dark: dark),
         PosterKind.newYear => NewYearPoster(poster, dark: dark),
+        PosterKind.flag => FlagPoster(poster, dark: dark),
+        PosterKind.tools => ToolsPoster(poster, dark: dark),
+        PosterKind.picnic => PicnicPoster(poster, dark: dark),
+        PosterKind.braai => BraaiPoster(poster, dark: dark),
         PosterKind.holiday => HolidayPoster(poster, dark: dark),
         PosterKind.talk => TalkPoster(poster, dark: dark),
         PosterKind.course => switch (poster.variant) {
@@ -51,21 +57,10 @@ class PosterPainter extends CustomPainter {
               : BayPoster(poster, dark: dark),
       };
 
-  /// The posters on a page, and those of the page before.
-  static const _kept = 32;
-
-  /// Painted at the first look and then only moved around.
-  ui.Picture _picture(double width) {
-    final key = (poster.look(dark: dark), width);
-    final picture =
-        _cache.remove(key) ??
-        recordPicture((canvas) {
-          _scene(poster, dark: dark).paint(canvas, width, width * .68);
-        });
-    _cache[key] = picture;
-    if (_cache.length > _kept) _cache.remove(_cache.keys.first)!.dispose();
-    return picture;
-  }
+  ui.Picture _picture(double width) => _cache.of((
+    poster.look(dark: dark),
+    width,
+  ), (canvas) => _scene(poster, dark: dark).paint(canvas, width, width * .68));
 
   @override
   void paint(Canvas canvas, Size size) {

@@ -5,6 +5,7 @@ import '../../data/campus_info/campus_words.dart';
 import '../../data/campus_info/library_hours.dart';
 import '../../data/campus_info/published_text.dart';
 import '../../data/campus_info/usual_hours.dart';
+import '../../data/campus_info/year_way.dart';
 import '../../data/freshness.dart';
 import '../../data/live/live.dart';
 import '../../data/portal/student_models.dart' show uctTime;
@@ -153,62 +154,6 @@ T? _lasting<T extends Object>(LiveFeed<T> feed, DateTime now) =>
     };
 
 DateTime _day(DateTime time) => DateTime.utc(time.year, time.month, time.day);
-
-/// The days between here and the next big date of the academic year.
-class YearWay {
-  const YearWay({required this.until, this.first, this.stops = const []});
-
-  static YearWay? of(AcademicYear year, DateTime now) {
-    final season = year.seasonOn(now);
-    final after = year.after(now).toList();
-    const big = {
-      AcademicKind.quarter,
-      AcademicKind.vacation,
-      AcademicKind.registration,
-      AcademicKind.exams,
-      AcademicKind.supplementary,
-    };
-    final until = season?.kind == AcademicKind.vacation
-        // What a vacation is counted towards, whatever else is in between.
-        ? after
-                  .where((date) => date.kind == AcademicKind.quarter)
-                  .firstOrNull ??
-              after.firstOrNull
-        : after.where((date) => big.contains(date.kind)).firstOrNull ??
-              after.firstOrNull;
-    if (until == null) return null;
-
-    final stops = <AcademicDate>[];
-    for (final date in after) {
-      if (!date.first.isBefore(until.first)) break;
-      if (date.kind != AcademicKind.holiday) stops.add(date);
-    }
-    return YearWay(until: until, first: season?.first, stops: stops);
-  }
-
-  /// The first day of the quarter during a vacation, otherwise the next part
-  /// of the year.
-  final AcademicDate until;
-
-  /// When the part of the year that leads there began.
-  final DateTime? first;
-
-  /// What is on the way, such as registration. Public holidays have their own
-  /// place on the page.
-  final List<AcademicDate> stops;
-
-  int days(DateTime now) => daysFrom(now, until.first);
-
-  /// How much of the way is behind [time], from 0 to 1. Null when nobody knows
-  /// where it began.
-  double? gone(DateTime time) => switch (first) {
-    null => null,
-    final first => switch (until.first.difference(first).inMinutes) {
-      <= 0 => 1,
-      final way => (time.difference(first).inMinutes / way).clamp(0, 1),
-    },
-  };
-}
 
 /// The gym's printed hours for a day like today. They are usual hours: nobody
 /// has promised today, so nothing says "open now".

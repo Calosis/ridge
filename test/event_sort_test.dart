@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ridge/data/campus_info/campus_events.dart';
 import 'package:ridge/data/campus_info/event_sort.dart';
+import 'package:ridge/features/campus_info/event_pictures.dart';
 import 'package:ridge/features/today/coming_kind.dart';
 import 'package:ridge/features/today/today_facts.dart';
 import 'package:ridge/ui/landscape/posters/poster_painter.dart';
@@ -167,7 +168,9 @@ void main() {
       (holiday('Christmas Day'), PosterKind.festive),
       (holiday('Day of Goodwill'), PosterKind.festive),
       (holiday('New Year’s Day'), PosterKind.newYear),
-      (holiday('Heritage Day'), PosterKind.holiday),
+      (holiday('Heritage Day'), PosterKind.braai),
+      (holiday('Day of Reconciliation'), PosterKind.holiday),
+      (holiday('A new public holiday'), PosterKind.holiday),
       (own('Drawing', isExam: true), PosterKind.exam),
       (own('Test 1'), PosterKind.test),
       (own('Call home'), PosterKind.plain),

@@ -26,6 +26,22 @@ class ArtCache<K, A extends LandscapeArt> {
   }
 }
 
+/// Single pictures. Each is recorded when it is first looked at, and from then
+/// on only moved around.
+class PictureCache<K> {
+  PictureCache(this.size);
+
+  final int size;
+  final _recent = <K, ui.Picture>{};
+
+  ui.Picture of(K key, void Function(ui.Canvas canvas) paint) {
+    final picture = _recent.remove(key) ?? recordPicture(paint);
+    _recent[key] = picture;
+    if (_recent.length > size) _recent.remove(_recent.keys.first)!.dispose();
+    return picture;
+  }
+}
+
 ui.Picture recordPicture(void Function(ui.Canvas canvas) paint) {
   final recorder = ui.PictureRecorder();
   paint(ui.Canvas(recorder));

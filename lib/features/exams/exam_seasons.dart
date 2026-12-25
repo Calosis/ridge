@@ -3,7 +3,6 @@ import 'package:phosphor_icons/phosphor_icons.dart';
 
 import '../../app/campus_store.dart';
 import '../../core/campus_clock.dart';
-import '../../data/campus_info/academic_dates.dart';
 import '../../data/campus_info/campus_sources.dart';
 import '../../data/campus_info/campus_words.dart';
 import '../../data/exams/exam_outlook.dart';
@@ -18,7 +17,6 @@ import '../../ui/ridge_components.dart';
 import '../../ui/ridge_navigation.dart';
 import '../../ui/ridge_skeleton.dart';
 import '../campus_info/academic_dates_page.dart';
-import '../campus_info/year_ribbon.dart' show academicColor;
 import '../schedule/schedule_agenda.dart' show dateOnly;
 import 'exam_dates.dart';
 import 'exam_reminder_switch.dart';
@@ -434,7 +432,7 @@ class _OnThread extends StatelessWidget {
               thread: c.line,
               ink: c.ink3,
               sun: c.sun,
-              exams: academicColor(context, AcademicKind.exams),
+              exams: c.paint(RidgeHue.disa).solid,
               ground: c.surface,
             ),
       child: Padding(padding: const EdgeInsets.only(left: 30), child: child),

@@ -3,6 +3,7 @@ import 'dart:ui' as ui;
 
 import 'package:material_ui/material_ui.dart';
 
+import '../art_cache.dart';
 import '../scene_light.dart';
 import 'poster_scene.dart';
 
@@ -338,14 +339,22 @@ class FairPoster extends PosterScene {
 /// An exam: the great hall in the morning, one desk for each. The clock is
 /// only there when UCT has published the hour.
 class ExamPoster extends PosterScene {
-  const ExamPoster(super.poster, {required super.dark});
+  const ExamPoster(super.poster, {required super.dark, this.outdoors});
+
+  /// What is behind the windows, instead of a clear morning.
+  final SceneLight? outdoors;
 
   @override
   bool get light => true;
 
+  Color get _wall => dark ? const Color(0xFF2F5A52) : const Color(0xFFCBDFD0);
+
+  /// The wall at its top, to paint on above it.
+  Color get above => wallTop(_wall);
+
   @override
   void paint(Canvas c, double w, double m) {
-    wall(c, w, dark ? const Color(0xFF2F5A52) : const Color(0xFFCBDFD0));
+    wall(c, w, _wall);
     const foot = 101.0;
     c
       ..drawRect(
@@ -409,7 +418,9 @@ class ExamPoster extends PosterScene {
           ..shader = ui.Gradient.linear(
             const Offset(0, 36),
             const Offset(0, 88),
-            dark
+            outdoors != null
+                ? [outdoors!.sky.mid, outdoors!.sky.bottom]
+                : dark
                 ? const [Color(0xFF6E8FB4), Color(0xFFE6B48C)]
                 : const [Color(0xFF9CCBE6), Color(0xFFFFEFCB)],
           ),
@@ -436,12 +447,73 @@ class ExamPoster extends PosterScene {
           Offset(x, foot),
           Offset(x - 34, posterHeight),
           [
-            const Color(0xFFFFF3D0).withValues(alpha: dark ? .2 : .5),
+            const Color(0xFFFFF3D0).withValues(
+              alpha: (dark ? .2 : .5) * (1 - (outdoors?.lamps ?? 0)),
+            ),
             const Color(0xFFFFF3D0).withValues(alpha: 0),
           ],
         ),
     );
   }
+}
+
+/// The hall of [ExamPoster] as the head of a page, at this minute: the sky of
+/// now behind its windows, and a clock that is right.
+class ExamHallPainter extends CustomPainter {
+  const ExamHallPainter({
+    required this.now,
+    required this.outdoors,
+    required this.dark,
+    required this.scale,
+    required this.clock,
+  });
+
+  final DateTime now;
+  final SceneLight outdoors;
+  final bool dark;
+
+  /// How large the hall is painted. The wall goes on over it.
+  final double scale;
+
+  /// Where the clock hangs, from the upper right corner.
+  final Offset clock;
+
+  static final _hall = PictureCache<(SceneLight, bool, double, Size)>(2);
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (size.isEmpty) return;
+    final poster = Poster(PosterKind.exam, at: now, timed: true);
+    final scene = ExamPoster(
+      Poster(PosterKind.exam, at: now),
+      dark: dark,
+      outdoors: outdoors,
+    );
+    canvas
+      ..clipRect(Offset.zero & size)
+      ..drawColor(scene.above, BlendMode.src)
+      ..drawPicture(
+        _hall.of((outdoors, dark, scale, size), (c) {
+          final w = size.width / scale;
+          c
+            ..translate(0, size.height - posterHeight * scale)
+            ..scale(scale);
+          scene.paint(c, w, w * .68);
+        }),
+      );
+    ExamPoster(
+      poster,
+      dark: dark,
+    )._clock(canvas, Offset(size.width - clock.dx, clock.dy), 28);
+  }
+
+  @override
+  bool shouldRepaint(ExamHallPainter old) =>
+      old.now != now ||
+      old.outdoors != outdoors ||
+      old.dark != dark ||
+      old.scale != scale ||
+      old.clock != clock;
 }
 
 /// What stands in every room where something is written.

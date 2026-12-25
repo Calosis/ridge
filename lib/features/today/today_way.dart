@@ -3,25 +3,10 @@ import 'dart:ui' as ui;
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/campus_clock.dart' show campusMonths;
-import '../../data/campus_info/academic_dates.dart';
 import '../../theme/ridge_theme.dart';
 import '../../ui/landscape/mountain_relief.dart';
 import '../../ui/ridge_components.dart';
 import 'tiles/tile_frame.dart';
-
-/// "until lectures start": what [date] means to somebody who is waiting.
-String wayWords(AcademicDate date) => switch (date.kind) {
-  AcademicKind.quarter => 'until lectures start',
-  AcademicKind.vacation => 'until the vacation',
-  AcademicKind.registration => 'until registration',
-  AcademicKind.lecturesEnd => 'until lectures end',
-  AcademicKind.consolidation => 'until the study days',
-  AcademicKind.exams => 'until exams start',
-  AcademicKind.supplementary => 'until supplementary exams',
-  AcademicKind.results => 'until results',
-  AcademicKind.graduation => 'until graduation',
-  AcademicKind.shortTerm || AcademicKind.holiday => 'until ${date.name}',
-};
 
 /// "25 Dec".
 String wayDate(DateTime day) =>

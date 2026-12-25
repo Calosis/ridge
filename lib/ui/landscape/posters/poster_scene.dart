@@ -14,7 +14,13 @@ enum PosterKind {
   festive,
   newYear,
 
-  /// Any other public holiday.
+  /// Freedom Day, Workers' Day, Family Day and Heritage Day.
+  flag,
+  tools,
+  picnic,
+  braai,
+
+  /// The other public holidays.
   holiday,
   talk,
   course,
@@ -152,13 +158,16 @@ abstract class PosterScene {
           ..color = Colors.white.withValues(alpha: strength),
       );
 
+  Color wallTop(Color color) =>
+      own(mixed(color, Colors.black, light && !dark ? 0 : .14));
+
   /// A wall, a little darker towards the top.
   void wall(Canvas c, double w, Color color, [double to = posterHeight]) =>
       c.drawRect(
         Rect.fromLTRB(0, 0, w, to),
         Paint()
           ..shader = ui.Gradient.linear(Offset.zero, Offset(0, to), [
-            own(mixed(color, Colors.black, light && !dark ? 0 : .14)),
+            wallTop(color),
             own(mixed(color, Colors.white, .06)),
           ]),
       );

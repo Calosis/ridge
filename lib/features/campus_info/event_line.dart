@@ -6,8 +6,12 @@ import '../../data/campus_info/campus_events.dart';
 import '../../data/campus_info/campus_words.dart';
 import '../../data/portal/student_models.dart' show clockTime;
 import '../../theme/ridge_theme.dart';
+import '../../ui/landscape/posters/poster_painter.dart';
 import '../../ui/ridge_components.dart';
 import 'campus_event_page.dart';
+import 'date_leaf.dart';
+import 'event_pictures.dart';
+import 'poster_piece.dart';
 
 /// "until Friday 9 April" for what is on all that time, and "repeats until
 /// December" for a series. Null when UCT has not said what its last day means.
@@ -78,48 +82,8 @@ class EventDate extends StatelessWidget {
   }
 }
 
-/// A leaf of a wall calendar. Today's has the sun on it.
-class _Leaf extends StatelessWidget {
-  const _Leaf(this.day, {required this.words, required this.isToday});
-
-  static const width = 50.0;
-
-  final DateTime day;
-
-  /// Under the number: the weekday, or the month.
-  final String words;
-  final bool isToday;
-
-  @override
-  Widget build(BuildContext context) {
-    final c = context.rc;
-    final paint = c.paint(RidgeHue.protea);
-    final color = isToday ? c.onSun : paint.tone;
-    return Container(
-      padding: const EdgeInsets.fromLTRB(2, 5, 2, 6),
-      decoration: ShapeDecoration(
-        color: isToday ? c.sun : paint.wash,
-        shape: ridgeShape(RidgeRadius.tile),
-      ),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Text(
-            '${day.day}',
-            style: context.type.figure(22).copyWith(color: color),
-          ),
-          Text(
-            words,
-            maxLines: 1,
-            style: context.type.micro.copyWith(color: color),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-/// Events on one surface. A day has one leaf, however much is on.
+/// Events on one surface, in the lines of the academic year. A day stands there
+/// once, however much is on.
 class EventLines extends StatelessWidget {
   const EventLines({
     super.key,
@@ -143,29 +107,25 @@ class EventLines extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final selected = RidgeListDetail.selected(context);
-    final indent =
-        RidgeSpace.l +
-        MediaQuery.textScalerOf(context).scale(_Leaf.width) +
-        RidgeSpace.m;
+    final variants = posterVariants([
+      for (final event in events)
+        (kind: eventPoster(event), title: event.title),
+    ]);
     DateTime? above;
     final lines = <Widget>[];
-    for (final event in events) {
+    for (final (i, event) in events.indexed) {
       final day = running ? event.last : event.first;
       final again = day == above;
       above = day;
-      if (lines.isNotEmpty) {
-        lines.add(
-          Divider(
-            height: 1,
-            indent: again ? indent : RidgeSpace.l,
-            endIndent: RidgeSpace.l,
-            color: context.rc.line.withValues(alpha: .7),
-          ),
-        );
-      }
       lines.add(
         _EventLine(
           event: event,
+          poster: Poster(
+            eventPoster(event),
+            at: event.start ?? event.first,
+            timed: event.start != null,
+            variant: variants[i],
+          ),
           now: now,
           month: month,
           running: running,
@@ -180,7 +140,7 @@ class EventLines extends StatelessWidget {
       );
     }
     return RidgeCard(
-      padding: const EdgeInsets.symmetric(vertical: RidgeSpace.xs),
+      padding: const EdgeInsets.symmetric(vertical: RidgeSpace.s),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: lines,
@@ -193,6 +153,7 @@ class EventLines extends StatelessWidget {
 class _EventLine extends StatelessWidget {
   const _EventLine({
     required this.event,
+    required this.poster,
     required this.now,
     required this.onTap,
     required this.selected,
@@ -202,6 +163,7 @@ class _EventLine extends StatelessWidget {
   });
 
   final CampusEvent event;
+  final Poster poster;
   final DateTime now;
   final VoidCallback onTap;
   final bool selected;
@@ -239,7 +201,7 @@ class _EventLine extends StatelessWidget {
           margin: const EdgeInsets.symmetric(horizontal: RidgeSpace.xs),
           padding: const EdgeInsets.symmetric(
             horizontal: RidgeSpace.m,
-            vertical: 11,
+            vertical: 7,
           ),
           decoration: ShapeDecoration(
             color: c.neutralFill.withValues(
@@ -249,16 +211,15 @@ class _EventLine extends StatelessWidget {
           ),
           child: Row(
             children: [
-              SizedBox(
-                width: MediaQuery.textScalerOf(context).scale(_Leaf.width),
-                child: dated
-                    ? _Leaf(
-                        day,
-                        words: name.substring(0, 3),
-                        isToday: daysFrom(now, day) == 0,
-                      )
-                    : null,
-              ),
+              if (dated)
+                DateLeaf(
+                  day,
+                  words: name.substring(0, 3),
+                  isToday: daysFrom(now, day) == 0,
+                  plain: true,
+                )
+              else
+                SizedBox(width: DateLeaf.widthIn(context)),
               const SizedBox(width: RidgeSpace.m),
               Expanded(
                 child: Column(
@@ -269,6 +230,7 @@ class _EventLine extends StatelessWidget {
                   ],
                 ),
               ),
+              if (PosterPiece.fits(context)) PosterPiece(poster),
             ],
           ),
         ),

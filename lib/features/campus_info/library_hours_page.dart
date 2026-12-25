@@ -16,6 +16,7 @@ import '../../ui/ridge_refresh.dart';
 import '../../ui/ridge_skeleton.dart';
 import '../services/service_navigation.dart';
 import 'opening_hours.dart';
+import 'pinned_chips.dart';
 import 'reading_room.dart';
 
 /// Which library is open, until when, and if none is, which opens next. Each
@@ -114,20 +115,10 @@ class _AllLibrariesState extends State<_AllLibraries> {
                   open: answer?.isOpen ?? false,
                 ),
                 if (days.length > 1)
-                  SliverPersistentHeader(
-                    pinned: true,
-                    delegate: _DayBar(
-                      days: days,
-                      day: day,
-                      now: now,
-                      gutters: ridgeGutters(context),
-                      canvas: context.rc.canvas,
-                      height:
-                          60 +
-                          (MediaQuery.textScalerOf(context).scale(16) - 16) *
-                              1.5,
-                      onChanged: (days) => setState(() => _chosen = days.first),
-                    ),
+                  PinnedChips<LibraryDays>(
+                    value: day,
+                    values: {for (final days in days) days: days.label(now)},
+                    onChanged: (days) => setState(() => _chosen = days.first),
                   ),
                 SliverPadding(
                   padding: ridgeGutters(context),
@@ -163,53 +154,6 @@ class _AllLibrariesState extends State<_AllLibraries> {
       },
     );
   }
-}
-
-/// The days stay in reach while the libraries scroll.
-class _DayBar extends SliverPersistentHeaderDelegate {
-  const _DayBar({
-    required this.days,
-    required this.day,
-    required this.now,
-    required this.gutters,
-    required this.canvas,
-    required this.height,
-    required this.onChanged,
-  });
-
-  final List<LibraryDays> days;
-  final LibraryDays? day;
-  final DateTime now;
-  final EdgeInsets gutters;
-  final Color canvas;
-  final double height;
-  final ValueChanged<LibraryDays> onChanged;
-
-  @override
-  double get minExtent => height;
-
-  @override
-  double get maxExtent => height;
-
-  @override
-  Widget build(BuildContext context, double shrink, bool overlaps) =>
-      ColoredBox(
-        color: canvas,
-        child: Align(
-          alignment: AlignmentDirectional.centerStart,
-          // From edge to edge, so that no day is cut at a margin.
-          child: RidgeChipBar<LibraryDays>(
-            value: day,
-            values: {for (final days in days) days: days.label(now)},
-            onChanged: onChanged,
-            gutter: gutters.left,
-            bleed: false,
-          ),
-        ),
-      );
-
-  @override
-  bool shouldRebuild(_DayBar old) => true;
 }
 
 /// The libraries on one day, or why there are none.

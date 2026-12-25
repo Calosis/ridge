@@ -154,6 +154,72 @@ void main() {
     });
   }
 
+  // The academic year at other moments, on the phone it was judged on.
+  for (final (name, at) in [
+    ('christmas', DateTime.utc(2026, 12, 25, 19, 40)),
+    ('night', DateTime.utc(2026, 12, 28, 22, 30)),
+    ('april', DateTime.utc(2027, 4, 14, 10, 20)),
+    ('exams', DateTime.utc(2027, 6, 3, 15)),
+    ('winter', DateTime.utc(2027, 7, 1, 12)),
+    ('spring', DateTime.utc(2027, 8, 24, 9)),
+  ]) {
+    galleryTest('the year, $name', (tester, brightness, look) async {
+      late CampusStore store;
+      await tester.runAsync(() async {
+        store = CampusStore(
+          await SharedPreferences.getInstance(),
+          live: campusInfoLive(
+            instead: {'academic-calendar': summerCalendar},
+            now: () => at.subtract(const Duration(hours: 2)),
+          ),
+        );
+        await store.live.openAcademicYear();
+      });
+      addTearDown(store.dispose);
+      Future<void> show(
+        String name, {
+        Size size = const Size(384, 832),
+        double text = 1,
+      }) async {
+        await pumpGallery(
+          tester,
+          ClockScope(
+            clock: StoppedClock(at),
+            child: AcademicDatesPage(store: store),
+          ),
+          brightness: brightness,
+          size: size,
+          textScale: text,
+        );
+        await shoot(tester, 'campus-info-dates-$name-$look');
+      }
+
+      await show(name);
+      if (name != 'christmas') return;
+      await show('$name-long', size: const Size(384, 3400));
+      await show('$name-small', size: const Size(320, 640));
+      await show('$name-large', size: const Size(384, 1600), text: 2);
+      await show('$name-side', size: const Size(832, 384));
+      await show('$name-tablet', size: const Size(1100, 1400));
+      await show(name);
+      for (final (label, picture) in const [
+        ('Exams', 'filter-exams'),
+        ('Public holidays', 'filter-holidays'),
+        ('Terms and vacations', 'filter-terms'),
+      ]) {
+        final chip = find.text(label).first;
+        await tester.ensureVisible(chip);
+        await tester.pumpAndSettle();
+        await tester.tap(chip);
+        await tester.pumpAndSettle();
+        await shoot(tester, 'campus-info-dates-$name-$picture-$look');
+      }
+      await tester.tap(find.text('Earlier dates'));
+      await tester.pumpAndSettle();
+      await shoot(tester, 'campus-info-dates-$name-earlier-$look');
+    });
+  }
+
   galleryTest('closed and unpublished days', (tester, brightness, look) async {
     await pumpGallery(tester, _at(_pages['hours']!()), brightness: brightness);
     final day = find.text('Thu 25');

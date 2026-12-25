@@ -3,6 +3,7 @@ import 'dart:ui' as ui;
 
 import 'package:material_ui/material_ui.dart';
 
+import '../campus_hall.dart';
 import '../campus_sky.dart';
 import '../paper_trees.dart';
 import '../scene_light.dart';
@@ -640,83 +641,36 @@ class TermPoster extends PosterScene {
       ..oak(m + 90, 127, 32, 9)
       ..oak(m - 118, 128, 34, 12)
       ..paint(c, outside);
-    const stone = Color(0xFFF3E6CD), shade = Color(0xFFD3BE9C);
-    // The two wings, with their creepers.
-    for (final side in const [-1.0, 1.0]) {
-      final from = m + side * 30, to = m + side * 56;
-      final wing = Rect.fromLTRB(
-        math.min(from, to),
-        91,
-        math.max(from, to),
-        127,
-      );
-      c
-        ..drawRect(wing, land(const Color(0xFFE6D3B1)))
-        ..drawRect(
-          Rect.fromLTRB(wing.left - 1.5, 87, wing.right + 1.5, 92),
-          land(const Color(0xFFB9603F)),
-        );
-      for (var i = 0; i < 6; i++) {
-        final x = wing.left + 5 + i % 3 * 8.0, y = 97.0 + i ~/ 3 * 14;
-        c.drawRect(Rect.fromLTRB(x - 2, y, x + 2, y + 7.4), _pane);
-      }
-      final ivy = Path();
-      final random = math.Random(side > 0 ? 4 : 9);
-      for (var i = 0; i < 17; i++) {
-        final far = random.nextDouble();
-        ivy.addOval(
-          Rect.fromCircle(
-            center: Offset(
-              to - side * far * 15,
-              126 - random.nextDouble() * 32 * (1 - far * .7),
+    CampusHall.house(
+      c,
+      m,
+      122,
+      land: land,
+      pane: _pane,
+      ivy: (foot, inwards) {
+        final leaves = Path();
+        final random = math.Random(inwards < 0 ? 4 : 9);
+        for (var i = 0; i < 17; i++) {
+          final far = random.nextDouble();
+          leaves.addOval(
+            Rect.fromCircle(
+              center:
+                  foot +
+                  Offset(
+                    inwards * far * 15,
+                    -random.nextDouble() * 32 * (1 - far * .7),
+                  ),
+              radius: 2.6,
             ),
-            radius: 2.6,
-          ),
-        );
-      }
-      c.drawPath(ivy, land(const Color(0xFF4E8A63)));
-    }
-    // The porch: a dark wall, six columns, the gable.
-    c
-      ..drawRect(
-        Rect.fromLTRB(m - 31, 84, m + 31, 122),
-        land(const Color(0xFF9A7F63)),
-      )
-      ..drawRect(Rect.fromLTRB(m - 4.4, 99, m + 4.4, 122), _pane);
-    for (var i = 0; i < 6; i++) {
-      final x = m - 27.5 + i * 11;
-      c
-        ..drawRect(Rect.fromLTRB(x - 2.4, 86, x + 2.4, 122), land(stone))
-        ..drawRect(Rect.fromLTRB(x + .9, 86, x + 2.4, 122), land(shade))
-        ..drawRect(Rect.fromLTRB(x - 3.4, 84, x + 3.4, 87), land(stone));
-    }
-    shape(c, [
-      Offset(m - 36, 80),
-      Offset(m, 63.6),
-      Offset(m + 36, 80),
-    ], land(shade));
-    shape(c, [
-      Offset(m - 28, 78.6),
-      Offset(m, 66.4),
-      Offset(m + 28, 78.6),
-    ], land(stone));
-    c.drawRect(Rect.fromLTRB(m - 34, 79, m + 34, 84.6), land(stone));
-    c.drawRect(Rect.fromLTRB(m - 34, 83.6, m + 34, 84.8), land(shade));
+          );
+        }
+        c.drawPath(leaves, land(const Color(0xFF4E8A63)));
+      },
+    );
     if (late) paintGlow(c, Offset(m, 106), 50, 34, lampWarm, .5);
     // The lawn, and the steps down to it.
     hill(c, w, 130, 2, const Color(0xFF5C9A66));
-    for (var i = 0; i < 7; i++) {
-      final y = 121.5 + i * 4.2, half = 35 + i * 3.4;
-      c
-        ..drawRect(
-          Rect.fromLTRB(m - half, y, m + half, y + 4.4),
-          land(const Color(0xFFCDB690)),
-        )
-        ..drawRect(
-          Rect.fromLTRB(m - half, y, m + half, y + 1.9),
-          land(const Color(0xFFF6EAD3)),
-        );
-    }
+    CampusHall.steps(c, m, 122, land: land);
   }
 
   /// Lit in the evening.

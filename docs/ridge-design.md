@@ -4,7 +4,7 @@ Ridge should feel like one place: the campus under Table Mountain, at the time o
 
 ## The idea
 
-1. **One mountain.** Table Mountain's skyline is traced from elevation data and lit by the real Cape Town sun. Home shows the whole panorama; the other tabs look at a different part of it. It appears on tab headers, the welcome screen, loading and empty states, and in the painted scenes: on Home, and in the window of the desk that asks for a sign-in. Nowhere else.
+1. **One mountain.** Table Mountain's skyline is traced from elevation data and lit by the real Cape Town sun. Home shows the whole panorama; the other tabs look at a different part of it. It appears on tab headers, the welcome screen, loading and empty states, and in the painted scenes: on Home, in the academic year, and in the window of the desk that asks for a sign-in. Nowhere else.
 2. **Paper and ink, with pigment.** Cream paper, peak-navy ink, soft cards. Colour comes in muted pigments and belongs to the student's own things: a course, a Jammie route, a pinned service. The same course has the same pigment on every screen.
 3. **Day and night swap the same two colours.** Day is navy ink on cream. Night is cream ink on the navy of the evening sky, never grey. Every screen is designed in both.
 4. **The answer first.** A student opens a screen with a question ("where is my next class?"). The answer is the biggest thing on it. Everything else is one step quieter, and settings or metadata are one tap away.
@@ -146,7 +146,7 @@ Home answers "what now?" and is a pleasure to open. It is not a second menu. The
 - **Nothing moves while somebody looks.** Tiles find their place in the first seconds. After that, or after a touch, the order stays until the page is opened again or pulled down.
 - **The countdown is a walk over the mountain.** Words, mountain and names are three zones that never touch. The sun stands at today, and the ridge behind it has had the light. Where two names would meet, the less important one goes, and its mark with it.
 - **A button says what one gets.** "Add an event or task" is the last row of the card that shows the day, or stands alone when there is no such card. "Edit Home" ends the page, and its sheet has the pins and what is on Home. Both stay on the phone.
-- **Dates come from UCT.** Exams, holidays and events are read from UCT's pages, never typed in. A series shows its next time, an exhibition how long it is on. In a list a date stands on a `DateLeaf`, and only today's is on the sun.
+- **Dates come from UCT.** Exams, holidays and events are read from UCT's pages, never typed in. A series shows its next time, an exhibition how long it is on. In a list a date stands on a `DateLeaf`, in the long lists of the academic year and of events on a `plain` one, and only today's is on the sun.
 - **On campus is painted.** Weather, libraries and the Jammie are three scenes by one hand, all under the sky of the same minute, and the answer stands on paper below. In the reading room the lamps are lit while a library is open. One library leads, on the campus chosen for the weather if one is open there, and the others follow by closing time.
 - **The bus is a picture of the published time.** It is the closer to the stop the sooner it leaves, and never says where a bus is. Without a published time it stands in the bay without lights, or the road is empty. `jammie_bus.dart` is one of UCT's own buses, measured from photographs: change it against a photograph, not from memory.
 - **A scene moves once,** when it comes into view, and then stands still. Without motion it is there at once. For a screen reader each tile is one button with the whole answer.
@@ -155,6 +155,14 @@ Home answers "what now?" and is a pleasure to open. It is not a second menu. The
 - **The date can be read on every poster.** `coming_posters_test.dart` measures each word against every pixel behind it, in both looks. A new poster goes into `PosterKind`, and with that into the test.
 - **No event pictures from UCT.** Most have words in them that break when they are cut to a tile. The event's own page shows the picture whole.
 - **Opening Home is quiet.** Saved copies come first, only what has aged is asked for, and a hidden page asks for nothing. What never loaded has no tile. Only missing classes are said, because a student would take the gap for free time.
+
+## The academic year
+
+- **The top is where the year is today.** The beach in the summer vacation, campus with red creepers in autumn, the exam hall while exams are written, all under the sky of this minute. In the calm of it stands the one answer: how many days until what, and when that is.
+- **Each quarter and vacation is a chapter** with a picture of its season. Its light belongs to the season, not to the hour. One without dates is only its picture, and the one that is on has the top of the page as its picture. So a missing month is said in the chapter itself, and what couldn't be loaded stands before all of them.
+- **Words need sky.** Name and length stand in the upper left of a banner, one line each. No tree, roof, cloud or mountain comes near them. From 105 % text on, or when a line would break, they stand on paper under the picture. `academic_dates_look_test.dart` measures them against every pixel, at every hour and in every weather.
+- **A row is recognised before it is read.** It shows a piece of the poster that the same date has on Home (`PosterPiece`), and so does the list of events. A public holiday gets its own picture only if that is true for the day and respectful. Days of remembrance have the protea.
+- The pictures are in `lib/ui/landscape/year/`, and what is shown when in `academic_pictures.dart`. A new one is recorded once, like the posters.
 
 ## Motion
 

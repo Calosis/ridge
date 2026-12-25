@@ -7,6 +7,7 @@ import 'package:ridge/data/campus_info/campus_words.dart' show shortLibraryName;
 import 'package:ridge/data/campus_info/library_hours.dart';
 import 'package:ridge/data/campus_info/open_libraries.dart' show LibrariesNow;
 import 'package:ridge/data/campus_info/usual_hours.dart';
+import 'package:ridge/data/campus_info/year_way.dart';
 import 'package:ridge/features/shuttles/jammie_notes.dart' show jammieAdvice;
 import 'package:ridge/features/today/coming_words.dart';
 import 'package:ridge/features/today/today_facts.dart';
