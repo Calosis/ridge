@@ -1,0 +1,6 @@
+{
+  "tiles": "https://tile.openstreetmap.org/{z}/{x}/{y}.png",
+  "credit": "© OpenStreetMap contributors",
+  "licence": "https://www.openstreetmap.org/copyright",
+  "report": "https://www.openstreetmap.org/fixthemap"
+}

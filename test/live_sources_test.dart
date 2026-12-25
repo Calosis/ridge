@@ -187,6 +187,8 @@ void main() {
     // Named where its forecast is shown, as its terms ask.
     'open-meteo.com',
     'github.com',
+    // Where Ridge reads which map to use.
+    'raw.githubusercontent.com',
   };
 
   test('links to official pages come from the registry', () {

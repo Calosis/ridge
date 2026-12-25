@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'dart:ui' as ui;
 
+import 'package:ridge/api/maps/map_service.dart';
 import 'package:ridge/api/portal/student_portal.dart';
 import 'package:ridge/app/campus_store.dart';
 import 'package:ridge/core/campus_clock.dart';
@@ -550,6 +551,13 @@ void main() {
         final rect = tester.getRect(credit);
         final reason = '$size $when';
         expect(credit.hitTestable(), findsOneWidget, reason: reason);
+        final report = find.text('Report a map issue').hitTestable();
+        expect(report, findsOneWidget, reason: reason);
+        expect(
+          tester.getRect(report).right,
+          lessThanOrEqualTo(size.width),
+          reason: reason,
+        );
         expect(rect.left, greaterThanOrEqualTo(12), reason: reason);
         expect(rect.right, lessThanOrEqualTo(size.width), reason: reason);
         final dock = tester.getRect(find.byType(BackdropFilter).first);
@@ -1258,7 +1266,8 @@ void main() {
         live: campusLive(asked: asked.add),
       );
       expect(find.byType(LibraryHoursLine), findsNothing);
-      expect(asked, isEmpty);
+      // The page itself looks up which map to use, and nothing else.
+      expect(asked, everyElement(mapService.uri));
       await close(tester, store);
     });
 
@@ -1289,7 +1298,8 @@ void main() {
       );
       expect(find.text('Which parking disc you need'), findsOneWidget);
       expect(find.textContaining('P4', findRichText: true), findsNothing);
-      expect(asked, isEmpty);
+      // The page itself looks up which map to use, and nothing else.
+      expect(asked, everyElement(mapService.uri));
       await close(tester, store);
     });
   });

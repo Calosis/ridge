@@ -1,19 +1,27 @@
 import 'package:flutter_map/flutter_map.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../api/maps/map_service.dart';
 import '../../theme/ridge_theme.dart';
 
-/// OpenStreetMap's tiles, redrawn in Ridge's pigments with one colour matrix.
+/// The tiles of [service], redrawn in Ridge's pigments with one colour matrix.
 ///
 /// By day white becomes paper and black becomes navy ink, at half the colour.
 /// At night lightness is exchanged, so paper turns to the indigo of the evening
 /// sky and labels to pale ink, while parks stay green and water stays blue.
 class CampusTiles extends StatefulWidget {
-  const CampusTiles({super.key, required this.onError, this.provider});
+  const CampusTiles({
+    super.key,
+    required this.onError,
+    this.service = MapService.openStreetMap,
+    this.provider,
+  });
 
   final VoidCallback onError;
 
-  /// Tiles are fetched from OpenStreetMap unless a test supplies its own.
+  final MapService service;
+
+  /// Tiles are fetched from [service] unless a test supplies its own.
   final TileProvider? provider;
 
   @override
@@ -21,13 +29,35 @@ class CampusTiles extends StatefulWidget {
 }
 
 class _CampusTilesState extends State<CampusTiles> {
+  late final _client = mapClient();
+  late final _provider =
+      widget.provider ??
+      NetworkTileProvider(
+        httpClient: _client,
+        headers: {'User-Agent': mapUserAgent},
+      );
+
   // One instance, so moving the sheet or choosing a filter never touches it.
-  late final Widget tiles = TileLayer(
-    urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+  late Widget tiles = _tiles();
+
+  Widget _tiles() => TileLayer(
+    urlTemplate: widget.service.tiles,
     userAgentPackageName: 'za.ridge',
-    tileProvider: widget.provider,
+    tileProvider: _provider,
     errorTileCallback: (_, _, _) => widget.onError(),
   );
+
+  @override
+  void didUpdateWidget(CampusTiles old) {
+    super.didUpdateWidget(old);
+    if (old.service.tiles != widget.service.tiles) tiles = _tiles();
+  }
+
+  @override
+  void dispose() {
+    if (widget.provider == null) _client.close();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) =>

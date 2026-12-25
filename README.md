@@ -71,7 +71,7 @@ You need to sign in for your classes, exams, results, fees and notices, and also
 - There is no Ridge server, and no ads or tracking. The app on your phone talks to UCT and to the services UCT uses, such as Amathuba and Outlook.
 - What Ridge saves stays on your phone. When you sign out, it removes what came from UCT. What you added yourself is hidden until you sign in again, or deleted if you ask for that.
 - If other people use your phone, you can lock Ridge with your fingerprint, your face or the phone's screen lock.
-- The map comes from OpenStreetMap and the weather from Open-Meteo. If you search for an address in the trip planner, the words you typed go to Photon, a public place search. Ridge tells none of them who you are. Directions open in Google Maps.
+- The map comes from OpenStreetMap and the weather from Open-Meteo. Which map to use stands in [a small file](config/map.json) here on GitHub, and Ridge reads it about once a day. If you search for an address in the trip planner, the words you typed go to Photon, a public place search. Ridge tells none of them who you are. Directions open in Google Maps.
 
 ## Try it
 

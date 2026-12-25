@@ -39,6 +39,7 @@ Before you add something new, follow a feature that is like it from its page to 
 
 - What changes from term to term is read from the official page while the app runs, never typed in. Add a `LiveSource`, and put it in `test/support/live_sources.dart`. A phone number or a building name may be typed in, next to a comment with the page it was checked on.
 - Use official sources only, and ask for as little as possible.
+- The map keeps to [OpenStreetMap's rules](https://operations.osmfoundation.org/policies/tiles/): the credit is always readable, Ridge says who it is, and nothing is downloaded for later or for offline use. `config/map.json` says which map every installed Ridge uses, so a change there reaches students within a day.
 - A failed request never means that there is nothing. Keep loading, empty, partial, old and failed apart.
 - A timetable is not a live position, and an estimate is called an estimate. If a file can't be read completely, show the file, not a guess.
 

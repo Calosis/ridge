@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/services.dart';
@@ -7,6 +8,7 @@ import 'package:latlong2/latlong.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:phosphor_icons/phosphor_icons.dart';
 
+import '../../api/maps/map_service.dart';
 import '../../app/campus_store.dart';
 import '../../data/campus/uct_content.dart';
 import '../../data/shuttles/shuttle_journeys.dart';
@@ -60,7 +62,7 @@ class LiveCampusPage extends StatefulWidget {
   final CampusKind? initialKind;
   final ValueChanged<int>? onMapPointerDown;
 
-  /// Replaces OpenStreetMap's servers in tests.
+  /// Replaces the map service in tests.
   final TileProvider? tileProvider;
 
   @override
@@ -101,6 +103,7 @@ class _LiveCampusPageState extends State<LiveCampusPage>
   bool availabilityFailed = false;
   bool tilesUnavailable = false;
   int tileRevision = 0;
+  late final _mapFeed = widget.store.live.feed(mapService);
 
   SubjectHeights browseHeights = (title: 0, header: 0, body: 0);
   SubjectHeights subjectHeights = (title: 0, header: 0, body: 0);
@@ -175,6 +178,7 @@ class _LiveCampusPageState extends State<LiveCampusPage>
   void initState() {
     super.initState();
     searchFocus.addListener(_searchFocused);
+    unawaited(_mapFeed.open());
     selection = widget.initialPosition;
     if (widget.initialSearch case final query?) {
       search.text = query;
@@ -1196,31 +1200,54 @@ class _LiveCampusPageState extends State<LiveCampusPage>
     );
   }
 
-  /// OpenStreetMap's credit, always readable on the map and never covered.
-  Widget _attribution(BuildContext context) => RidgePress(
-    key: const ValueKey('campus-map-attribution'),
-    onTap: () => openLink(context, 'https://www.openstreetmap.org/copyright'),
-    child: Padding(
+  /// The map service that Ridge uses at the moment. OpenStreetMap, unless
+  /// Ridge's own page says otherwise.
+  Widget _withMap(Widget Function(MapService service) build) =>
+      ValueListenableBuilder(
+        valueListenable: _mapFeed,
+        builder: (context, state, _) =>
+            build(state.valueOrNull ?? MapService.openStreetMap),
+      );
+
+  /// Who made the map, always readable and never covered, and next to it the
+  /// way to tell them that something on it is wrong.
+  Widget _attribution(BuildContext context) => _withMap((service) {
+    Widget link(String key, String text, String address, {Color? color}) =>
+        RidgePress(
+          key: ValueKey(key),
+          onTap: () => openLink(context, address),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+            child: Text(text, style: context.type.micro.copyWith(color: color)),
+          ),
+        );
+
+    return Padding(
       padding: const EdgeInsets.only(top: RidgeSpace.s, bottom: 7),
       child: DecoratedBox(
         decoration: ShapeDecoration(
-          color: context.rc.canvas.withValues(alpha: .84),
+          color: context.rc.canvas.withValues(alpha: .94),
           shape: ridgeShape(RidgeRadius.tag),
         ),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-          // Always readable, never so large that it hides the map.
-          child: MediaQuery.withClampedTextScaling(
-            maxScaleFactor: 1.3,
-            child: Text(
-              '© OpenStreetMap contributors',
-              style: context.type.micro,
-            ),
+        // Always readable, never so large that it hides the map.
+        child: MediaQuery.withClampedTextScaling(
+          maxScaleFactor: 1.3,
+          child: Wrap(
+            children: [
+              link('campus-map-attribution', service.credit, service.licence),
+              if (service.report case final report?)
+                link(
+                  'campus-map-report',
+                  'Report a map issue',
+                  report,
+                  color: context.rc.link,
+                ),
+            ],
           ),
         ),
       ),
-    ),
-  );
+    );
+  });
 
   Widget _content(BuildContext context) {
     final bottom =
@@ -1333,17 +1360,20 @@ class _LiveCampusPageState extends State<LiveCampusPage>
         backgroundColor: context.rc.canvas,
       ),
       children: [
-        CampusTiles(
-          key: ValueKey(tileRevision),
-          provider: widget.tileProvider,
-          onError: () {
-            if (tilesUnavailable) return;
-            WidgetsBinding.instance.addPostFrameCallback((_) {
-              if (mounted && !tilesUnavailable) {
-                setState(() => tilesUnavailable = true);
-              }
-            });
-          },
+        _withMap(
+          (service) => CampusTiles(
+            key: ValueKey(tileRevision),
+            service: service,
+            provider: widget.tileProvider,
+            onError: () {
+              if (tilesUnavailable) return;
+              WidgetsBinding.instance.addPostFrameCallback((_) {
+                if (mounted && !tilesUnavailable) {
+                  setState(() => tilesUnavailable = true);
+                }
+              });
+            },
+          ),
         ),
         if (shuttlePins.isNotEmpty)
           CampusStopLayer(

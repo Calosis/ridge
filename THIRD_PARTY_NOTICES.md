@@ -16,7 +16,7 @@ The [MIT licence](LICENSE) covers Ridge's own code, texts and drawings. Everythi
 
 | What | Whose it is and the terms |
 | --- | --- |
-| The map | © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), under the [Open Database License](https://opendatacommons.org/licenses/odbl/1-0/). The pictures of the map come from OpenStreetMap's own servers, which have a [usage policy](https://operations.osmfoundation.org/policies/tiles/). If you publish an app of your own, read it first. |
+| The map | © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), under the [Open Database License](https://opendatacommons.org/licenses/odbl/1-0/). The pictures of the map come from OpenStreetMap's own servers, which have a [usage policy](https://operations.osmfoundation.org/policies/tiles/). Ridge keeps to it. If you publish an app of your own, read it first, and give your app its own name in `lib/api/maps/map_service.dart`. |
 | Address search in the trip planner | [Photon](https://photon.komoot.io/), run by komoot, with data from OpenStreetMap. |
 | The weather | [Open-Meteo](https://open-meteo.com/), under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Its free service is for [non-commercial use](https://open-meteo.com/en/terms) only, so an app that earns money needs a plan of its own. Ridge puts the forecast into its own words. |
 

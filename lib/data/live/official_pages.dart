@@ -185,6 +185,12 @@ enum OfficialPage {
   publicHolidays(
     'https://www.gov.za/about-sa/public-holidays',
     'South African Government',
+  ),
+
+  // Ridge itself
+  ridgeMap(
+    'https://github.com/Calosis/ridge/blob/master/config/map.json',
+    'Ridge',
   );
 
   const OfficialPage(this.address, this.publisher);

@@ -1,3 +1,4 @@
+import 'package:ridge/api/maps/map_service.dart';
 import 'package:ridge/data/campus/building_source.dart';
 import 'package:ridge/data/campus_info/campus_sources.dart';
 import 'package:ridge/data/exams/exam_release.dart';
@@ -17,4 +18,5 @@ const allLiveSources = <LiveSource<Object>>[
   buildingDirectory,
   publicHolidays,
   jammieAdvice,
+  mapService,
 ];
