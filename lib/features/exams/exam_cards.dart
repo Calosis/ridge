@@ -23,6 +23,7 @@ class ExamCard extends StatelessWidget {
     this.dated = true,
     this.named = true,
     this.staged = true,
+    this.roomy = false,
     this.onTap,
   });
 
@@ -41,6 +42,9 @@ class ExamCard extends StatelessWidget {
   /// Says "Provisional" while UCT does. Off where the page says it once for
   /// all of them.
   final bool staged;
+
+  /// See [RidgeClassCard.roomy].
+  final bool roomy;
 
   /// Opens the exam's details when omitted.
   final VoidCallback? onTap;
@@ -66,6 +70,7 @@ class ExamCard extends StatelessWidget {
       mark: event.courseCode.isEmpty ? null : RidgeCourseMark(event.courseCode),
       venue: info.venue,
       venueFallback: 'No venue listed',
+      roomy: roomy,
       onVenue: campus == null
           ? null
           : () => findVenue(context, campus, info.venue),

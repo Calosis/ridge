@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:http/http.dart' as http;
 
 import 'field_log.dart';
+import 'reach.dart';
 import 'reading.dart';
 import 'request_log.dart';
 
@@ -53,10 +54,12 @@ Future<http.Response> sendBufferedRequest(
         (response) {
           logRequest(method, uri, started.elapsed, '${response.statusCode}');
           logFields(uri, response);
+          Reach.instance.answered(uri.host, response.statusCode);
           return response;
         },
         onError: (Object error, StackTrace stack) {
           logRequest(method, uri, started.elapsed, '$error');
+          Reach.instance.failed(uri.host, error);
           Error.throwWithStackTrace(error, stack);
         },
       );

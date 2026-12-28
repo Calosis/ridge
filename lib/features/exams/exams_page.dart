@@ -11,6 +11,7 @@ import '../../theme/ridge_theme.dart';
 import '../../ui/ridge_components.dart';
 import '../../ui/ridge_skeleton.dart';
 import '../schedule/schedule_agenda.dart';
+import 'day/exam_day_row.dart';
 import 'exam_agreement_card.dart';
 import 'exam_seasons.dart';
 import 'exam_stage.dart';
@@ -101,6 +102,13 @@ class ExamsPage extends StatelessWidget {
                       store: store,
                       note: changeWords(sync.changesOf(next), now),
                     ),
+                    if (store case final store?)
+                      Padding(
+                        padding: const EdgeInsets.only(top: RidgeSpace.m),
+                        child: RidgeGroup(
+                          children: [ExamDayRow(store: store, exam: next)],
+                        ),
+                      ),
                   ],
                 ),
                 Column(
@@ -309,7 +317,7 @@ class _PastExamsState extends State<_PastExams>
   }
 }
 
-class _TicketSkeleton extends StatelessWidget {
+class _TicketSkeleton extends StatelessWidget implements RidgeStandIn {
   const _TicketSkeleton();
 
   @override

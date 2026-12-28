@@ -148,6 +148,12 @@ enum OfficialPage {
   ),
   itFrontOffice('https://icts.uct.ac.za/support/icts-front-office', 'UCT ICTS'),
   itServiceDesk('https://icts.uct.ac.za/support/it-service-desk', 'UCT ICTS'),
+  itStatus('https://icts.uct.ac.za/service-status', 'UCT ICTS'),
+  itNews('https://icts.uct.ac.za/news-archive', 'UCT ICTS'),
+  itMaintenance(
+    'https://icts.uct.ac.za/about-icts/scheduled-icts-maintenance-slots',
+    'UCT ICTS',
+  ),
   studentRecordsAnswers(
     'https://uct.ac.za/students/current-students-student-records/student-records-office-faq',
     'UCT Student Records Office',
@@ -179,6 +185,47 @@ enum OfficialPage {
   foodProgramme(
     'https://uct.ac.za/students/support/food-programme',
     'UCT Student Affairs',
+  ),
+
+  // The start of the year
+  registration('https://uct.ac.za/students/registration', _uct),
+  registrationCommerce(
+    'https://uct.ac.za/students/faculty-commerce-registration',
+    'Faculty of Commerce',
+  ),
+  registrationEngineering(
+    'https://uct.ac.za/students/faculty-engineering-built-environment-registration',
+    'Faculty of EBE',
+  ),
+  registrationHealth(
+    'https://uct.ac.za/students/faculty-health-sciences-registration',
+    'Faculty of Health Sciences',
+  ),
+  registrationHumanities(
+    'https://uct.ac.za/students/faculty-humanities-registration',
+    'Faculty of Humanities',
+  ),
+  registrationLaw(
+    'https://uct.ac.za/students/faculty-law-registration',
+    'Faculty of Law',
+  ),
+  registrationScience(
+    'https://uct.ac.za/students/faculty-science-registration',
+    'Faculty of Science',
+  ),
+  studentsOnline('https://studentsonline.uct.ac.za/', _uct),
+  orientation('https://uct.ac.za/students/orientation', _uct),
+  orientationProgrammes(
+    'https://uct.ac.za/dsa/student-orientation/orientation-programmes',
+    'UCT Student Affairs',
+  ),
+  preRegistration(
+    'https://uct.ac.za/international/pre-registration',
+    'UCT International Office',
+  ),
+  newStudentChecklist(
+    'https://icts.uct.ac.za/services-student-computing/setting-your-it-uct-students',
+    'UCT ICTS',
   ),
 
   // Government

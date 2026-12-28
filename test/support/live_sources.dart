@@ -5,6 +5,8 @@ import 'package:ridge/data/exams/exam_release.dart';
 import 'package:ridge/data/clubs/club_sources.dart';
 import 'package:ridge/data/live/live.dart';
 import 'package:ridge/data/practical/practical_sources.dart';
+import 'package:ridge/data/status/status_sources.dart';
+import 'package:ridge/data/start/start_sources.dart';
 import 'package:ridge/features/shuttles/jammie_notes.dart';
 
 /// Every source Ridge reads, for the checks that go over all of them. A new
@@ -15,6 +17,8 @@ const allLiveSources = <LiveSource<Object>>[
   ...practicalSources,
   ...clubSources,
   ...examSources,
+  ...startSources,
+  ...statusSources,
   buildingDirectory,
   publicHolidays,
   jammieAdvice,

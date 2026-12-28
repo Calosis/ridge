@@ -6,6 +6,7 @@ import 'package:html/parser.dart' as html_parser;
 import '../campus_info/published_text.dart';
 import '../freshness.dart';
 import '../live/live.dart';
+import 'exam_rules.dart';
 
 /// What UCT says about when its exam timetables come out: the notice on its
 /// exam site, and the weeks its exam policy manual names. Neither page knows
@@ -75,22 +76,23 @@ const examNoticeSource = LiveSource<ExamNotice>(
   goodFor: GoodFor.days,
 );
 
-/// Only read while UCT has announced no date. Unpacked the page is 4.7 MB, of
-/// which Ridge keeps a dozen lines.
-const examWeeksSource = LiveSource<ExamWeeks>(
-  id: 'exams.weeks',
+/// Unpacked the manual is 4.7 MB, of which Ridge keeps a few pages: the weeks in
+/// which timetables come out, and the rules for the day of an exam.
+const examManualSource = LiveSource<ExamManual>(
+  id: 'exams.manual',
   page: OfficialPage.examPolicy,
-  keepOnly: keepExamWeeks,
-  parse: parseExamWeeks,
+  keepOnly: keepExamManual,
+  parse: parseExamManual,
   maxBytes: 8000000,
   timeout: Duration(seconds: 45),
   freshFor: Duration(days: 28),
-  // Unchanged since 2019. An estimate says "usually" however old it is.
+  // It has stayed the same for years at a time. An estimate says "usually"
+  // however old it is.
   goodFor: Duration(days: 180),
 );
 
 /// For the check that goes over every source Ridge reads.
-const examSources = <LiveSource<Object>>[examNoticeSource, examWeeksSource];
+const examSources = <LiveSource<Object>>[examNoticeSource, examManualSource];
 
 const _month =
     '(January|February|March|April|May|June|July|August|September|October'
@@ -324,27 +326,58 @@ class ExamWeeks {
   final Map<ExamCycle, MonthWeek> provisional;
 }
 
-/// The manual's section about publishing timetables, as lines of text.
+/// What Ridge takes from UCT's exam policy manual. One of them can be missing.
+@immutable
+class ExamManual {
+  const ExamManual({this.weeks, this.rules});
+
+  final ExamWeeks? weeks;
+  final ExamRules? rules;
+}
+
+bool _isKept(String title) {
+  final words = title.toLowerCase();
+  return words.contains(_weeksTitle) ||
+      words.contains('identification at examinations') ||
+      words.contains('electronic devices: use') ||
+      words.contains('formula sheets and other') ||
+      // There are others for online exams, which have rules of their own.
+      words.contains('instructions to principal invigilators') &&
+          !words.contains('online');
+}
+
+const _weeksTitle = 'by which timetable';
+
+/// The sections of the manual that Ridge reads, as lines of text. The title of
+/// each stands behind a "# ".
 ///
-/// Throws a [FormatException] when there is no such section.
-Uint8List keepExamWeeks(Uint8List page) {
+/// Throws a [FormatException] when it has none of them.
+Uint8List keepExamManual(Uint8List page) {
   final source = decodeText(page);
-  for (final heading in RegExp('<h([1-6])[ >]').allMatches(source)) {
+  final headings = RegExp('<h([1-6])[ >]').allMatches(source).toList();
+  final lines = <String>[];
+  for (final (i, heading) in headings.indexed) {
     final end = source.indexOf('</h${heading[1]}>', heading.start);
     if (end < 0) break;
     final title = _wordText(source.substring(heading.start, end));
-    if (!title.toLowerCase().contains('by which timetable')) continue;
+    if (!_isKept(title)) continue;
 
-    final next = source.indexOf(RegExp('<h[1-6][ >]'), end);
-    final section = source.substring(end, next < 0 ? source.length : next);
-    return utf8.encode(
-      [
-        title,
-        for (final part in section.split('</p>')) _wordText(part),
-      ].where((line) => line.isNotEmpty).join('\n'),
-    );
+    final next = headings
+        .skip(i + 1)
+        .where((other) => other[1]!.compareTo(heading[1]!) <= 0)
+        .firstOrNull;
+    final section = source.substring(end, next?.start ?? source.length);
+    lines
+      ..add('# $title')
+      ..addAll(
+        [for (final part in section.split('</p>')) _wordText(part)]
+            .where((line) => line.isNotEmpty),
+      );
   }
-  throw const FormatException('No section about publishing timetables');
+  if (lines.isEmpty) {
+    throw const FormatException('Not the exam policy manual');
+  }
+  return utf8.encode(lines.join('\n'));
 }
 
 /// Text of a page that Word wrote, which keeps its index entries in comments.
@@ -363,12 +396,38 @@ final _week = RegExp(
   caseSensitive: false,
 );
 
-/// Reads what [keepExamWeeks] kept.
-ExamWeeks parseExamWeeks(LiveReply reply) {
+/// Reads what [keepExamManual] kept.
+///
+/// Throws a [FormatException] when Ridge understands nothing of it.
+ExamManual parseExamManual(LiveReply reply) {
+  final weeks = <String>[], rules = <String>[];
+  var section = rules;
+  for (final line in const LineSplitter().convert(reply.text)) {
+    if (line.startsWith('# ')) {
+      section = line.toLowerCase().contains(_weeksTitle) ? weeks : rules;
+    } else {
+      section.add(line);
+    }
+  }
+  final manual = ExamManual(
+    weeks: _readWeeks(weeks),
+    rules: switch (readExamRules(rules)) {
+      final read when !read.isEmpty => read,
+      _ => null,
+    },
+  );
+  if (manual.weeks == null && manual.rules == null) {
+    throw const FormatException('Nothing Ridge knows in the exam manual');
+  }
+  return manual;
+}
+
+/// Null when they do not name a week for both semesters.
+ExamWeeks? _readWeeks(List<String> lines) {
   final finals = <ExamCycle, MonthWeek>{};
   final provisional = <ExamCycle, MonthWeek>{};
   ExamCycle? cycle;
-  for (final line in const LineSplitter().convert(reply.text)) {
+  for (final line in lines) {
     final words = line.toLowerCase();
     if (_week.firstMatch(line) case final match?) {
       if (cycle == null) continue;
@@ -396,7 +455,7 @@ ExamWeeks parseExamWeeks(LiveReply reply) {
   }
   if (!finals.containsKey(ExamCycle.midYear) ||
       !finals.containsKey(ExamCycle.yearEnd)) {
-    throw const FormatException('No weeks for the final timetables');
+    return null;
   }
   return ExamWeeks(finals: finals, provisional: provisional);
 }

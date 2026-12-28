@@ -9,9 +9,10 @@ import '../../theme/ridge_theme.dart';
 import '../../ui/ridge_components.dart';
 import '../student/alert_watch.dart';
 
-/// "Remind me", with the day on which the next timetable is due.
+/// "Remind me": the day on which the next timetable is due, and for students who
+/// have theirs the evening before each exam.
 ///
-/// Empty when nobody knows a day, and for students who have their exams.
+/// Empty when nobody knows a day.
 class ExamReminderSwitch extends StatefulWidget {
   const ExamReminderSwitch({super.key, required this.watch});
 
@@ -40,10 +41,12 @@ class _ExamReminderSwitchState extends State<ExamReminderSwitch> {
     listenable: widget.watch,
     builder: (context, _) {
       final watch = widget.watch;
-      final at = watch.remindsAt;
-      if (at == null || !watch.alerts.available) return const SizedBox.shrink();
+      final next = watch.nextReminder;
+      if (next == null || !watch.alerts.available) {
+        return const SizedBox.shrink();
+      }
 
-      final now = ClockScope.now(context), when = uctTime(at);
+      final now = ClockScope.now(context), when = uctTime(next.at);
       return Padding(
         padding: const EdgeInsets.only(top: RidgeSpace.l),
         child: Column(
@@ -52,9 +55,13 @@ class _ExamReminderSwitchState extends State<ExamReminderSwitch> {
             RidgeGroup(
               children: [
                 RidgeSwitchRow(
-                  title: 'Remind me',
-                  subtitle:
-                      'When it’s due, ${dateName(when, now)} at ${hhmm(at)}',
+                  title: next.eve
+                      ? 'Remind me the evening before'
+                      : 'Remind me',
+                  subtitle: next.eve
+                      ? '${dayName(when, now)} at ${hhmm(next.at)}'
+                      : 'When it’s due, ${dateName(when, now)} at '
+                            '${hhmm(next.at)}',
                   icon: PhosphorIconsDuotone.bellRinging,
                   value: watch.reminding,
                   onChanged: busy ? null : _set,

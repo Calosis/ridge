@@ -6,6 +6,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:http/http.dart' as http;
 
+import 'reach.dart';
 import 'reading.dart';
 import 'request_log.dart';
 
@@ -103,6 +104,7 @@ class PublicHttpClient {
           cancel,
           () => _download(uri, headers, maxBytes, unavailableMessage, call),
           (_) => 'answered',
+          status: (page) => _isOutage(page) ? 503 : 200,
         ),
         cancel.whenCancel.then<Uint8List>(
           (error) => throw error.error ?? error,
@@ -118,8 +120,9 @@ class PublicHttpClient {
     Uri uri,
     CancelToken cancel,
     Future<T> Function() read,
-    String Function(T answer) said,
-  ) async {
+    String Function(T answer) said, {
+    int Function(T answer)? status,
+  }) async {
     final started = Stopwatch()..start();
     try {
       final answer = await readAgain(
@@ -129,9 +132,11 @@ class PublicHttpClient {
             logRequest('GET', uri, started.elapsed, 'again after $error'),
       );
       logRequest('GET', uri, started.elapsed, said(answer));
+      Reach.instance.answered(uri.host, status?.call(answer) ?? 200);
       return answer;
     } catch (error) {
       logRequest('GET', uri, started.elapsed, '$error');
+      Reach.instance.failed(uri.host, error);
       rethrow;
     }
   }
@@ -188,6 +193,7 @@ class PublicHttpClient {
           (reply) =>
               'answered ${reply.status} ${reply.headers['content-type']}, '
               '$hops redirects, ${reply.bytes.length} bytes',
+          status: (reply) => reply.status,
         ),
         cancel.whenCancel.then<PublicReply>(
           (error) => throw error.error ?? error,

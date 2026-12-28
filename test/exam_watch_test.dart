@@ -52,7 +52,11 @@ class _Alerts implements ExamAlerts {
   bool paid = false;
   String told = '';
   final said = <String>[];
-  (DateTime, String)? reminder;
+  List<ExamReminder> reminders = const [];
+  (DateTime, String)? get reminder => switch (reminders.firstOrNull) {
+    (:final at, :final title, body: _) => (at, title),
+    null => null,
+  };
   ExamDuty? duty;
   int assigned = 0;
 
@@ -61,10 +65,8 @@ class _Alerts implements ExamAlerts {
   @override
   Future<bool> allow() async => allowed;
   @override
-  Future<void> remind(DateTime at, String title, String body) async =>
-      reminder = (at, title);
-  @override
-  Future<void> forget() async => reminder = null;
+  Future<void> remind(List<ExamReminder> reminders) async =>
+      this.reminders = reminders;
   @override
   Future<void> tell(String title, String body) async =>
       said.add('$title $body');
@@ -227,15 +229,60 @@ void main() {
       expect(await watch.setReminding(true), isTrue);
       await settle();
       // Five in the afternoon at UCT.
-      expect(watch.remindsAt, DateTime.utc(2027, 5, 7, 15));
+      expect(watch.nextReminder, (
+        at: DateTime.utc(2027, 5, 7, 15),
+        eve: false,
+      ));
       expect(alerts.reminder, (
         DateTime.utc(2027, 5, 7, 15),
         'UCT’s exam timetable is usually out by now',
       ));
       portal.answer([_exam]);
       await settle();
-      expect(alerts.reminder, isNull);
-      expect(watch.remindsAt, isNull);
+      // From then on it is about them: five in the afternoon before.
+      expect(alerts.reminders, [
+        (
+          at: DateTime.utc(2027, 5, 20, 15),
+          title: 'Your CSC2002S exam is tomorrow',
+          body: 'Open Ridge to see when, where and what to bring.',
+        ),
+      ]);
+      expect(watch.nextReminder!.eve, isTrue);
+      now = DateTime.utc(2027, 5, 20, 16);
+      portal.answer([_exam]);
+      await settle();
+      expect(alerts.reminders, isEmpty);
+      expect(watch.nextReminder, isNull);
+    });
+
+    test('comes once for two exams on a day, and for the next days', () async {
+      await begin(site: waiting);
+      StudentEvent exam(String code, String start) => StudentEvent.fromJson({
+        'desc1': 'Example',
+        'courseCode': code,
+        'start': start,
+        'end': start.replaceFirst('T07', 'T09').replaceFirst('T12', 'T14'),
+      }, calendar: 'exams');
+      portal.answer([
+        exam('CSC2002S', '2027-05-21T07:00:00Z'),
+        exam('MAM1000W', '2027-05-21T12:00:00Z'),
+        for (var day = 24; day < 29; day++)
+          exam('STA2020S', '2027-05-${day}T07:00:00Z'),
+      ]);
+      expect(await watch.setReminding(true), isTrue);
+      await settle();
+      expect(alerts.reminders.map((reminder) => reminder.title), [
+        'You have 2 exams tomorrow',
+        'Your STA2020S exam is tomorrow',
+        'Your STA2020S exam is tomorrow',
+      ]);
+      expect(
+        alerts.reminders.length,
+        lessThanOrEqualTo(DeviceExamAlerts.reminderIds.length),
+      );
+      await watch.setReminding(false);
+      await settle();
+      expect(alerts.reminders, isEmpty);
     });
 
     test('comes on the day UCT named', () async {
@@ -253,7 +300,7 @@ void main() {
       ));
       // The day has passed: the next one is months away.
       now = DateTime.utc(2027, 4, 30, 16);
-      expect(watch.remindsAt!.month, 9);
+      expect(watch.nextReminder!.at.month, 9);
     });
 
     test('belongs to the student who set it, and needs permission', () async {

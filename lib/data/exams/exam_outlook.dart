@@ -241,18 +241,18 @@ DateTime _dateOf(DateTime day) => DateTime.utc(day.year, day.month, day.day);
 /// The exam seasons, for everything that shows or waits for them.
 extension ExamSeasons on LiveData {
   LiveFeed<ExamNotice> get examNotice => feed(examNoticeSource);
-  LiveFeed<ExamWeeks> get examWeeks => feed(examWeeksSource);
+  LiveFeed<ExamManual> get examManual => feed(examManualSource);
 
   /// Changes whenever [examOutlook] may have.
   Listenable get examChanges =>
-      Listenable.merge([academicChanges, examNotice, examWeeks]);
+      Listenable.merge([academicChanges, examNotice, examManual]);
 
   /// What is known by now. [today] is campus time.
   ExamOutlook examOutlook(DateTime today) => ExamOutlook.on(
     today,
     calendar: academicYear,
     notice: examNotice.value.valueOrNull,
-    weeks: examWeeks.value.valueOrNull,
+    weeks: examManual.value.valueOrNull?.weeks,
   );
 
   /// Reads what the Exams page shows, from the phone first. Never throws.
@@ -266,12 +266,12 @@ extension ExamSeasons on LiveData {
     await Future.wait([
       openAcademicYear(),
       examNotice.open(),
-      examWeeks.restore(),
+      examManual.restore(),
     ]);
     final next = examOutlook(today).semesters.firstOrNull;
     final said = next != null && (next.isOut || next.finalOn != null);
     if (said || !await (mayAsk?.call() ?? Future.value(true))) return;
 
-    await examWeeks.open();
+    await examManual.open();
   }
 }

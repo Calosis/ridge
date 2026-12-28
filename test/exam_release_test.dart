@@ -135,8 +135,10 @@ void main() {
   });
 
   test('the weeks are cut out of the exam rules', () {
-    final kept = keepExamWeeks(utf8.encode(manual()));
-    final weeks = parseExamWeeks(LiveReply.text(utf8.decode(kept)));
+    final kept = keepExamManual(utf8.encode(manual()));
+    final read = parseExamManual(LiveReply.text(utf8.decode(kept)));
+    expect(read.rules, isNull);
+    final weeks = read.weeks!;
     expect(weeks.finals, {
       ExamCycle.midYear: const MonthWeek(5, 1),
       ExamCycle.yearEnd: const MonthWeek(9, 3),
@@ -145,7 +147,7 @@ void main() {
     expect(const MonthWeek(9, 3).firstIn(2027), DateTime.utc(2027, 9, 15));
     expect(const MonthWeek(8, 5).lastIn(2027), DateTime.utc(2027, 8, 31));
     expect(
-      () => keepExamWeeks(utf8.encode(manual(title: 'Dates of meetings'))),
+      () => keepExamManual(utf8.encode(manual(title: 'Dates of meetings'))),
       throwsFormatException,
     );
   });
@@ -298,9 +300,9 @@ void main() {
       final live = await examYearLive(weeks: false);
       addTearDown(live.dispose);
       await live.openExamSeasons(day, mayAsk: () async => false);
-      expect(live.examWeeks.value, isA<LiveWaiting<ExamWeeks>>());
+      expect(live.examManual.value, isA<LiveWaiting<ExamManual>>());
       await live.openExamSeasons(day);
-      expect(live.examWeeks.value, isA<LiveMissing<ExamWeeks>>());
+      expect(live.examManual.value, isA<LiveMissing<ExamManual>>());
       expect(live.academicYear, isNotNull);
     });
   });

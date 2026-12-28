@@ -6,18 +6,20 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../campus_info/campus_sources.dart';
 import '../live/live.dart';
 import '../personal/personal_calendar.dart';
-import '../portal/student_models.dart' show uctTime;
+import '../portal/student_models.dart' show StudentEvent, uctTime;
 import 'exam_alerts.dart';
 import 'exam_changes.dart';
 import 'exam_details.dart';
 import 'exam_outlook.dart';
 import 'exam_release.dart';
+import 'exam_start.dart';
 import 'exam_sync.dart';
 
 /// Waits for the next exam timetable, so that the student does not have to.
 ///
 /// It reads UCT's public notice when exams are not far away, makes [ExamSync]
-/// look more often once a timetable is due, and says once when it is here.
+/// look more often once a timetable is due, and says once when it is here. From
+/// then on it reminds them the evening before an exam.
 class ExamWatch extends ChangeNotifier {
   ExamWatch({
     required this.sync,
@@ -26,7 +28,8 @@ class ExamWatch extends ChangeNotifier {
     required this.personal,
     ExamAlerts? alerts,
     this._now = DateTime.now,
-  }) : alerts = alerts ?? DeviceExamAlerts() {
+  }) : alerts = alerts ?? DeviceExamAlerts(),
+       start = ExamStart(preferences, personal) {
     sync.expecting = _isExpecting;
     sync.addListener(_changed);
     sync.portal.addListener(_changed);
@@ -41,6 +44,9 @@ class ExamWatch extends ChangeNotifier {
   /// Knows whose phone this is at the moment, without naming anybody.
   final PersonalCalendar personal;
   final ExamAlerts alerts;
+
+  /// Where the student leaves from on the day.
+  final ExamStart start;
   late final Listenable _pages;
 
   final DateTime Function() _now;
@@ -57,12 +63,18 @@ class ExamWatch extends ChangeNotifier {
   /// day to come out.
   static const _reminderHour = 17;
 
+  /// How many exam days ahead the phone is told about. It is told again
+  /// whenever Ridge opens.
+  static const _eves = 3;
+
+  /// The rules are on the phone before the day, for a student without data.
+  static const _rulesAhead = Duration(days: 7);
+
   bool _foreground = false;
   bool _disposed = false;
   bool _queued = false;
   Future<void> _work = Future.value();
-  ({DateTime at, String title})? _planned;
-  bool _plannedOnce = false;
+  List<ExamReminder>? _planned;
   ExamDuty? _assigned;
   bool _assignedOnce = false;
 
@@ -75,7 +87,8 @@ class ExamWatch extends ChangeNotifier {
   bool get _hasExams =>
       upcomingExams(sync.portal.examEvents, _now().toUtc()).isNotEmpty;
 
-  /// Whether the student wants to be reminded when the next one is due.
+  /// Whether the student wants to be reminded: when the next timetable is due,
+  /// and the evening before each exam.
   bool get reminding => preferences.getString(_remindKey) == _space();
 
   /// False when the phone does not let Ridge send notifications.
@@ -103,9 +116,27 @@ class ExamWatch extends ChangeNotifier {
   /// Reads what the Exams page shows. [today] is campus time. Never throws.
   Future<void> openSeasons(DateTime today) async {
     await live.openExamSeasons(today, mayAsk: _mayAskForRules);
+    await _putOffRules();
+  }
+
+  /// Reads UCT's rules for the day of an exam. They are only asked for when
+  /// the student doesn't pay for the connection, or when they [asked]. Never
+  /// throws.
+  Future<void> openRules({bool asked = false}) async {
+    await live.examManual.restore();
+    if (_disposed) return;
+    if (asked) {
+      await live.examManual.refresh();
+    } else if (await _mayAskForRules() && !_disposed) {
+      await live.examManual.open();
+    }
+    await _putOffRules();
+  }
+
+  Future<void> _putOffRules() async {
     if (_disposed) return;
 
-    final problem = switch (live.examWeeks.value) {
+    final problem = switch (live.examManual.value) {
       LiveCopy(:final problem) => problem,
       LiveMissing(:final problem) => problem,
       LiveWaiting() => null,
@@ -113,7 +144,7 @@ class ExamWatch extends ChangeNotifier {
     // Reading them well keeps them for a month. Rules in which Ridge finds
     // nothing are just as big, and would come down at every visit.
     final wait = switch (problem) {
-      LiveProblem.changed => examWeeksSource.freshFor,
+      LiveProblem.changed => examManualSource.freshFor,
       LiveProblem.down => const Duration(days: 1),
       _ => null,
     };
@@ -140,7 +171,7 @@ class ExamWatch extends ChangeNotifier {
     await Future.wait([
       live.openAcademicYear(),
       live.examNotice.restore(),
-      live.examWeeks.restore(),
+      live.examManual.restore(),
     ]);
     if (_disposed || !_foreground) return;
 
@@ -152,6 +183,14 @@ class ExamWatch extends ChangeNotifier {
               season.first!.difference(today) <= _noticeAhead,
     );
     if (near) await live.examNotice.open();
+    if (_disposed) return;
+    final next = upcomingExams(
+      sync.portal.examEvents,
+      _now().toUtc(),
+    ).firstOrNull;
+    if (next != null && next.start!.difference(_now().toUtc()) <= _rulesAhead) {
+      await openRules();
+    }
     _changed();
   }
 
@@ -246,28 +285,61 @@ class ExamWatch extends ChangeNotifier {
   );
 
   Future<void> _planReminder() async {
-    final due = _reminder();
-    if (_plannedOnce && due == _planned) return;
+    final next = reminding ? _reminders() : const <ExamReminder>[];
+    if (listEquals(next, _planned)) return;
 
-    _plannedOnce = true;
-    _planned = due;
-    if (due == null) {
-      await alerts.forget();
-    } else {
-      await alerts.remind(
-        due.at,
-        due.title,
-        'Open Ridge to see whether yours is there.',
-      );
-    }
+    _planned = next;
+    await alerts.remind(next);
   }
 
-  /// When a reminder would come, for the switch to say. An instant. Null when
-  /// no day is known, or when the student has their exams.
-  DateTime? get remindsAt => _hasExams ? null : _nextDue()?.at;
+  List<ExamReminder> _reminders() => _hasExams
+      ? _eveReminders()
+      : [
+          if (_nextDue() case (:final at, :final title)?)
+            (
+              at: at,
+              title: title,
+              body: 'Open Ridge to see whether yours is there.',
+            ),
+        ];
 
-  ({DateTime at, String title})? _reminder() =>
-      reminding && !_hasExams ? _nextDue() : null;
+  /// The next time a reminder would come, for the switch to say: an instant,
+  /// and whether it is about the student's own exam. Null when no day is known.
+  ({DateTime at, bool eve})? get nextReminder =>
+      switch (_reminders().firstOrNull) {
+        (:final at, title: _, body: _) => (at: at, eve: _hasExams),
+        null => null,
+      };
+
+  /// One for every day with exams. It leaves out what UCT may still change
+  /// while Ridge is closed.
+  List<ExamReminder> _eveReminders() {
+    final now = _now().toUtc();
+    final days = <DateTime, List<StudentEvent>>{};
+    for (final exam in upcomingExams(sync.portal.examEvents, now)) {
+      final start = uctTime(exam.start!);
+      days
+          .putIfAbsent(
+            DateTime.utc(start.year, start.month, start.day),
+            () => [],
+          )
+          .add(exam);
+    }
+    return [
+      for (final MapEntry(key: day, value: exams) in days.entries)
+        if (_instant(day).subtract(const Duration(hours: 24 - _reminderHour))
+            case final at when at.isAfter(now))
+          (
+            at: at,
+            title: exams.length > 1
+                ? 'You have ${exams.length} exams tomorrow'
+                : exams.single.courseCode.isEmpty
+                ? 'Your exam is tomorrow'
+                : 'Your ${exams.single.courseCode} exam is tomorrow',
+            body: 'Open Ridge to see when, where and what to bring.',
+          ),
+    ].take(_eves).toList();
+  }
 
   ({DateTime at, String title})? _nextDue() {
     for (final season in _outlook.semesters) {
@@ -330,6 +402,7 @@ class ExamWatch extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    start.dispose();
     sync.expecting = null;
     sync.removeListener(_changed);
     sync.portal.removeListener(_changed);

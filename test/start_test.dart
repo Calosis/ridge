@@ -13,6 +13,7 @@ import 'package:ridge/features/schedule/schedule_page.dart';
 import 'package:ridge/features/today/today_page.dart';
 import 'package:ridge/main.dart';
 import 'package:ridge/app/campus_store.dart';
+import 'package:ridge/ui/campus_landscape.dart' show RidgeLoader;
 import 'package:shared_preferences/shared_preferences.dart';
 // ignore: depend_on_referenced_packages
 import 'package:shared_preferences_platform_interface/shared_preferences_platform_interface.dart';
@@ -93,6 +94,106 @@ void main() {
     await tester.pumpWidget(const SizedBox());
     store.dispose();
     await tester.pump(const Duration(minutes: 1));
+  });
+
+  group('the start screen of the phone', () {
+    late _SlowPreferences saved;
+
+    /// Opens Ridge as a phone does, before anything was drawn.
+    Future<void> start(
+      WidgetTester tester, {
+      Size page = const Size(400, 900),
+    }) {
+      saved = _SlowPreferences({'flutter.ridgeWelcomed': true});
+      final before = SharedPreferencesStorePlatform.instance;
+      SharedPreferences.resetStatic();
+      SharedPreferencesStorePlatform.instance = saved;
+      tester.view
+        ..devicePixelRatio = 1
+        ..physicalSize = page
+        ..display.size = const Size(400, 900);
+      addTearDown(() {
+        tester.view
+          ..reset()
+          ..display.reset();
+        SharedPreferences.resetStatic();
+        SharedPreferencesStorePlatform.instance = before;
+      });
+      tester.binding.resetFirstFrameSent();
+      return tester.runAsync(() async {
+        await tester.pumpWidget(const CampusBootstrap());
+        await pumpEventQueue();
+      });
+    }
+
+    /// The preferences arrive, and Ridge opens.
+    Future<void> open(WidgetTester tester) async {
+      await tester.runAsync(() async {
+        saved.read.complete();
+        await tester
+            .widget<FutureBuilder<CampusStore>>(
+              find.byType(FutureBuilder<CampusStore>),
+            )
+            .future!;
+      });
+      await tester.pump();
+    }
+
+    /// Time passes on the phone, also for what reads a file.
+    Future<void> wait(WidgetTester tester, int milliseconds) async {
+      await tester.runAsync(
+        () => Future<void>.delayed(Duration(milliseconds: milliseconds)),
+      );
+      await tester.pump();
+    }
+
+    Future<void> close(WidgetTester tester) async {
+      final store = tester.widget<RidgeApp>(find.byType(RidgeApp)).store;
+      await tester.pumpWidget(const SizedBox());
+      store.dispose();
+      await tester.pump(const Duration(minutes: 1));
+    }
+
+    testWidgets('stays until the first page is there', (tester) async {
+      await start(tester);
+      expect(tester.binding.sendFramesToEngine, isFalse);
+      expect(find.byType(Image), findsNothing);
+      expect(find.byType(RidgeLoader), findsNothing);
+
+      await open(tester);
+      expect(tester.binding.sendFramesToEngine, isTrue);
+      expect(find.byType(TodayPage), findsOneWidget);
+      await close(tester);
+    });
+
+    testWidgets('hands its mark over when the start takes longer', (
+      tester,
+    ) async {
+      await start(tester);
+      await wait(tester, 1300);
+      expect(tester.binding.sendFramesToEngine, isTrue);
+      final mark = tester.getRect(find.byType(Image));
+      expect(mark, const Rect.fromLTWH(120, 370, 160, 160));
+      final picture = tester.widget<RawImage>(find.byType(RawImage)).image;
+      expect(picture, isNotNull, reason: 'the mark must not blink');
+      final line = tester.getRect(find.byType(RidgeLoader));
+      expect(line.top, greaterThan(mark.bottom));
+      expect(line.center.dx, mark.center.dx);
+
+      await open(tester);
+      expect(find.byType(TodayPage), findsOneWidget);
+      await close(tester);
+    });
+
+    testWidgets('has its mark in the same place above a navigation bar', (
+      tester,
+    ) async {
+      await start(tester, page: const Size(400, 852));
+      await wait(tester, 1300);
+      expect(tester.getCenter(find.byType(Image)), const Offset(200, 450));
+      await open(tester);
+      await close(tester);
+    });
   });
 
   group('Today comes first', () {

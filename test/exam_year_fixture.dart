@@ -26,7 +26,7 @@ const decemberNotice =
 
 /// The section of the exam rules that Ridge keeps, as lines of text.
 const examWeeksText =
-    '10.9 Dates by which timetable is to be published\n'
+    '# 10.9 Dates by which timetable is to be published\n'
     'June examinations\n'
     '2nd week in March First provisional timetable published\n'
     '1st week in May Final timetable published\n'
@@ -63,7 +63,7 @@ Future<LiveData> examYearLive({
     );
   }
   await save(examNoticeSource, site ?? examSitePage(notice: decemberNotice));
-  if (weeks) await save(examWeeksSource, examWeeksText);
+  if (weeks) await save(examManualSource, examWeeksText);
   return LiveData(
     storage: storage,
     client: MockClient((_) async => throw Exception('No connection')),

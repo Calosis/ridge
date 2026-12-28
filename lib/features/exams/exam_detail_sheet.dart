@@ -10,6 +10,7 @@ import '../../ui/ridge_components.dart';
 import '../schedule/event_span.dart';
 import '../schedule/find_venue.dart';
 import '../study/study_entries.dart';
+import 'day/exam_day_row.dart';
 import 'exam_cards.dart';
 import 'exam_completion.dart';
 import 'exam_dates.dart';
@@ -106,10 +107,14 @@ class ExamDetailSheet extends StatelessWidget {
           ),
         const SizedBox(height: RidgeSpace.xl),
         _ExamTime(info: info, paint: paint),
-        if (campus != null && StudyPlanRow.offers(event, now)) ...[
+        if (campus != null && !isExamComplete(event, viewedAt)) ...[
           const SizedBox(height: RidgeSpace.xl),
           RidgeGroup(
-            children: [StudyPlanRow(store: campus, exam: event)],
+            children: [
+              ExamDayRow(store: campus, exam: event),
+              if (StudyPlanRow.offers(event, now))
+                StudyPlanRow(store: campus, exam: event),
+            ],
           ),
         ],
       ],

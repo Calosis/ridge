@@ -50,7 +50,10 @@ class ExamDuty {
 /// season it has told the student about.
 typedef ExamBackground = ({bool on, String told});
 
-/// Tells the student about their exam timetable outside of Ridge.
+/// A notification that is due later. [at] is an instant.
+typedef ExamReminder = ({DateTime at, String title, String body});
+
+/// Tells the student about their exams outside of Ridge.
 abstract interface class ExamAlerts {
   /// Whether this device can show notifications at all.
   bool get available;
@@ -58,9 +61,8 @@ abstract interface class ExamAlerts {
   /// Asks for permission if needed. False when it was refused.
   Future<bool> allow();
 
-  /// The one reminder that a timetable is due. Replaces the one before.
-  Future<void> remind(DateTime at, String title, String body);
-  Future<void> forget();
+  /// All that are due, soonest first. They replace the ones before.
+  Future<void> remind(List<ExamReminder> reminders);
 
   /// Shows something now. Does nothing without the student's permission.
   Future<void> tell(String title, String body);
@@ -81,8 +83,11 @@ class DeviceExamAlerts implements ExamAlerts {
   DeviceExamAlerts({FlutterLocalNotificationsPlugin? plugin}) : _given = plugin;
 
   static const _channel = MethodChannel('ridge/session');
-  static const reminderId = 90101;
   static const newsId = 90102;
+
+  /// One id for each. An iPhone keeps 64 waiting notifications for all of
+  /// Ridge, and the calendar takes up to 60 of them.
+  static const reminderIds = [90101, 90103, 90104];
 
   final FlutterLocalNotificationsPlugin? _given;
   late final _plugin = _given ?? FlutterLocalNotificationsPlugin();
@@ -123,20 +128,24 @@ class DeviceExamAlerts implements ExamAlerts {
   );
 
   @override
-  Future<void> remind(DateTime at, String title, String body) => _try(
-    () => _plugin.zonedSchedule(
-      id: reminderId,
-      title: title,
-      body: body,
-      scheduledDate: tz.TZDateTime.from(at, tz.UTC),
-      notificationDetails: _details,
-      androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
-      payload: examPayload,
-    ),
-  );
-
-  @override
-  Future<void> forget() => _try(() => _plugin.cancel(id: reminderId));
+  Future<void> remind(List<ExamReminder> reminders) async {
+    for (final (i, id) in reminderIds.indexed) {
+      final reminder = reminders.elementAtOrNull(i);
+      await _try(
+        () => reminder == null
+            ? _plugin.cancel(id: id)
+            : _plugin.zonedSchedule(
+                id: id,
+                title: reminder.title,
+                body: reminder.body,
+                scheduledDate: tz.TZDateTime.from(reminder.at, tz.UTC),
+                notificationDetails: _details,
+                androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
+                payload: examPayload,
+              ),
+      );
+    }
+  }
 
   @override
   Future<void> tell(String title, String body) => _try(
