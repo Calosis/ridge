@@ -126,6 +126,9 @@ Future<StudentPortal> open(WidgetTester tester, StudentArea area) async {
   return portal;
 }
 
+/// The word beside the big number over the mountains.
+Finder _average() => find.textContaining('Average', findRichText: true);
+
 void main() {
   test('Fee amounts keep what UCT sent and never invent a zero', () {
     expect(feeAmount('48215.5'), 'R\u00a048\u00a0215.50');
@@ -188,11 +191,11 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(find.text('Average'), findsOneWidget);
+    expect(_average(), findsOneWidget);
     // One notification, unlike signing out.
     portal.expire();
     await tester.pumpAndSettle();
-    expect(find.text('Average'), findsNothing);
+    expect(_average(), findsNothing);
     expect(find.text('Your UCT sign-in ended'), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
     portal.dispose();
@@ -217,7 +220,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Couldn’t load your course results'), findsNothing);
       final active = answer == StudentSession.active;
-      expect(find.text('Average'), active ? findsOneWidget : findsNothing);
+      expect(_average(), active ? findsOneWidget : findsNothing);
       expect(
         find.text('Your UCT sign-in ended'),
         active ? findsNothing : findsOneWidget,
@@ -240,7 +243,7 @@ void main() {
     portal.failure = const PortalException.of(Trouble.offline);
     await tester.tap(find.bySemanticsLabel('Refresh course results'));
     await tester.pumpAndSettle();
-    expect(find.text('Average'), findsOneWidget);
+    expect(_average(), findsOneWidget);
     expect(
       find.text('Not updated. Ridge can’t reach UCT right now.'),
       findsOneWidget,
@@ -265,7 +268,7 @@ void main() {
       findsOneWidget,
     );
     // An average is labelled as one, and its class is never a verdict.
-    expect(find.text('Average'), findsOneWidget);
+    expect(_average(), findsOneWidget);
     expect(find.text('First-class range'), findsOneWidget);
     expect(find.text('Previous course'), findsNothing);
     await tester.tap(find.text('2025'));

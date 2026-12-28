@@ -320,7 +320,7 @@ class _Lines extends StatelessWidget {
   }
 }
 
-class FeesSkeleton extends StatelessWidget {
+class FeesSkeleton extends StatelessWidget implements RidgeStandIn {
   const FeesSkeleton({super.key});
 
   @override

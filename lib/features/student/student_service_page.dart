@@ -317,6 +317,10 @@ class _StudentServicePageState extends State<StudentServicePage> {
     final content = data;
     return RidgePage(
       title: widget.area.label,
+      // Amathuba has marks too, and those are not the final ones.
+      subtitle: widget.area == StudentArea.results && signedIn
+          ? 'Your final course marks from PeopleSoft'
+          : null,
       maxWidth: _width,
       actions: [
         if (signedIn)

@@ -40,7 +40,7 @@ class SkeletonLine extends StatelessWidget {
 }
 
 /// Dated rows on paper, for notices and the timetable.
-class DatedRowsSkeleton extends StatelessWidget {
+class DatedRowsSkeleton extends StatelessWidget implements RidgeStandIn {
   const DatedRowsSkeleton({super.key});
 
   @override
