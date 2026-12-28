@@ -40,7 +40,7 @@ class _ProfilePageState extends State<ProfilePage> {
   static const _projectUrl = 'https://github.com/Calosis/ridge';
 
   /// Whether this phone can have Ridge's widgets.
-  bool _widgets = false;
+  bool _widgets = HomeWidgets.addable;
 
   CampusStore get store => widget.store;
 
@@ -48,7 +48,7 @@ class _ProfilePageState extends State<ProfilePage> {
   void initState() {
     super.initState();
     HomeWidgets.canAdd().then((can) {
-      if (mounted && can) setState(() => _widgets = true);
+      if (mounted && can != _widgets) setState(() => _widgets = can);
     });
   }
 

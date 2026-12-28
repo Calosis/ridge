@@ -15,10 +15,6 @@ class ReminderScene extends StatelessWidget {
 
   final PlannedReminder reminder;
 
-  /// The near hill is paper, for a header that runs into its page. A card ends
-  /// above it.
-  static const _belowEdge = 36.0;
-
   /// The clock and the notification stand inside this.
   static const _inset = EdgeInsets.fromLTRB(14, 24, 14, 130);
 
@@ -42,18 +38,13 @@ class ReminderScene extends StatelessWidget {
           children: [
             Positioned.fill(
               child: LayoutBuilder(
-                builder: (context, box) => OverflowBox(
-                  alignment: Alignment.topCenter,
-                  minHeight: 0,
-                  maxHeight: box.maxHeight + _belowEdge,
-                  child: CampusLandscape(
-                    date: at,
-                    height: box.maxHeight + _belowEdge,
-                    campusLight: campusLight,
-                    // The sun does not hide behind the notification.
-                    words: [_inset.deflateRect(Offset.zero & box.biggest)],
-                    child: const SizedBox.shrink(),
-                  ),
+                builder: (context, box) => CampusLandscape(
+                  date: at,
+                  height: box.maxHeight,
+                  campusLight: campusLight,
+                  // The sun does not hide behind the notification.
+                  words: [_inset.deflateRect(Offset.zero & box.biggest)],
+                  child: const SizedBox.shrink(),
                 ),
               ),
             ),
@@ -210,7 +201,8 @@ class _Notification extends StatelessWidget {
                 const SizedBox(height: 1),
                 Text(
                   reminder.body,
-                  maxLines: 2,
+                  // The week ahead says more than a time and a place.
+                  maxLines: reminder.source == ReminderSource.week ? 4 : 2,
                   overflow: TextOverflow.ellipsis,
                   style: context.type.meta,
                 ),

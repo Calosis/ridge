@@ -650,7 +650,7 @@ class LibraryFact extends StatelessWidget {
   );
 }
 
-class _LoanSkeleton extends StatelessWidget {
+class _LoanSkeleton extends StatelessWidget implements RidgeStandIn {
   const _LoanSkeleton();
 
   @override

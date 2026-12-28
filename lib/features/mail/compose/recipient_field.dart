@@ -355,9 +355,7 @@ class _PersonChip extends StatelessWidget {
                     widthFactor: 1,
                     heightFactor: 1,
                     child: AnimatedContainer(
-                      duration: context.reduceMotion
-                          ? Duration.zero
-                          : RidgeMotion.quick,
+                      duration: context.motion(RidgeMotion.quick),
                       constraints: const BoxConstraints(minHeight: 34),
                       padding: const EdgeInsets.fromLTRB(5, 4, 11, 4),
                       decoration: ShapeDecoration(

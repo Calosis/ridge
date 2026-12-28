@@ -31,14 +31,9 @@ class CardActions {
 
 /// The paper the card is printed on.
 class CardPaper extends StatelessWidget {
-  const CardPaper({
-    super.key,
-    required this.child,
-    this.radius = RidgeRadius.sheet,
-  });
+  const CardPaper({super.key, required this.child});
 
   final Widget child;
-  final double radius;
 
   @override
   Widget build(BuildContext context) => Semantics(
@@ -49,7 +44,7 @@ class CardPaper extends StatelessWidget {
       clipBehavior: Clip.antiAlias,
       decoration: ShapeDecoration(
         color: context.rc.surface,
-        shape: ridgeShape(radius),
+        shape: ridgeShape(RidgeRadius.sheet),
         // At night a card stands out by being lighter, like every other.
         shadows: context.isNight
             ? null
@@ -83,7 +78,7 @@ class CardFront extends StatelessWidget {
 
   /// Where the foot of the mountain is. The student number belongs on the first
   /// screen, also on a small phone.
-  double sceneHeight(BuildContext context) => context.window.short
+  double _sceneHeight(BuildContext context) => context.window.short
       ? 100.0
       : (context.window.size.height * .28).clamp(120.0, wide ? 176.0 : 240.0);
 
@@ -98,20 +93,20 @@ class CardFront extends StatelessWidget {
             child: CardScene(
               paint: hue,
               seed: card.seed,
-              height: sceneHeight(context),
+              height: _sceneHeight(context),
               onDisc: actions.photo,
               discLabel: card.photo == null ? 'Add a photo' : 'Your photo',
-              disc: CardDisc(card: card, paint: hue, asks: true),
+              disc: CardDisc(card: card, paint: hue),
             ),
           ),
-          words(context),
+          _words(context),
         ],
       ),
     );
   }
 
   /// Everything on the paper, below the mountain.
-  Widget words(BuildContext context) {
+  Widget _words(BuildContext context) {
     final name = CardName(
       card.name ?? 'Your card',
       style: context.type.title,
@@ -130,7 +125,7 @@ class CardFront extends StatelessWidget {
     return Padding(
       padding: EdgeInsets.fromLTRB(
         RidgeSpace.xl,
-        sceneHeight(context) + RidgeSpace.m,
+        _sceneHeight(context) + RidgeSpace.m,
         RidgeSpace.m,
         RidgeSpace.xl,
       ),
@@ -217,22 +212,10 @@ class CardName extends StatelessWidget {
 
 /// The student in the sky: their photo, or the first letter of their name.
 class CardDisc extends StatelessWidget {
-  const CardDisc({
-    super.key,
-    required this.card,
-    required this.paint,
-    this.asks = false,
-    this.filled = false,
-  });
+  const CardDisc({super.key, required this.card, required this.paint});
 
   final StudentCard card;
   final RidgePaint paint;
-
-  /// The initial in white on the card's colour instead of the other way round.
-  final bool filled;
-
-  /// Shows that a photo can go here while there is none.
-  final bool asks;
 
   @override
   Widget build(BuildContext context) {
@@ -241,10 +224,7 @@ class CardDisc extends StatelessWidget {
     final disc = LayoutBuilder(
       builder: (context, box) => Container(
         padding: const EdgeInsets.all(3),
-        decoration: BoxDecoration(
-          color: filled ? paint.solid : paint.onSolid,
-          shape: BoxShape.circle,
-        ),
+        decoration: BoxDecoration(color: paint.onSolid, shape: BoxShape.circle),
         child: AnimatedSwitcher(
           duration: context.reduceMotion ? Duration.zero : RidgeMotion.standard,
           child: photo == null
@@ -254,14 +234,14 @@ class CardDisc extends StatelessWidget {
                       ? Icon(
                           PhosphorIconsRegular.user,
                           size: box.maxWidth * .4,
-                          color: filled ? paint.onSolid : paint.solid,
+                          color: paint.solid,
                         )
                       : Text(
                           initial,
                           textScaler: TextScaler.noScaling,
                           style: RidgeType.figure(
                             box.maxWidth * .5,
-                            color: filled ? paint.onSolid : paint.solid,
+                            color: paint.solid,
                           ),
                         ),
                 )
@@ -279,8 +259,9 @@ class CardDisc extends StatelessWidget {
         ),
       ),
     );
-    if (!asks || photo != null) return disc;
+    if (photo != null) return disc;
 
+    // A photo can go here.
     return LayoutBuilder(
       // In a low window the badge would cover the initial.
       builder: (context, box) => box.maxWidth < 64

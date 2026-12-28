@@ -1,9 +1,12 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../features/exams/exam_completion.dart';
+import '../features/status/status_page.dart';
 import '../features/welcome/biometric_gate.dart';
 import '../theme/ridge_package_theme.dart';
 import '../theme/ridge_theme.dart';
+import '../ui/ridge_components.dart';
+import '../ui/ridge_navigation.dart';
 import 'campus_store.dart';
 import 'ridge_shell.dart';
 
@@ -30,10 +33,15 @@ class RidgeApp extends StatelessWidget {
       builder: (context, child) => RidgePackageTheme(
         child: ExamCelebrationScope(
           celebrations: store.examCelebrations,
-          child: BiometricGate(
-            store: store,
-            navigator: _navigator,
-            child: child!,
+          child: StatusScope(
+            status: store.status,
+            onOpen: (context) =>
+                ridgePush<void>(context, StatusPage(store: store)),
+            child: BiometricGate(
+              store: store,
+              navigator: _navigator,
+              child: child!,
+            ),
           ),
         ),
       ),

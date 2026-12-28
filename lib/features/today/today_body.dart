@@ -1,5 +1,3 @@
-import 'dart:async';
-
 import 'package:material_ui/material_ui.dart';
 import 'package:phosphor_icons/phosphor_icons.dart';
 
@@ -22,7 +20,6 @@ import '../mail/mail_glance.dart';
 import '../personal/personal_sheets.dart';
 import '../shuttles/jammie_notes.dart';
 import '../shuttles/next_jammie.dart';
-import '../student_card/student_card_small.dart';
 import 'pins/today_pins.dart';
 import 'tiles/tile_frame.dart';
 import 'today_alert.dart';
@@ -36,7 +33,7 @@ import 'today_plan.dart';
 import 'today_tiles.dart';
 import 'today_visitor.dart';
 
-/// Everything under the mountain: the day, the student card and the tiles.
+/// Everything under the mountain: the day, the pins and the tiles.
 class TodayBody extends StatefulWidget {
   const TodayBody({
     super.key,
@@ -47,6 +44,7 @@ class TodayBody extends StatefulWidget {
     required this.onShuttle,
     required this.onRetry,
     this.onEvent,
+    this.onWeek,
     this.weather,
     this.restoring = false,
   });
@@ -58,6 +56,7 @@ class TodayBody extends StatefulWidget {
   final VoidCallback onShuttle;
   final VoidCallback onRetry;
   final ValueChanged<StudentEvent>? onEvent;
+  final VoidCallback? onWeek;
   final CampusWeatherController? weather;
   final bool restoring;
 
@@ -69,6 +68,9 @@ class TodayBodyState extends State<TodayBody> {
   /// Saved copies and quick answers arrive in this time after opening. Until
   /// then a tile may still find its place.
   static const _arriving = Duration(seconds: 4);
+
+  /// The narrowest column of tiles, and what is free between two of them.
+  static const _column = 290.0, _gutter = RidgeSpace.xl;
 
   late Listenable _changes;
   late final AppLifecycleListener _app;
@@ -90,8 +92,9 @@ class TodayBodyState extends State<TodayBody> {
     _opened = DateTime.now();
     _listen();
     _app = AppLifecycleListener(onResume: _enter, onHide: _leave);
-    // It only stands here once it knows whose it is.
-    unawaited(store.card.open());
+    // From here on it notices when somebody else signs in, and removes what UCT
+    // had sent for the student before.
+    final _ = store.card;
   }
 
   void _listen() => _changes = Listenable.merge([
@@ -101,8 +104,8 @@ class TodayBodyState extends State<TodayBody> {
     store.studentPortal,
     store.content,
     store.examSync,
+    store.examWatch.start,
     store.personal,
-    store.card,
     store.notices,
     store.study.focus,
     CourseNames.instance,
@@ -110,6 +113,7 @@ class TodayBodyState extends State<TodayBody> {
     MailGlance.of(store.studentPortal),
     _arrangement,
     TodayShelf.of(store),
+    store.startList,
     live.libraryHours,
     live.events,
     live.terms,
@@ -156,6 +160,7 @@ class TodayBodyState extends State<TodayBody> {
         if (_arrangement.shows(TodayTile.jammie) && _jammieIsOver)
           live.feed(jammieAdvice),
       ];
+      store.status.restore();
       final before = _shown;
       _shown = feeds;
       for (final feed in feeds) {
@@ -215,7 +220,7 @@ class TodayBodyState extends State<TodayBody> {
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
       for (final (i, part) in parts.indexed) ...[
-        if (i > 1) const SizedBox(height: RidgeSpace.m),
+        if (i > 0) SizedBox(height: i == 1 ? RidgeSpace.xs : TileFrame.between),
         part,
       ],
     ],
@@ -250,11 +255,13 @@ class TodayBodyState extends State<TodayBody> {
     final moment = TodayMoment.of(plan, facts.year);
     final tiles = TodayTiles(
       store: store,
+      briefing: widget.briefing,
       plan: plan,
       facts: facts,
       weather: widget.weather,
       onShuttle: widget.onShuttle,
       onOpen: _open,
+      onWeek: widget.onWeek,
       alert: TodayAlert.leading(store, now, alone: context.window.compact),
     );
     final order = _order([
@@ -265,14 +272,15 @@ class TodayBodyState extends State<TodayBody> {
     ]);
 
     return Padding(
-      padding: ridgeGutters(context, max: RidgeSpace.maxWide),
+      padding: ridgeGutters(
+        context,
+        max: RidgeSpace.maxWide,
+      ).copyWith(top: RidgeSpace.l),
       child: LayoutBuilder(
         builder: (context, box) {
           final scaler = MediaQuery.textScalerOf(context);
           final scale = (scaler.scale(16) / 16).clamp(1.0, 1.8);
-          final columns = box.maxWidth >= 290 * scale * 2 + RidgeSpace.l
-              ? 2
-              : 1;
+          final columns = box.maxWidth >= _column * scale * 2 + _gutter ? 2 : 1;
           Widget part(TodayPart part) => TodayDay(
             part: part,
             store: store,
@@ -283,6 +291,7 @@ class TodayBodyState extends State<TodayBody> {
             onOpen: _open,
             onDay: () => widget.onNavigate(1),
             onRetry: widget.onRetry,
+            apart: columns == 1,
           );
           final loading = widget.restoring && visitor;
           final lead = loading
@@ -290,6 +299,7 @@ class TodayBodyState extends State<TodayBody> {
               : Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
+                    TodayStatus(store: store),
                     TodayAlert(store: store),
                     TodayStudying(store: store),
                     part(TodayPart.lead),
@@ -298,9 +308,9 @@ class TodayBodyState extends State<TodayBody> {
           // Either of them can be empty, and then takes no gap.
           final rest = RidgeColumns(
             flow: true,
-            minWidth: 290,
+            minWidth: _column,
             maxColumns: 1,
-            gap: RidgeSpace.m,
+            gap: TileFrame.between,
             children: [
               if (!loading) part(TodayPart.rest),
               if (!loading && (visitor || session == StudentSession.ended))
@@ -314,9 +324,7 @@ class TodayBodyState extends State<TodayBody> {
           final pins = loading
               ? null
               : TodayPins(store: store, onNavigate: widget.onNavigate);
-          // The card stays under the hero where the student left it on top.
-          final card = order.firstOrNull == TodayTile.card;
-          final sections = todaySections(card ? order.skip(1) : order);
+          final sections = todaySections(order);
           final week = facts.quarter;
           final large = scaler.scale(1) > 1.3;
           final board = <Widget>[];
@@ -353,14 +361,13 @@ class TodayBodyState extends State<TodayBody> {
           }
           final page = RidgeColumns(
             flow: true,
-            minWidth: 290,
+            minWidth: _column,
             maxColumns: 2,
-            gap: RidgeSpace.l,
-            runGap: RidgeSpace.m,
+            gap: _gutter,
+            runGap: TileFrame.between,
             children: ridgeCascade([
               if (columns == 1) ...[
                 lead,
-                if (card) StudentCardSmall(store: store),
                 ?pins,
                 rest,
               ] else ...[
@@ -368,23 +375,28 @@ class TodayBodyState extends State<TodayBody> {
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     lead,
-                    const SizedBox(height: RidgeSpace.m),
+                    const SizedBox(height: TileFrame.between),
                     rest,
                   ],
                 ),
-                if (card) StudentCardSmall(store: store),
                 ?pins,
               ],
               ...board,
               if (visitor)
-                RidgeGroup(
-                  children: [
-                    TodayFindPlace(
-                      store: store,
-                      onOpen: () => widget.onNavigate(2),
-                    ),
-                    TodayServices(onOpen: () => widget.onNavigate(3)),
-                  ],
+                Padding(
+                  // Under the posters it is a group of its own.
+                  padding: EdgeInsets.only(
+                    top: columns == 1 ? TileFrame.apart - TileFrame.between : 0,
+                  ),
+                  child: RidgeGroup(
+                    children: [
+                      TodayFindPlace(
+                        store: store,
+                        onOpen: () => widget.onNavigate(2),
+                      ),
+                      TodayServices(onOpen: () => widget.onNavigate(3)),
+                    ],
+                  ),
                 ),
             ]),
           );
@@ -392,14 +404,14 @@ class TodayBodyState extends State<TodayBody> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               page,
-              const SizedBox(height: RidgeSpace.xl),
+              const SizedBox(height: TileFrame.apart),
               // As wide as one column of tiles.
               Center(
                 child: ConstrainedBox(
                   constraints: BoxConstraints(
                     maxWidth: columns == 1
                         ? double.infinity
-                        : (box.maxWidth - RidgeSpace.l) / 2,
+                        : (box.maxWidth - _gutter) / 2,
                   ),
                   child: TileButton(
                     icon: PhosphorIconsRegular.slidersHorizontal,
@@ -444,8 +456,11 @@ class _Row extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           for (final (i, tile) in row.indexed) ...[
-            if (i > 0) const SizedBox(width: RidgeSpace.m),
-            Expanded(key: ValueKey(tile), child: tiles.build(context, tile)),
+            if (i > 0) const SizedBox(width: TileFrame.between),
+            Expanded(
+              key: ValueKey(tile),
+              child: tiles.build(context, tile, half: true),
+            ),
           ],
         ],
       ),

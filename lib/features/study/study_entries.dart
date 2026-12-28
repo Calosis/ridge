@@ -108,7 +108,7 @@ class _WhatDoINeedCardState extends State<WhatDoINeedCard> {
             title: 'What do I need?',
             subtitle: outlook != null && outlook.ready
                 ? needLine(outlook, plan!.target)
-                : 'See what mark you need in the rest of the course',
+                : 'See what mark you need in the rest',
             subtitleLines: 3,
             onTap: () => openWhatDoINeed(
               context,

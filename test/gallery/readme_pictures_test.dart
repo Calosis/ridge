@@ -850,7 +850,7 @@ void main() {
       _home,
       look: Brightness.dark,
       heading: ('On campus', at: 247),
-      then: () => tester.tap(find.byType(SkyHours)),
+      then: () => tester.tap(find.byType(SkyNow)),
     );
     await _save(tester, image, 'weather');
   });

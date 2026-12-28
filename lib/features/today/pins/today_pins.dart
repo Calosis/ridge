@@ -120,9 +120,9 @@ class _TodayPinsState extends State<TodayPins> {
       return RidgeCard(
         padding: const EdgeInsets.fromLTRB(
           PinBoard.inset,
-          4,
+          RidgeSpace.xs,
           PinBoard.inset,
-          20,
+          RidgeSpace.xl,
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,

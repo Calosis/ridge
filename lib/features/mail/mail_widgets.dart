@@ -69,7 +69,7 @@ class MailAvatar extends StatelessWidget {
         ? paint.onSolid
         : paint.tone;
     final icon = picked ? PhosphorIconsBold.check : mailPersonIcon(person);
-    final duration = context.reduceMotion ? Duration.zero : RidgeMotion.quick;
+    final duration = context.motion(RidgeMotion.quick);
     return ExcludeSemantics(
       child: AnimatedContainer(
         duration: duration,
@@ -147,7 +147,7 @@ class _RowFrame extends StatelessWidget {
           top: 5,
           bottom: 5,
           child: AnimatedContainer(
-            duration: context.reduceMotion ? Duration.zero : RidgeMotion.quick,
+            duration: context.motion(RidgeMotion.quick),
             decoration: ShapeDecoration(
               color: c.neutralFill.withValues(
                 alpha: selected ? c.neutralFill.a : 0,
@@ -446,7 +446,7 @@ class MailSkeletonLine extends StatelessWidget {
   }
 }
 
-class MailSkeleton extends StatelessWidget {
+class MailSkeleton extends StatelessWidget implements RidgeStandIn {
   const MailSkeleton({super.key});
 
   @override

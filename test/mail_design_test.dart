@@ -251,7 +251,7 @@ void main() {
     fixture.pending = null;
     await tester.pump();
     double shown() => tester
-        .widget<SliverFadeTransition>(find.byType(SliverFadeTransition))
+        .widget<SliverFadeTransition>(find.byType(SliverFadeTransition).first)
         .opacity
         .value;
     expect(shown(), 0);
@@ -298,7 +298,7 @@ void main() {
       fixture.pending = null;
       await settleIO(tester);
       expect(find.byType(RidgeSkeleton), findsNothing);
-      final reveal = find.byType(SliverFadeTransition);
+      final reveal = find.byType(SliverFadeTransition).first;
       final opacity = tester.widget<SliverFadeTransition>(reveal).opacity;
       expect(opacity.value, 1);
       await tester.fling(

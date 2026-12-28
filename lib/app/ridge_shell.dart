@@ -6,7 +6,6 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/scheduler.dart' show SchedulerBinding;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
-import 'package:transition_lab/transition_lab.dart';
 
 import '../api/portal/student_portal.dart';
 import '../api/transport/reading.dart';
@@ -15,6 +14,7 @@ import '../core/calendar_reminders.dart';
 import '../core/campus_clock.dart';
 import '../core/course_names.dart';
 import '../core/home_widgets/home_widgets.dart';
+import '../core/week/week_source.dart';
 import '../data/campus/campus_weather.dart';
 import '../data/exams/exam_details.dart';
 import '../data/portal/student_models.dart';
@@ -38,10 +38,12 @@ import '../features/shuttles/shuttles_page.dart';
 import '../features/student/student_login_page.dart';
 import '../features/study/study_entries.dart';
 import '../features/today/today_page.dart';
+import '../features/week/week_page.dart';
 import '../features/welcome/welcome_page.dart';
 import '../theme/ridge_theme.dart';
 import '../ui/ridge_components.dart';
 import '../ui/ridge_navigation.dart';
+import '../ui/ridge_zoom.dart';
 import 'campus_store.dart';
 import 'ridge_links.dart';
 
@@ -90,6 +92,11 @@ class _CampusShellState extends State<CampusShell>
     widget.store.preferences,
     briefing,
     personal: widget.store.personal,
+    week: WeekSource(
+      briefing: briefing,
+      personal: widget.store.personal,
+      live: widget.store.live,
+    ),
   );
   late final homeWidgets = HomeWidgets(store: widget.store, briefing: briefing);
   final controllers = List.generate(5, (_) => ScrollController());
@@ -208,11 +215,20 @@ class _CampusShellState extends State<CampusShell>
           );
         }
       };
+      reminders.onOpenWeek = () {
+        if (mounted) {
+          _leaveWelcome();
+          _openWeek();
+        }
+      };
       unawaited(reminders.initialize());
       unawaited(homeWidgets.start());
 
       final portal = widget.store.studentPortal;
-      if (portal.authenticated) unawaited(widget.store.content.refresh());
+      if (portal.authenticated) {
+        unawaited(widget.store.content.refresh());
+        unawaited(widget.store.inbox.refresh());
+      }
       await briefing.refresh();
       if (!mounted) return;
       _restored();
@@ -227,6 +243,13 @@ class _CampusShellState extends State<CampusShell>
       }
     });
   }
+
+  void _openWeek() => openWeekAhead(
+    context,
+    store: widget.store,
+    briefing: briefing,
+    reminders: reminders,
+  );
 
   /// Every tap from outside the app lands here.
   Future<void> openLink(RidgeLink link) async {
@@ -292,7 +315,10 @@ class _CampusShellState extends State<CampusShell>
     if (restoring && portal.authenticated) _restored();
     // Also at the start. The fingerprint prompt goes away seconds later, and
     // that is a return to Ridge like any other.
-    if (portal.authenticated && _lookedFor != portal.generation) _looked();
+    if (portal.authenticated && _lookedFor != portal.generation) {
+      _looked();
+      unawaited(widget.store.inbox.refresh());
+    }
     _keepAsking();
   }
 
@@ -406,6 +432,7 @@ class _CampusShellState extends State<CampusShell>
     } catch (_) {
       /* Service pages expose retry controls. */
     }
+    if (mounted) unawaited(widget.store.inbox.refresh());
     // Amathuba and the Jammie have news for people without a UCT session too.
     if (mounted) await widget.store.notices.refresh();
   }
@@ -803,6 +830,7 @@ class _CampusShellState extends State<CampusShell>
             onSignIn: login,
             onShuttle: shuttle,
             onEvent: _openEvent,
+            onWeek: _openWeek,
             weather: weather,
             restoring: restoring,
           ),
@@ -857,12 +885,7 @@ class _CampusShellState extends State<CampusShell>
     Navigator.of(context).push(
       context.reduceMotion
           ? MaterialPageRoute(builder: (_) => page)
-          : ZoomPageRoute(
-              tag: 'ridge-profile',
-              duration: const Duration(milliseconds: 420),
-              reverseDuration: const Duration(milliseconds: 350),
-              builder: (_) => page,
-            ),
+          : RidgeZoomRoute(tag: 'ridge-profile', builder: (_) => page),
     );
   }
 }

@@ -22,7 +22,10 @@ import 'package:ridge/data/study/focus_log.dart';
 import 'package:ridge/features/mail/mail_glance.dart';
 import 'package:ridge/features/notices/notices_feed.dart';
 import 'package:ridge/features/notices/ridge_notice.dart';
+import 'package:ridge/features/today/tiles/tile_frame.dart';
+import 'package:ridge/features/today/tiles/tile_small.dart';
 import 'package:ridge/features/today/today_page.dart';
+import 'package:ridge/theme/ridge_theme.dart';
 import 'package:ridge/ui/ridge_components.dart';
 import 'package:ridge/ui/ridge_navigation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -228,7 +231,7 @@ final _tasks = [
 
 /// The phone of a student. Long enough, a picture shows the whole page.
 const _hand = Size(384, 832);
-const _all = Size(384, 1900);
+const _all = Size(384, 2800);
 
 const _courseNames = {
   'CSC2002S': 'Computer Science 2B',
@@ -676,11 +679,16 @@ void main() {
       await tester.pumpWidget(const SizedBox());
       await _pump(tester, scene, brightness, size: _hand);
       await shoot(tester, 'today-${scene.name}-$look');
-      // How much of it stands on the first screen of a common, smaller phone.
+      // How much of it stands on the first screen of common phones.
       if (scene == _vacation || scene == _live) {
-        await tester.pumpWidget(const SizedBox());
-        await _pump(tester, scene, brightness, size: const Size(360, 780));
-        await shoot(tester, 'today-${scene.name}-first-$look');
+        for (final (name, size) in const [
+          ('first', Size(360, 780)),
+          ('first-large', Size(412, 915)),
+        ]) {
+          await tester.pumpWidget(const SizedBox());
+          await _pump(tester, scene, brightness, size: size);
+          await shoot(tester, 'today-${scene.name}-$name-$look');
+        }
       }
       if (scene == _live) {
         await tester.pumpWidget(const SizedBox());
@@ -704,8 +712,9 @@ void main() {
   ]) {
     galleryTest('Today whole ${scene.name}', (tester, brightness, look) async {
       for (final (name, size, text) in [
-        ('narrow', const Size(320, 2100), 1.0),
-        ('large-text', const Size(360, 5200), 2.0),
+        ('narrow', const Size(320, 3000), 1.0),
+        ('usual', const Size(360, 2900), 1.0),
+        ('large-text', const Size(360, 6200), 2.0),
       ]) {
         await _pump(tester, scene, brightness, size: size, textScale: text);
         await shoot(tester, 'today-whole-${scene.name}-$name-$look');
@@ -713,6 +722,52 @@ void main() {
       }
     });
   }
+
+  // Two small tiles share a row where mail is not pinned.
+  galleryTest('Today small tiles', (tester, brightness, look) async {
+    for (final (name, width, text) in [
+      ('phone', 384.0, 1.0),
+      ('narrow', 320.0, 1.0),
+      ('large-text', 360.0, 1.5),
+    ]) {
+      Widget mail({bool half = false}) =>
+          MailTile(unread: 12, at: 'at 08:13', half: half, onTap: () {});
+      Widget study({bool half = false}) =>
+          StudyTile(minutes: 1360, half: half, onTap: () {});
+      await pumpGallery(
+        tester,
+        Scaffold(
+          body: SafeArea(
+            child: Padding(
+              padding: const EdgeInsets.all(RidgeSpace.gutter),
+              child: Column(
+                spacing: TileFrame.between,
+                children: [
+                  if (text == 1)
+                    IntrinsicHeight(
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        spacing: TileFrame.between,
+                        children: [
+                          Expanded(child: mail(half: true)),
+                          Expanded(child: study(half: true)),
+                        ],
+                      ),
+                    ),
+                  mail(),
+                  study(),
+                ],
+              ),
+            ),
+          ),
+        ),
+        brightness: brightness,
+        size: Size(width, 640),
+        textScale: text,
+      );
+      await shoot(tester, 'today-small-tiles-$name-$look');
+    }
+  });
 
   galleryTest('Today sheets', (tester, brightness, look) async {
     await _pump(tester, _live, brightness, size: _all);

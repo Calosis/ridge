@@ -343,12 +343,12 @@ class _IndexRow extends StatelessWidget {
                 padding: const EdgeInsets.symmetric(vertical: 10),
                 child: Row(
                   children: [
-                    Icon(
+                    RidgeGlyph(
                       look.icon,
-                      size: inlineIcon(context, 21),
+                      size: 32,
                       color: c.paint(look.hue).tone,
                     ),
-                    const SizedBox(width: 13),
+                    const SizedBox(width: 12),
                     Expanded(
                       child: Wrap(
                         alignment: WrapAlignment.spaceBetween,
@@ -440,7 +440,7 @@ class _IndexRow extends StatelessWidget {
   }
 }
 
-class _IndexSkeleton extends StatelessWidget {
+class _IndexSkeleton extends StatelessWidget implements RidgeStandIn {
   const _IndexSkeleton();
 
   @override
@@ -608,7 +608,7 @@ class _ArrangeRow extends StatelessWidget {
                         child: Padding(
                           padding: const EdgeInsets.symmetric(vertical: 10),
                           child: AnimatedDefaultTextStyle(
-                            duration: RidgeMotion.quick,
+                            duration: context.motion(RidgeMotion.quick),
                             style: context.type.lead.copyWith(
                               fontWeight: FontWeight.w500,
                               color: shown ? c.ink : c.ink3,

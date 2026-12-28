@@ -430,9 +430,7 @@ class _Question extends StatelessWidget {
             haptic: true,
             depth: .985,
             child: AnimatedContainer(
-              duration: context.reduceMotion
-                  ? Duration.zero
-                  : RidgeMotion.quick,
+              duration: context.motion(RidgeMotion.quick),
               color: c.neutralFill.withValues(
                 alpha: chosen ? c.neutralFill.a : 0,
               ),
@@ -488,7 +486,7 @@ class _Question extends StatelessWidget {
   }
 }
 
-class _QuestionSkeleton extends StatelessWidget {
+class _QuestionSkeleton extends StatelessWidget implements RidgeStandIn {
   const _QuestionSkeleton();
 
   @override

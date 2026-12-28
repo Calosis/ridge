@@ -120,9 +120,7 @@ class NoticeRow extends StatelessWidget {
               depth: .985,
               onTap: onTap,
               child: AnimatedContainer(
-                duration: context.reduceMotion
-                    ? Duration.zero
-                    : RidgeMotion.quick,
+                duration: context.motion(RidgeMotion.quick),
                 decoration: ShapeDecoration(
                   color: c.neutralFill.withValues(
                     alpha: selected ? c.neutralFill.a : 0,

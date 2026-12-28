@@ -293,7 +293,11 @@ void main() {
         (['Mail', 'societies', 'fees', 'clubs'], ['Mail', 'clubs', 'fees']),
       ]) {
         final saved = await hubStore(pins: pins);
-        expect([for (final pin in TodayShelf.of(saved).pins) pin.id], now);
+        expect(
+          [for (final pin in TodayShelf.of(saved).pins) pin.id],
+          // They had it as a tile on Home.
+          [...now, 'card'],
+        );
         final service = hubService(saved.content, 'clubs')!;
         expect(service.screen, HubScreen.clubs);
         expect(service.external(saved.content), isFalse);

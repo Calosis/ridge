@@ -207,8 +207,6 @@ class TodayHeader extends StatelessWidget {
             (_sceneHeight(top + foot, size, window: context.window) * pixels)
                 .ceilToDouble() /
             pixels,
-        // A greeting on two lines has pushed the page down far enough.
-        tail: name == null || wide || short ? 0 : 8,
         initial: name?.characters.first.toUpperCase(),
         bell: bell,
         onSafety: onSafety,
@@ -341,7 +339,6 @@ class _TodayHeaderDelegate extends SliverPersistentHeaderDelegate {
     required this.gutters,
     required this.words,
     required this.sceneHeight,
-    required this.tail,
     required this.greeting,
     required this.initial,
     required this.bell,
@@ -362,10 +359,6 @@ class _TodayHeaderDelegate extends SliverPersistentHeaderDelegate {
   final List<Rect> words;
   final double sceneHeight;
 
-  /// How much of the strip in the page's own colour, where the scene ends, the
-  /// page takes for itself.
-  final double tail;
-
   /// Built once per minute. Scrolling only moves and fades it.
   final Widget greeting;
   final String? initial;
@@ -378,7 +371,7 @@ class _TodayHeaderDelegate extends SliverPersistentHeaderDelegate {
   double get minExtent => top + _bar;
 
   @override
-  double get maxExtent => math.max(minExtent, sceneHeight - tail);
+  double get maxExtent => math.max(minExtent, sceneHeight);
 
   @override
   OverScrollHeaderStretchConfiguration? get stretchConfiguration =>
@@ -541,7 +534,6 @@ class _TodayHeaderDelegate extends SliverPersistentHeaderDelegate {
       old.top != top ||
       old.gutters != gutters ||
       old.sceneHeight != sceneHeight ||
-      old.tail != tail ||
       !listEquals(old.words, words) ||
       old.initial != initial ||
       old.reduced != reduced ||

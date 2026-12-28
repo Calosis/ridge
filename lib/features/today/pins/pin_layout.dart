@@ -135,10 +135,10 @@ class PinPlan {
   static const gap = 12.0;
 
   /// An icon belongs to the name under it, so the next row stays well away.
-  static const _iconGap = 20.0;
+  static const _iconGap = 24.0;
 
   /// Between the tiles and the pages.
-  static const _groupGap = 24.0;
+  static const _groupGap = 28.0;
 
   static const _lineFrom = 128.0;
 
@@ -156,7 +156,7 @@ class PinPlan {
   static int _mostPages(double width, double scale) => switch (width / scale) {
     < 170 => 1,
     < 200 => 2,
-    < 240 => 3,
+    < 228 => 3,
     final room => ((room + gap) / 88).floor().clamp(4, 8),
   };
 

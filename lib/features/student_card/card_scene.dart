@@ -8,9 +8,6 @@ import '../../ui/ridge_components.dart';
 /// further off, and the card's own paper with Table Mountain as its upper edge. The
 /// student's photo, or their initial, hangs in the sky like the sun, clear of
 /// the mountain.
-///
-/// While the small card grows into it, [open] runs from 0 to 1: the sky opens
-/// from the top edge, and the disc goes from its place at the left to the sky.
 class CardScene extends StatelessWidget {
   const CardScene({
     super.key,
@@ -18,10 +15,8 @@ class CardScene extends StatelessWidget {
     required this.seed,
     required this.height,
     required this.disc,
-    this.open = 1,
-    this.from = Rect.zero,
-    this.onDisc,
-    this.discLabel,
+    required this.onDisc,
+    required this.discLabel,
   });
 
   final RidgePaint paint;
@@ -30,35 +25,16 @@ class CardScene extends StatelessWidget {
   /// From the top of the card to the foot of the mountain.
   final double height;
   final Widget disc;
-
-  final double open;
-
-  /// Where the disc is on the small card.
-  final Rect from;
-  final VoidCallback? onDisc;
-  final String? discLabel;
-
-  static double _discOf(double height) => height * .46;
+  final VoidCallback onDisc;
+  final String discLabel;
 
   @override
   Widget build(BuildContext context) {
     final c = context.rc;
     return LayoutBuilder(
       builder: (context, box) {
-        final height = this.height * open;
-        final size = _discOf(this.height);
-        final place = Rect.lerp(
-          from,
-          Rect.fromLTWH(
-            // Over the saddle between the table and Lion's Head.
-            box.maxWidth * .76 - size / 2,
-            this.height * .1,
-            size,
-            size,
-          ),
-          // Not before the words beside it are gone.
-          const Interval(.12, 1).transform(open),
-        )!;
+        // Over the saddle between the table and Lion's Head.
+        final size = height * .46;
         return Stack(
           fit: StackFit.expand,
           children: [
@@ -78,16 +54,17 @@ class CardScene extends StatelessWidget {
                 ),
               ),
             ),
-            Positioned.fromRect(
-              rect: place,
-              child: onDisc == null
-                  ? disc
-                  : RidgePress(
-                      onTap: onDisc,
-                      label: discLabel,
-                      focusRadius: size / 2,
-                      child: disc,
-                    ),
+            Positioned(
+              left: box.maxWidth * .76 - size / 2,
+              top: height * .1,
+              width: size,
+              height: size,
+              child: RidgePress(
+                onTap: onDisc,
+                label: discLabel,
+                focusRadius: size / 2,
+                child: disc,
+              ),
             ),
           ],
         );

@@ -98,10 +98,9 @@ void main() {
   });
 
   group('The order of the tiles', () {
-    test('has every tile once, with the card on top, at every time', () {
+    test('has every tile once, at every time', () {
       for (final moment in TodayMoment.values) {
         final order = suggestedOrder(moment);
-        expect(order.first, TodayTile.card, reason: '$moment');
         expect(order.toSet(), TodayTile.values.toSet(), reason: '$moment');
         expect(order, hasLength(TodayTile.values.length), reason: '$moment');
       }
@@ -135,8 +134,8 @@ void main() {
       expect(campus(TodayMoment.gap), TodayTile.libraries);
       expect(campus(TodayMoment.weekend), TodayTile.weather);
       expect(campus(TodayMoment.exams), TodayTile.libraries);
-      expect(suggestedOrder(TodayMoment.exams)[1], TodayTile.study);
-      expect(suggestedOrder(TodayMoment.classes)[1], TodayTile.due);
+      expect(suggestedOrder(TodayMoment.exams).first, TodayTile.study);
+      expect(suggestedOrder(TodayMoment.classes).first, TodayTile.due);
     });
 
     test('lets what is pressing go first in its group', () {
@@ -144,7 +143,7 @@ void main() {
         TodayMoment.exams,
         pressing: {TodayTile.due, TodayTile.weather},
       );
-      expect(order.take(2), [TodayTile.card, TodayTile.due]);
+      expect(order.first, TodayTile.due);
       expect(
         order.firstWhere((tile) => tile.group == TodayGroup.campus),
         TodayTile.weather,
@@ -236,12 +235,12 @@ void main() {
       final first = TodayArrangement(saved);
       await first.show(TodayTile.libraries, false);
       expect(first.isOwnOrder, isFalse, reason: 'the time still decides');
-      await first.setOrder([.weather, .card]);
+      await first.setOrder([.weather, .mail]);
 
       final again = TodayArrangement(saved);
       expect(again.shows(TodayTile.libraries), isFalse);
       expect(again.isOwnOrder, isTrue);
-      expect(again.all(suggested).take(2), [TodayTile.weather, TodayTile.card]);
+      expect(again.all(suggested).take(2), [TodayTile.weather, TodayTile.mail]);
       expect(again.all(suggested).toSet(), TodayTile.values.toSet());
 
       await again.reset();
@@ -254,12 +253,12 @@ void main() {
       final other = TodayArrangement(
         await preferences(
           jsonEncode({
-            'order': ['mail', 'a-tile-of-tomorrow', 'mail', 'card'],
+            'order': ['mail', 'a-tile-of-tomorrow', 'mail', 'week'],
             'off': ['gone', 'jammie'],
           }),
         ),
       );
-      expect(other.all(suggested).take(2), [TodayTile.mail, TodayTile.card]);
+      expect(other.all(suggested).take(2), [TodayTile.mail, TodayTile.week]);
       expect(other.all(suggested), hasLength(TodayTile.values.length));
       expect(other.shows(TodayTile.jammie), isFalse);
 
@@ -267,6 +266,52 @@ void main() {
         final arrangement = TodayArrangement(await preferences(broken));
         expect(arrangement.isUntouched, isTrue, reason: broken);
       }
+    });
+
+    group('from when the student card was a tile', () {
+      // As Ridge saved it: every tile in the student's order.
+      const order = [
+        'week', 'card', 'jammie', 'due', 'start', 'mail', 'study', 'guide', //
+        'weather', 'libraries', 'event', 'notices',
+      ];
+
+      test('keeps the order of everything else', () async {
+        for (final off in [
+          <String>[],
+          ['card', 'mail'],
+        ]) {
+          final saved = await preferences(
+            jsonEncode({'order': order, 'off': off}),
+          );
+          final arrangement = TodayArrangement(saved);
+          expect(arrangement.all(suggested).map((tile) => tile.id), [
+            ...order.where((id) => id != 'card'),
+          ]);
+          expect(arrangement.shows(TodayTile.mail), off.isEmpty);
+          expect(arrangement.hidCard, off.isNotEmpty);
+
+          // Also after the next change, and without the card in it.
+          await arrangement.show(TodayTile.guide, false);
+          final again = TodayArrangement(saved);
+          expect(again.all(suggested), arrangement.all(suggested));
+          expect(again.hidCard, off.isNotEmpty);
+        }
+      });
+
+      test('is untouched where only the card was hidden', () async {
+        final saved = await preferences(
+          jsonEncode({
+            'off': ['card'],
+          }),
+        );
+        final arrangement = TodayArrangement(saved);
+        // Edit Home has nothing to reset.
+        expect(arrangement.isUntouched, isTrue);
+        await arrangement.show(TodayTile.mail, false);
+        await arrangement.reset();
+        expect(arrangement.isUntouched, isTrue);
+        expect(TodayArrangement(saved).hidCard, isTrue);
+      });
     });
   });
 }

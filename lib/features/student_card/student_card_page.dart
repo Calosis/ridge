@@ -14,7 +14,6 @@ import '../../ui/ridge_select.dart';
 import '../practical/practical_topics.dart';
 import '../student/student_login_page.dart';
 import 'card_faces.dart';
-import 'card_flight.dart';
 import 'card_sheets.dart';
 
 import 'card_words.dart';
@@ -25,12 +24,9 @@ enum _Edit { photo, noPhoto, name, student, peopleSoft }
 /// the PeopleSoft ID when Ridge has it. For looking them up: it is not, and
 /// does not imitate, UCT's own student card.
 class StudentCardPage extends StatefulWidget {
-  const StudentCardPage({super.key, required this.store, this.from});
+  const StudentCardPage({super.key, required this.store});
 
   final CampusStore store;
-
-  /// The `CardFlight.tag` of the small card that opens into this one.
-  final Object? from;
 
   @override
   State<StudentCardPage> createState() => _StudentCardPageState();
@@ -231,19 +227,16 @@ class _StudentCardPageState extends State<StudentCardPage> {
   Widget _card(BuildContext context) {
     final gutters = ridgeGutters(context, max: RidgeSpace.maxContent);
     final room = context.window.size.width - gutters.horizontal;
-    return CardFlight(
-      tag: widget.from,
-      child: CardFront(
-        card: card,
-        actions: CardActions(
-          photo: _photoTapped,
-          enter: (number) => enterNumber(context, card, number),
-          settle: (number) => settleNumber(context, card, number),
-          retry: _retry,
-          signIn: _signIn,
-        ),
-        wide: room / MediaQuery.textScalerOf(context).scale(1) >= 540,
+    return CardFront(
+      card: card,
+      actions: CardActions(
+        photo: _photoTapped,
+        enter: (number) => enterNumber(context, card, number),
+        settle: (number) => settleNumber(context, card, number),
+        retry: _retry,
+        signIn: _signIn,
       ),
+      wide: room / MediaQuery.textScalerOf(context).scale(1) >= 540,
     );
   }
 }

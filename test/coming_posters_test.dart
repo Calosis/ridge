@@ -99,8 +99,10 @@ void main() {
         for (final (width, text) in const [
           (168.0, 1.0),
           (190.0, 1.0),
-          (212.0, 1.0),
-          (222.0, 1.05),
+          (216.0, 1.0),
+          (228.0, 1.0),
+          (240.0, 1.0),
+          (252.0, 1.05),
           (344.0, 1.0),
           (420.0, 1.05),
         ]) {
@@ -277,7 +279,7 @@ void main() {
       // Let go in the middle of nowhere.
       await tester.timedDrag(
         tile,
-        const Offset(-150, 0),
+        const Offset(-170, 0),
         const Duration(milliseconds: 900),
       );
       await tester.pumpAndSettle();

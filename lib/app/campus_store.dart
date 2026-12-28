@@ -25,8 +25,11 @@ import '../data/schedule/student_timetable.dart';
 import '../data/shuttles/shuttle_advice.dart' show JammieSheet, jammieAdvice;
 import '../data/shuttles/shuttle_repository.dart';
 import '../data/shuttles/shuttle_timetable.dart';
+import '../data/start/start_list.dart';
+import '../data/status/uct_status.dart';
 import '../data/student_card/student_card.dart';
 import '../data/study/study_desk.dart';
+import '../features/mail/inbox_check.dart';
 import '../features/notices/notices_feed.dart';
 
 class CampusStore extends ChangeNotifier {
@@ -75,9 +78,12 @@ class CampusStore extends ChangeNotifier {
   NoticesFeed? _notices;
   StudyDesk? _study;
   StudentCard? _card;
+  InboxCheck? _inbox;
   LiveData? _live;
+  UctStatus? _status;
   StudentTimetable? _classes;
   FollowedClubs? _followedClubs;
+  StartList? _startList;
   ExamWatch? _examWatch;
 
   /// Everything addressed to the student, for the bell, Today and the page.
@@ -101,9 +107,15 @@ class CampusStore extends ChangeNotifier {
   /// The student's name and UCT numbers, saved on this phone.
   StudentCard get card => _card ??= StudentCard(preferences, studentPortal);
 
+  /// Finds out how much mail is unread while Mail is closed.
+  InboxCheck get inbox => _inbox ??= InboxCheck(studentPortal, now: _now);
+
   /// The clubs and societies this student keeps at the top.
   FollowedClubs get followedClubs =>
       _followedClubs ??= FollowedClubs(preferences, personal);
+
+  /// What the student has done for the start of this year.
+  StartList get startList => _startList ??= StartList(preferences, personal);
 
   /// Waits for the next exam timetable and says when it is here.
   ExamWatch get examWatch => _examWatch ??= ExamWatch(
@@ -115,6 +127,9 @@ class CampusStore extends ChangeNotifier {
 
   /// What official pages say right now. Public, so signing out leaves it alone.
   LiveData get live => _live ??= LiveData(client: _client);
+
+  /// What UCT has posted about something that is down.
+  UctStatus get status => _status ??= UctStatus(live, now: _now);
 
   late final _theme = ValueNotifier(_savedTheme);
   DateTime? _catalogueVersion;
@@ -317,10 +332,13 @@ class CampusStore extends ChangeNotifier {
     _examWatch?.dispose();
     examSync.dispose();
     _followedClubs?.dispose();
+    _startList?.dispose();
     personal.dispose();
     _notices?.dispose();
     _study?.dispose();
     _card?.dispose();
+    _inbox?.dispose();
+    _status?.dispose();
     _live?.dispose();
     _classes?.dispose();
     studentPortal.dispose();

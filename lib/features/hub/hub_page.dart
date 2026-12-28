@@ -14,6 +14,7 @@ import '../campus_info/campus_info_page.dart';
 import '../practical/practical_page.dart';
 import '../practical/practical_topics.dart';
 import '../services/service_pages.dart';
+import '../start/start_now.dart';
 import '../today/pins/pin_button.dart';
 import '../today/pins/today_pins.dart';
 import '../today/pins/today_shelf.dart';
@@ -80,6 +81,7 @@ class _HubPageState extends State<HubPage> {
       store,
       store.content,
       store.personal,
+      store.startList,
       TodayShelf.of(store),
       _today,
     ]),
@@ -129,6 +131,7 @@ class _HubPageState extends State<HubPage> {
     // A session that lapsed is still a student's, so it says nothing here.
     final visitor = store.personal.isVisitor;
     final shelf = TodayShelf.of(store);
+    final start = StartNow.of(store, ClockScope.now(context));
     final groups = [
       for (final group in HubGroup.values)
         (
@@ -137,7 +140,8 @@ class _HubPageState extends State<HubPage> {
             for (final service in hubServices)
               if (service.group == group &&
                   service.listed &&
-                  service.available(content))
+                  service.available(content) &&
+                  (service.screen != HubScreen.start || start.inSeason))
                 (
                   service: service,
                   external: service.external(content),

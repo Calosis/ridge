@@ -19,16 +19,31 @@ Future<void> showEditPins(
   BuildContext context,
   CampusStore store, {
   TodayPin? chosen,
-}) => showRidgeSheet<void>(
-  context,
-  title: 'Your pins',
-  subtitle: 'Drag to move, or tap a pin.',
-  scrollable: false,
-  builder: (_) => _PinEditor(store: store, chosen: chosen),
-);
+}) {
+  final editor = GlobalKey<_PinEditorState>();
+  final shelf = TodayShelf.of(store);
+  return showRidgeSheet<void>(
+    context,
+    title: 'Your pins',
+    subtitle: 'Drag to move, or tap a pin.',
+    scrollable: false,
+    actions: [
+      ListenableBuilder(
+        listenable: shelf,
+        builder: (context, _) => RidgeButton(
+          label: 'Reset',
+          variant: RidgeButtonStyle.quiet,
+          small: true,
+          onPressed: shelf.isOwn ? () => editor.currentState?._reset() : null,
+        ),
+      ),
+    ],
+    builder: (_) => _PinEditor(key: editor, store: store, chosen: chosen),
+  );
+}
 
 class _PinEditor extends StatefulWidget {
-  const _PinEditor({required this.store, this.chosen});
+  const _PinEditor({super.key, required this.store, this.chosen});
 
   final CampusStore store;
   final TodayPin? chosen;
@@ -70,6 +85,9 @@ class _PinEditorState extends State<_PinEditor> {
     final saved = await change();
     if (mounted && saved == _unsaved) setState(() => _unsaved = !saved);
   }
+
+  /// Back to the pins that Ridge starts with.
+  void _reset() => _change(shelf.reset, done: 'Pins reset');
 
   /// [away] is not on the board, and keeps its place.
   void _arrange(List<TodayPin> pins, List<TodayPin> away) =>
@@ -311,10 +329,8 @@ class _PinEditorState extends State<_PinEditor> {
       ),
       null => (
         full ? 'Home is full. Remove a pin to add another.' : '',
-        shelf.isOwn ? 'Reset pins' : null,
-        () {
-          _change(shelf.reset, done: 'Pins reset');
-        },
+        null,
+        null,
       ),
     };
     return Semantics(

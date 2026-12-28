@@ -131,7 +131,7 @@ class HubTiles extends StatelessWidget {
       onLongPress: () => onPin(entry.service),
       child: Row(
         children: [
-          Icon(entry.service.icon, size: 32, color: paint.tone),
+          RidgeGlyph(entry.service.icon, size: 44, color: paint.tone),
           const SizedBox(width: RidgeSpace.m),
           Expanded(child: _Name(entry, context.type.lead)),
           if (entry.external) const HubLeaves(),
@@ -154,7 +154,7 @@ class HubTiles extends StatelessWidget {
             Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Icon(entry.service.icon, size: 32, color: paint.tone),
+                RidgeGlyph(entry.service.icon, size: 44, color: paint.tone),
                 const Spacer(),
                 if (entry.external) const HubLeaves(),
               ],
@@ -235,15 +235,15 @@ class HubDirectory extends StatelessWidget {
       onLongPress: () => onPin(entry.service),
       child: Container(
         constraints: const BoxConstraints(minHeight: 60),
-        padding: const EdgeInsets.fromLTRB(16, 12, 10, 12),
+        padding: const EdgeInsets.fromLTRB(14, 12, 10, 12),
         child: Row(
           children: [
-            Icon(
+            RidgeGlyph(
               entry.service.icon,
-              size: 24,
+              size: 32,
               color: context.rc.paint(entry.service.hue).tone,
             ),
-            const SizedBox(width: RidgeSpace.m),
+            const SizedBox(width: 10),
             Expanded(child: _Name(entry, context.type.label)),
             if (entry.external)
               const Padding(

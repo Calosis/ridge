@@ -5,6 +5,7 @@ import '../../../theme/ridge_theme.dart';
 import '../../../ui/landscape/posters/poster_painter.dart';
 import '../../../ui/ridge_components.dart';
 import '../coming_words.dart';
+import 'tile_frame.dart';
 
 /// A picture with its date, and under it what is on. Nothing in it is cut.
 class PosterCard extends StatelessWidget {
@@ -19,7 +20,13 @@ class PosterCard extends StatelessWidget {
   });
 
   /// Below this width a poster is [narrow].
-  static const wide = 204.0;
+  static const wide = 228.0;
+
+  static double _height({required bool large, required bool narrow}) => large
+      ? 140
+      : narrow
+      ? 160
+      : 180;
 
   final String title;
   final ComingWords words;
@@ -36,6 +43,7 @@ class PosterCard extends StatelessWidget {
   Widget build(BuildContext context) {
     // Larger words would lie over what is painted, so they stand under it.
     final large = MediaQuery.textScalerOf(context).scale(1) > 1.05;
+    final inside = narrow ? RidgeSpace.l : TileFrame.inside;
     final ink = PosterPainter.ink(poster, dark: context.isNight);
     return RidgeCard(
       padding: EdgeInsets.zero,
@@ -45,14 +53,19 @@ class PosterCard extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           SizedBox(
-            height: large ? 132 : 160,
+            height: _height(large: large, narrow: narrow),
             child: RepaintBoundary(
               child: CustomPaint(
                 painter: PosterPainter(poster, dark: context.isNight),
                 child: large
                     ? null
                     : Padding(
-                        padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+                        padding: EdgeInsets.fromLTRB(
+                          inside,
+                          RidgeSpace.m,
+                          RidgeSpace.m,
+                          0,
+                        ),
                         child: _Date(
                           poster.at,
                           narrow ? words.day : words.when,
@@ -64,7 +77,7 @@ class PosterCard extends StatelessWidget {
             ),
           ),
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+            padding: TileFrame.padding.copyWith(left: inside, right: inside),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -74,7 +87,7 @@ class PosterCard extends StatelessWidget {
                 ],
                 Text(title, style: context.type.lead),
                 if (words.detail.isNotEmpty) ...[
-                  const SizedBox(height: 2),
+                  const SizedBox(height: TileFrame.beside),
                   Text(words.detail, style: context.type.meta),
                 ],
               ],

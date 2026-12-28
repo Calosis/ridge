@@ -26,6 +26,7 @@ class TodayPage extends StatefulWidget {
     required this.onSignIn,
     required this.onShuttle,
     this.onEvent,
+    this.onWeek,
     this.weather,
     this.restoring = false,
   });
@@ -41,6 +42,9 @@ class TodayPage extends StatefulWidget {
 
   /// Opens one class on its day. Without it, classes open Schedule.
   final ValueChanged<StudentEvent>? onEvent;
+
+  /// Opens the week ahead.
+  final VoidCallback? onWeek;
 
   /// Owned by the shell, which shares the same sky with every tab.
   final CampusWeatherController? weather;
@@ -61,6 +65,7 @@ class _TodayPageState extends State<TodayPage> {
   Future<void> _refresh() => Future.wait([
     widget.briefing.refresh(),
     store.notices.refresh(force: true),
+    store.inbox.refresh(asked: true),
     ?widget.weather?.refresh(),
     store.content.refresh(force: true),
     store.examSync.refresh(),
@@ -117,6 +122,7 @@ class _TodayPageState extends State<TodayPage> {
             onSignIn: widget.onSignIn,
             onShuttle: widget.onShuttle,
             onEvent: widget.onEvent,
+            onWeek: widget.onWeek,
             onRetry: _ask,
           ),
         ),

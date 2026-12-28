@@ -1,4 +1,5 @@
 import '../../data/amathuba/amathuba_activity.dart';
+import '../../data/exams/exam_day.dart';
 import '../../data/exams/exam_details.dart';
 import '../../data/personal/personal_models.dart';
 import '../../data/portal/student_models.dart';
@@ -21,7 +22,12 @@ class TodayPlan {
     final instant = now.subtract(const Duration(hours: 2));
     this.exams = upcomingExams(exams, instant);
     final examStarts = {for (final e in this.exams) (e.courseCode, e.start)};
-    final items = <TodayItem>[for (final entry in own) TodayOwn(entry)];
+    examDay = ExamDay.near(now, exams: exams, own: own);
+    final items = <TodayItem>[
+      for (final entry in own)
+        // An exam the student typed in is on the card of its day.
+        if (!(examDay?.hasOwn(entry) ?? false)) TodayOwn(entry),
+    ];
     for (final event in events) {
       if (event.start == null) continue;
       if (isExamEvent(event) &&
@@ -71,15 +77,20 @@ class TodayPlan {
 
   bool get nextIsTomorrow => next?.day == today.add(const Duration(days: 1));
 
+  /// The exams of today, or from the evening before those of tomorrow.
+  late final ExamDay? examDay;
+
   /// The next exam, once it is close enough to keep in sight.
   StudentEvent? get closeExam {
+    if (examDay case final day?) return day.lead.isOwn ? null : day.lead.event;
     final exam = exams.firstOrNull;
     return exam == null || daysTo(exam) > closeExamDays ? null : exam;
   }
 
-  /// The close exam comes before everything else: it is today, or nothing on
-  /// the timetable comes before it.
+  /// The close exam comes before everything else: it is its day or the evening
+  /// before, or nothing on the timetable comes before it.
   bool get examFirst {
+    if (examDay != null) return true;
     final exam = closeExam;
     if (exam == null) return false;
     final before = ahead.firstOrNull ?? next;

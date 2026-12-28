@@ -154,9 +154,9 @@ class TodayWay extends StatelessWidget {
             children: [
               Padding(
                 padding: const EdgeInsets.fromLTRB(
+                  TileFrame.inside,
                   RidgeSpace.l,
-                  RidgeSpace.m,
-                  RidgeSpace.l,
+                  TileFrame.inside,
                   0,
                 ),
                 child: large
@@ -231,7 +231,7 @@ class _WayPainter extends CustomPainter {
   final TextStyle style;
   final TextScaler scaler;
 
-  static const _margin = RidgeSpace.l;
+  static const _margin = TileFrame.inside;
 
   /// The glow of the sun, over the highest point of the line.
   static const _glow = 12.0, _over = _glow + 3, _under = 9.0, _edge = 13.0;

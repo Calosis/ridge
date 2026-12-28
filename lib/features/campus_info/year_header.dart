@@ -16,6 +16,15 @@ import '../../ui/landscape/scene_light.dart';
 import '../../ui/landscape/year/year_ground.dart';
 import '../../ui/ridge_components.dart';
 
+/// Something that stands in front of the mountain in place of the ground of the
+/// season, [air] above the horizon and lower. The sun and the stars keep clear of
+/// what it `covers`, from the horizon at 0 and in its own units.
+typedef HeaderStage = ({
+  double air,
+  Rect Function(double width) covers,
+  Widget Function(SceneLight light, double scale, double land) build,
+});
+
 /// Where the year is at this minute: the campus or the Cape in its season,
 /// under the real sky, and in the sky how long it is until the next big date.
 /// While exams are written it is the exam hall, with the words on its wall.
@@ -29,6 +38,7 @@ class YearHeader extends StatelessWidget {
     this.unit = '',
     this.words = '',
     this.detail = '',
+    this.stage,
   });
 
   /// What the page is called.
@@ -39,6 +49,7 @@ class YearHeader extends StatelessWidget {
   /// "45", "days", "until lectures start", "Monday 8 February". Without a
   /// [count] the words stand alone.
   final String count, unit, words, detail;
+  final HeaderStage? stage;
 
   @override
   Widget build(BuildContext context) {
@@ -87,7 +98,11 @@ class YearHeader extends StatelessWidget {
         ),
       if (words.isNotEmpty && !(short && count.isNotEmpty))
         span(words, count.isEmpty ? type.title : type.heading),
-      if (detail.isNotEmpty) span(detail, type.lead),
+      if (detail.isNotEmpty)
+        span(
+          detail,
+          stage == null ? type.lead : type.lead.copyWith(height: 1.9),
+        ),
     ];
     return SliverPersistentHeader(
       pinned: true,
@@ -108,6 +123,7 @@ class YearHeader extends StatelessWidget {
         short: short,
         still: context.reduceMotion,
         back: !RidgePane.isRoot(context),
+        stage: stage,
       ),
     );
   }
@@ -131,6 +147,7 @@ class _YearDelegate extends SliverPersistentHeaderDelegate {
     required this.short,
     required this.still,
     required this.back,
+    required this.stage,
   });
 
   static const _bar = 56.0;
@@ -148,6 +165,7 @@ class _YearDelegate extends SliverPersistentHeaderDelegate {
   final EdgeInsets gutters;
   final TextScaler scaler;
   final bool short, still, back;
+  final HeaderStage? stage;
 
   double get _words => sizes.fold(0, (sum, size) => sum + size.height);
 
@@ -156,7 +174,12 @@ class _YearDelegate extends SliverPersistentHeaderDelegate {
   double get _land => short ? 46 : 58 * _scale;
 
   /// The mountain between the words and the ground.
-  double get _air => short ? 42 : 76;
+  double get _air => switch (stage) {
+    null => short ? 42 : 76,
+    // On its side a phone has room for it beside the words, not under them.
+    final stage when short => width > 600 ? 56 : stage.air * .66,
+    final stage => stage.air,
+  };
 
   double get _horizon => maxExtent - _land;
 
@@ -171,11 +194,12 @@ class _YearDelegate extends SliverPersistentHeaderDelegate {
       OverScrollHeaderStretchConfiguration();
 
   late final _view = LandscapeView(
-    center: .5,
+    // Beside what stands there, and not behind it.
+    center: stage == null ? .5 : .55,
     zoom: .80,
     wide: WideFraming(
       center: .5,
-      anchor: .74,
+      anchor: stage == null ? .74 : .46,
       zoom: .82,
       reach: _reach,
       sink: 0,
@@ -186,7 +210,9 @@ class _YearDelegate extends SliverPersistentHeaderDelegate {
   /// phone on its side runs over it, not into it.
   double get _reach {
     if (!short || sizes.isEmpty) return .36;
-    final under = _words - sizes.first.height + _air - 10;
+    final under = stage == null
+        ? _words - sizes.first.height + _air - 10
+        : _air - 4;
     return math.min(.36, under / heightOver(_horizon));
   }
 
@@ -314,13 +340,18 @@ class _YearDelegate extends SliverPersistentHeaderDelegate {
             pull: stretch.clamp(0, 100),
             view: _view,
             words: _rects,
+            trees: false,
             child: const SizedBox.shrink(),
           ),
         ),
         Positioned.fill(
-          child: RepaintBoundary(
-            child: CustomPaint(painter: _Ground(place, light, _scale, _land)),
-          ),
+          child:
+              stage?.build(light, _scale, _land) ??
+              RepaintBoundary(
+                child: CustomPaint(
+                  painter: _Ground(place, light, _scale, _land),
+                ),
+              ),
         ),
       ],
     );
@@ -353,7 +384,17 @@ class _YearDelegate extends SliverPersistentHeaderDelegate {
     return [
       Rect.fromLTWH(gutters.left, top, 190, _bar),
       for (final size in sizes)
-        Offset(gutters.left, (y += size.height) - size.height) & size,
+        // Beside a stage the sun has little room, and comes close to them.
+        (Offset(gutters.left, (y += size.height) - size.height) & size).inflate(
+          stage == null ? 0 : 7,
+        ),
+      if (stage?.covers(width / _scale) case final box?)
+        Rect.fromLTRB(
+          box.left * _scale,
+          _horizon + box.top * _scale,
+          box.right * _scale,
+          _horizon,
+        ),
     ];
   }();
 

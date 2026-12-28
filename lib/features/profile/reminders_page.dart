@@ -10,6 +10,7 @@ import '../../api/portal/student_portal.dart';
 import '../../core/calendar_reminders.dart';
 import '../../core/campus_clock.dart';
 import '../../data/freshness.dart';
+import '../../data/portal/student_models.dart' show uctTime;
 import '../../data/schedule/student_timetable.dart';
 import '../../theme/ridge_theme.dart';
 import '../../ui/ridge_components.dart';
@@ -19,6 +20,7 @@ import '../personal/personal_look.dart';
 import '../student/alert_notification_settings.dart';
 import '../student/alert_watch.dart';
 import '../student/student_login_page.dart';
+import '../week/week_offer.dart' show weekHourWords;
 import 'reminder_scene.dart';
 import 'reminder_timeline.dart';
 import 'reminder_words.dart';
@@ -42,13 +44,17 @@ class _RemindersPageState extends State<RemindersPage>
   bool noticesWatched = false;
 
   /// The choice the phone refused, to try again once it is allowed.
-  ({String calendar, int lead})? refused;
+  ({String name, Future<void> Function() again})? refused;
 
   /// The note about the refusal, to bring it into view.
   final problem = GlobalKey();
 
   /// What each bell was set to before it was switched off.
   final remembered = <String, int>{};
+  int rememberedHour = defaultWeekHour;
+
+  /// What the week ahead is called in the note about a refusal.
+  static const _week = 'your week ahead';
 
   CalendarReminders get reminders => widget.reminders;
 
@@ -98,15 +104,40 @@ class _RemindersPageState extends State<RemindersPage>
 
     setState(() => noticesWatched = watched);
     if (refused case final choice? when answer == true) {
-      await set(choice.calendar, choice.lead);
+      await choice.again();
     }
   }
 
-  Future<void> set(String calendar, int lead) async {
+  Future<void> set(String calendar, int lead) {
     final before = reminders.settings[calendar] ?? -1;
     if (before >= 0) remembered[calendar] = before;
+    return _choose(
+      calendar,
+      () => reminders.setLead(calendar, lead),
+      kept: () => lead < 0 || (reminders.settings[calendar] ?? -1) == lead,
+      again: () => set(calendar, lead),
+    );
+  }
+
+  /// Switches the week ahead on at [hour] on Sunday, or off with null.
+  Future<void> setWeek(int? hour) {
+    rememberedHour = reminders.weekHour ?? rememberedHour;
+    return _choose(
+      _week,
+      () => reminders.setWeekHour(hour),
+      kept: () => hour == null || reminders.weekHour == hour,
+      again: () => setWeek(hour),
+    );
+  }
+
+  Future<void> _choose(
+    String name,
+    Future<void> Function() change, {
+    required bool Function() kept,
+    required Future<void> Function() again,
+  }) async {
     try {
-      await reminders.setLead(calendar, lead);
+      await change();
     } on PlatformException {
       // Read below: the setting did not change.
     } on MissingPluginException {
@@ -114,11 +145,7 @@ class _RemindersPageState extends State<RemindersPage>
     }
     if (!mounted) return;
 
-    final kept = (reminders.settings[calendar] ?? -1) == lead;
-    setState(
-      () =>
-          refused = kept || lead < 0 ? null : (calendar: calendar, lead: lead),
-    );
+    setState(() => refused = kept() ? null : (name: name, again: again));
     if (refused == null) return;
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -152,6 +179,13 @@ class _RemindersPageState extends State<RemindersPage>
       // A visitor's own entries can buzz too, and so can those of a student
       // whose session UCT has ended.
       final own = planned.isNotEmpty || lapsed;
+      // Whoever has added something has a week to hear about.
+      final weekly =
+          reminders.week != null &&
+          (signedIn ||
+              own ||
+              reminders.weekHour != null ||
+              !(reminders.personal?.isEmpty ?? true));
       return RidgePage(
         title: 'Reminders',
         maxWidth: RidgeSpace.maxWide,
@@ -162,7 +196,7 @@ class _RemindersPageState extends State<RemindersPage>
         },
         refreshLabel: 'Checking your calendars',
         children: [
-          if (!signedIn && !own)
+          if (!signedIn && !own && !weekly)
             RidgeSignIn(
               title: 'A reminder before every class and exam',
               scene: DeskScene.reminders,
@@ -215,6 +249,7 @@ class _RemindersPageState extends State<RemindersPage>
               runGap: RidgeSpace.xl,
               children: [
                 if (loaded || own) ..._plan(context, planned, instant),
+                if (weekly) _weekAhead(context, planned),
                 if (!signedIn && !lapsed)
                   RidgeSignIn.section(
                     key: const ValueKey('sign-in'),
@@ -301,7 +336,9 @@ class _RemindersPageState extends State<RemindersPage>
   };
 
   Widget? _note(BuildContext context) {
-    final on = reminders.settings.values.any((lead) => lead >= 0);
+    final on =
+        reminders.weekHour != null ||
+        reminders.settings.values.any((lead) => lead >= 0);
     if (refused != null ||
         (allowed == false && (on || reminders.error != null))) {
       return RidgeNote(
@@ -309,7 +346,7 @@ class _RemindersPageState extends State<RemindersPage>
             ? 'You won’t get any reminders until you allow notifications for '
                   'Ridge.'
             : 'Allow notifications for Ridge first. Until then, '
-                  '${refused?.calendar ?? 'every calendar'} stays off.',
+                  '${refused?.name ?? 'every calendar'} stays off.',
         title: 'Notifications are off',
         tone: RidgeTone.caution,
         action: 'Open phone settings',
@@ -354,6 +391,42 @@ class _RemindersPageState extends State<RemindersPage>
         : c.coursePaint(reminder.courseCode);
   }
 
+  /// The one notification on Sunday about the week that follows.
+  Widget _weekAhead(BuildContext context, List<PlannedReminder> planned) {
+    final next = planned
+        .where((reminder) => reminder.source == ReminderSource.week)
+        .firstOrNull;
+    return _Part(
+      'Your week ahead',
+      key: const ValueKey('week'),
+      action: reminders.onOpenWeek == null ? null : 'See your week',
+      onAction: reminders.onOpenWeek,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          RidgeCard(
+            padding: EdgeInsets.zero,
+            child: _WeekBell(
+              hour: reminders.weekHour,
+              result: next != null
+                  ? 'the next one ${reminderDayInText(uctTime(next.at), ClockScope.now(context))}'
+                  // Nobody knows what waits on the phone without UCT.
+                  : lapsed
+                  ? ''
+                  : 'quiet while nothing is on',
+              onHour: setWeek,
+              onToggle: (on) => setWeek(on ? rememberedHour : null),
+            ),
+          ),
+          if (refused?.name == _week) ...[
+            const SizedBox(height: RidgeSpace.l),
+            ?_problem(context),
+          ],
+        ],
+      ),
+    );
+  }
+
   List<Widget> _plan(
     BuildContext context,
     List<PlannedReminder> planned,
@@ -383,7 +456,7 @@ class _RemindersPageState extends State<RemindersPage>
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           if (hero != null) ReminderScene(hero),
-          if (refused != null) ...[
+          if (refused != null && refused?.name != _week) ...[
             if (hero != null) const SizedBox(height: RidgeSpace.l),
             ?_problem(context),
           ] else if (offer != null) ...[
@@ -428,6 +501,7 @@ class _RemindersPageState extends State<RemindersPage>
             paint: _paint,
             later: reminders.later(instant),
             onOpen: reminders.onOpenItem,
+            onOpenWeek: reminders.onOpenWeek,
           ),
         ),
       // Bells are for UCT's calendars, which a visitor does not have.
@@ -473,15 +547,26 @@ class _RemindersPageState extends State<RemindersPage>
 
 /// A titled section that can stand in any column.
 class _Part extends StatelessWidget {
-  const _Part(this.title, {super.key, required this.child});
+  const _Part(
+    this.title, {
+    super.key,
+    this.action,
+    this.onAction,
+    required this.child,
+  });
 
   final String title;
+  final String? action;
+  final VoidCallback? onAction;
   final Widget child;
 
   @override
   Widget build(BuildContext context) => Column(
     crossAxisAlignment: CrossAxisAlignment.stretch,
-    children: [RidgeSection(title, first: true), child],
+    children: [
+      RidgeSection(title, first: true, action: action, onAction: onAction),
+      child,
+    ],
   );
 }
 
@@ -536,6 +621,44 @@ class _Limits extends StatelessWidget {
   );
 }
 
+/// The week ahead and its bell.
+class _WeekBell extends StatelessWidget {
+  const _WeekBell({
+    required this.hour,
+    required this.result,
+    required this.onHour,
+    required this.onToggle,
+  });
+
+  /// Null while it is off.
+  final int? hour;
+  final String result;
+  final ValueChanged<int> onHour;
+  final ValueChanged<bool> onToggle;
+
+  @override
+  Widget build(BuildContext context) => _Bell(
+    title: 'What the next week holds',
+    label: 'Your week ahead',
+    on: hour != null,
+    onToggle: onToggle,
+    result: Text(result, key: ValueKey(result), style: context.type.meta),
+    child: hour == null
+        ? null
+        : RidgeSelect<int>(
+            label: 'When it comes',
+            sheetTitle: 'Your week ahead',
+            compact: true,
+            value: hour!,
+            options: [
+              for (final hour in weekHours)
+                RidgeOption(hour, weekHourWords(hour)),
+            ],
+            onChanged: onHour,
+          ),
+  );
+}
+
 /// A calendar and its bell. The lead time reads as what it leads to.
 class _CalendarBell extends StatelessWidget {
   const _CalendarBell({
@@ -560,8 +683,61 @@ class _CalendarBell extends StatelessWidget {
   final ValueChanged<bool> onToggle;
 
   @override
+  Widget build(BuildContext context) => _Bell(
+    title: calendar,
+    label: '$calendar reminders',
+    on: lead >= 0,
+    onToggle: onToggle,
+    result: Text(
+      switch (next) {
+        final next? => reminderResult(next, now),
+        // Nobody knows without UCT.
+        null when !loaded => '',
+        null => 'nothing on it this week or next',
+      },
+      key: ValueKey((next?.id, next?.at)),
+      style: context.type.meta,
+    ),
+    child: lead < 0
+        ? null
+        : RidgeSelect<int>(
+            label: 'Remind me',
+            sheetTitle: calendar,
+            compact: true,
+            value: lead,
+            options: [
+              for (final entry in reminderLeadTimes.entries)
+                if (entry.key >= 0) RidgeOption(entry.key, entry.value),
+            ],
+            onChanged: onLead,
+          ),
+  );
+}
+
+/// What a bell is for, and under it when it rings and what that comes to.
+class _Bell extends StatelessWidget {
+  const _Bell({
+    required this.title,
+    required this.label,
+    required this.on,
+    required this.onToggle,
+    required this.result,
+    required this.child,
+  });
+
+  final String title;
+
+  /// For a screen reader, on the bell.
+  final String label;
+  final bool on;
+  final ValueChanged<bool> onToggle;
+  final Widget result;
+
+  /// Chooses when it rings. Null while it is off.
+  final Widget? child;
+
+  @override
   Widget build(BuildContext context) {
-    final on = lead >= 0;
     final duration = context.reduceMotion
         ? Duration.zero
         : RidgeMotion.standard;
@@ -576,61 +752,35 @@ class _CalendarBell extends StatelessWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(calendar, style: context.type.lead),
+                    Text(title, style: context.type.lead),
                     if (!on) Text('Off', style: context.type.meta),
                   ],
                 ),
               ),
               const SizedBox(width: RidgeSpace.m),
-              ReminderBell(
-                label: '$calendar reminders',
-                on: on,
-                onChanged: onToggle,
-              ),
+              ReminderBell(label: label, on: on, onChanged: onToggle),
             ],
           ),
           RidgeResize(
             duration: duration,
-            child: !on
-                ? const SizedBox(width: double.infinity)
-                : Padding(
-                    padding: const EdgeInsets.only(top: 6, bottom: 4),
-                    child: SizedBox(
-                      width: double.infinity,
-                      child: Wrap(
-                        spacing: 10,
-                        runSpacing: 6,
-                        crossAxisAlignment: WrapCrossAlignment.center,
-                        children: [
-                          RidgeSelect<int>(
-                            label: 'Remind me',
-                            sheetTitle: calendar,
-                            compact: true,
-                            value: lead,
-                            options: [
-                              for (final entry in reminderLeadTimes.entries)
-                                if (entry.key >= 0)
-                                  RidgeOption(entry.key, entry.value),
-                            ],
-                            onChanged: onLead,
-                          ),
-                          AnimatedSwitcher(
-                            duration: duration,
-                            child: Text(
-                              switch (next) {
-                                final next? => reminderResult(next, now),
-                                // Nobody knows without UCT.
-                                null when !loaded => '',
-                                null => 'nothing on it this week or next',
-                              },
-                              key: ValueKey((next?.id, next?.at)),
-                              style: context.type.meta,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
+            child: switch (child) {
+              null => const SizedBox(width: double.infinity),
+              final child => Padding(
+                padding: const EdgeInsets.only(top: 6, bottom: 4),
+                child: SizedBox(
+                  width: double.infinity,
+                  child: Wrap(
+                    spacing: 10,
+                    runSpacing: 6,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      child,
+                      AnimatedSwitcher(duration: duration, child: result),
+                    ],
                   ),
+                ),
+              ),
+            },
           ),
         ],
       ),
@@ -690,7 +840,7 @@ class _ReminderBellState extends State<ReminderBell>
         focusRadius: 24,
         onTap: () => widget.onChanged(!on),
         child: AnimatedContainer(
-          duration: context.reduceMotion ? Duration.zero : RidgeMotion.standard,
+          duration: context.motion(RidgeMotion.standard),
           width: 48,
           height: 48,
           alignment: Alignment.center,
@@ -725,7 +875,7 @@ class _ReminderBellState extends State<ReminderBell>
   }
 }
 
-class _RemindersSkeleton extends StatelessWidget {
+class _RemindersSkeleton extends StatelessWidget implements RidgeStandIn {
   const _RemindersSkeleton();
 
   @override

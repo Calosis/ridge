@@ -122,7 +122,7 @@ class HoursName extends StatelessWidget {
       depth: .985,
       label: spoken,
       child: AnimatedContainer(
-        duration: context.reduceMotion ? Duration.zero : RidgeMotion.quick,
+        duration: context.motion(RidgeMotion.quick),
         constraints: const BoxConstraints(minHeight: 44),
         margin: const EdgeInsets.symmetric(horizontal: RidgeSpace.s),
         padding: const EdgeInsets.symmetric(

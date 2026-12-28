@@ -11,6 +11,7 @@ import '../../amathuba/amathuba_account.dart';
 import '../../amathuba/course_pins.dart';
 import '../../amathuba/known_courses.dart';
 import '../../hub/hub_services.dart';
+import '../today_arrangement.dart';
 
 /// Two wide places and two full rows on a phone. More is a list, not a shelf.
 const maxTodayPins = 10;
@@ -102,24 +103,47 @@ class TodayPin {
   String toString() => '${kind?.name}:$id';
 }
 
-/// Ridge's own choice for [pages], behind up to two of [courses].
+const _card = TodayPin.page('card');
+
+/// The student card behind [pins], if it isn't among them and a place is free.
+List<TodayPin> _withCard(List<TodayPin> pins) =>
+    pins.contains(_card) || pins.length >= maxTodayPins
+    ? pins
+    : [...pins, _card];
+
+/// Ridge's own choice of pages, behind up to two of [courses].
 ///
-/// Amathuba itself is never in it: the dock leads there. Nor is the student
-/// card, which has a tile of its own on Today.
+/// Amathuba itself is never in it: the dock leads there. A student has their
+/// card in it. Without [card], because they had hidden it on Today, the library
+/// has that place.
 List<TodayPin> suggestedPins({
   required bool visitor,
   Iterable<TodayPin> courses = const [],
   List<String>? fromHub,
+  bool card = true,
 }) {
   final lead = courses.take(2).toList();
   final pages =
       fromHub ??
-      (visitor
-          ? const ['Jammie', 'library-hours', 'academic-dates', 'clubs']
-          : lead.isEmpty
-          ? const ['Results', 'Mail', 'Jammie', 'library']
-          : const ['Mail', 'Results', 'Jammie', 'library']);
-  return [...lead, for (final id in pages.toSet()) TodayPin.page(id)];
+      [
+        if (visitor) ...[
+          'Jammie',
+          'library-hours',
+          'academic-dates',
+          'clubs',
+        ] else if (lead.isEmpty) ...[
+          'Results',
+          'Mail',
+          'Jammie',
+        ] else ...[
+          'Mail',
+          'Results',
+          'Jammie',
+        ],
+        if (!visitor && !card) 'library',
+      ];
+  final pins = [...lead, for (final id in pages.toSet()) TodayPin.page(id)];
+  return card && !visitor ? _withCard(pins) : pins;
 }
 
 /// The pins on Today, on this phone only.
@@ -153,6 +177,10 @@ class TodayShelf extends ChangeNotifier {
 
   static String keyOf(String space) => 'today.pins.v1.$space';
 
+  /// Beside the pins once they were saved by a Ridge that has the student card
+  /// among them, and no longer as a tile.
+  static const _cardKey = 'card';
+
   /// The pins the Hub had before they moved here. Read, never written.
   static const hubKey = 'hubPins';
 
@@ -163,6 +191,10 @@ class TodayShelf extends ChangeNotifier {
   final _coursePins = CoursePins.instance;
 
   late String _space;
+
+  /// The student had hidden the card while it was a tile. It doesn't come back
+  /// as a pin by itself.
+  late final _cardHidden = TodayArrangement(_preferences).hidCard;
 
   /// The student's own shelf. Null while it follows Ridge's choice.
   List<TodayPin>? _own;
@@ -189,6 +221,7 @@ class TodayShelf extends ChangeNotifier {
         TodayPin.course(course, owner: _account.id),
     ],
     fromHub: _fresh ? null : _hubPins,
+    card: !_cardHidden,
   );
 
   /// Courses on the shelf that wait for Amathuba to be connected again.
@@ -225,9 +258,8 @@ class TodayShelf extends ChangeNotifier {
   /// Whether Ridge may still suggest [pin] to whoever uses it now.
   bool offers(TodayPin pin) => pin.kind != PinKind.course || _visible(pin);
 
-  /// Today says these on the shelf, so their tiles stay away.
+  /// Today says it on the shelf, so its tile stays away.
   bool get showsMail => contains(const TodayPin.page('Mail'));
-  bool get showsCard => contains(const TodayPin.page('card'));
 
   TodayPin courseOf(AmathubaCourse course) =>
       TodayPin.course(course, owner: _account.id);
@@ -341,7 +373,13 @@ class TodayShelf extends ChangeNotifier {
     final read = [for (final json in pins) ?TodayPin.fromJson(json)];
     // An empty shelf is a choice. One that could not be read is not.
     if (read.isEmpty && pins.isNotEmpty) return;
-    _own = List.unmodifiable({...read});
+    final own = {...read}.toList();
+    // The card was a tile when this was saved, and must not just vanish. The
+    // next change is saved with the key, so whoever takes it away is not given
+    // it again.
+    final owed =
+        saved[_cardKey] != true && !_personal.isVisitor && !_cardHidden;
+    _own = List.unmodifiable(owed ? _withCard(own) : own);
   }
 
   Future<bool> _save() async {
@@ -350,6 +388,7 @@ class TodayShelf extends ChangeNotifier {
       return await _preferences.setString(
         keyOf(_space),
         jsonEncode({
+          _cardKey: true,
           if (_own case final own?)
             'pins': [for (final pin in own) pin.toJson()],
         }),

@@ -259,7 +259,7 @@ class _FloatingChip extends StatelessWidget {
         child: Padding(
           padding: const EdgeInsets.symmetric(vertical: 3),
           child: AnimatedContainer(
-            duration: context.reduceMotion ? Duration.zero : RidgeMotion.quick,
+            duration: context.motion(RidgeMotion.quick),
             curve: RidgeMotion.curve,
             constraints: const BoxConstraints(minHeight: 38),
             padding: EdgeInsets.fromLTRB(

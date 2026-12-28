@@ -289,7 +289,7 @@ class _Story extends StatelessWidget {
   }
 }
 
-class _NewsSkeleton extends StatelessWidget {
+class _NewsSkeleton extends StatelessWidget implements RidgeStandIn {
   const _NewsSkeleton();
 
   @override

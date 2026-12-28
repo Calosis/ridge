@@ -220,7 +220,7 @@ class _SearchPageState extends State<SearchPage> {
     final next = _nextClass(now);
     final bus = nextJammieFor(store, now);
     final destinations = {
-      for (final destination in campusDestinations(store))
+      for (final destination in campusDestinations(store, now: now))
         destination.title: destination,
     };
     return [
@@ -296,7 +296,11 @@ class _SearchPageState extends State<SearchPage> {
           (rank, _routeRow(context, route)),
       ]),
       _Group('Services', [
-        for (final (rank, destination) in searchDestinations(store, query))
+        for (final (rank, destination) in searchDestinations(
+          store,
+          query,
+          now: now,
+        ))
           (rank, _destinationRow(context, destination)),
       ]),
       _Group('How do I', [

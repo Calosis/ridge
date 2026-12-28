@@ -12,6 +12,7 @@ import '../coming_kind.dart';
 import '../coming_words.dart';
 import '../today_facts.dart';
 import 'poster_card.dart';
+import 'tile_frame.dart';
 
 /// The next dates as posters in one row to swipe: exams, events and public
 /// holidays. On a wide screen they hang side by side.
@@ -31,10 +32,10 @@ class ComingTile extends StatelessWidget {
   final DateTime now;
   final ValueChanged<ComingDate> onOpen;
 
-  static const _gap = RidgeSpace.m;
+  static const _gap = TileFrame.between;
 
   /// How wide a poster is in the row, and the narrowest one side by side.
-  static const _width = 212.0, _narrow = 168.0;
+  static const _width = 240.0, _narrow = 168.0;
 
   /// Its own page says when and where, so that is read too.
   Widget _read(

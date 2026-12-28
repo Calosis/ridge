@@ -20,11 +20,19 @@ class TodayArrangement extends ChangeNotifier {
   static final _known = Expando<TodayArrangement>();
   static const _key = 'today.arrangement.v1';
 
+  /// The student card was a tile until it became a pin.
+  static const _card = 'card';
+
   final SharedPreferences _preferences;
 
   /// The student's own order. Null while Ridge decides by the time of day.
   List<TodayTile>? _order;
   final _off = <TodayTile>{};
+
+  /// The card had been hidden on this phone. Kept for good, because it still
+  /// says that nobody wants it on Home: see `TodayShelf`.
+  bool get hidCard => _hidCard;
+  bool _hidCard = false;
 
   bool get isOwnOrder => _order != null;
   bool get isUntouched => !isOwnOrder && _off.isEmpty;
@@ -65,7 +73,9 @@ class TodayArrangement extends ChangeNotifier {
       ];
       final order = tiles(saved['order']);
       _order = order.isEmpty ? null : {...order}.toList();
-      _off.addAll(tiles(saved['off']));
+      final off = saved['off'];
+      _off.addAll(tiles(off));
+      _hidCard = off is List && off.contains(_card);
     } on FormatException {
       // Ridge’s own order is always a good one.
     }
@@ -76,13 +86,13 @@ class TodayArrangement extends ChangeNotifier {
     List<String> ids(Iterable<TodayTile> tiles) => [
       for (final tile in tiles) tile.id,
     ];
-    await (isUntouched
+    await (isUntouched && !_hidCard
         ? _preferences.remove(_key)
         : _preferences.setString(
             _key,
             jsonEncode({
               if (_order case final order?) 'order': ids(order),
-              'off': ids(_off),
+              'off': [...ids(_off), if (_hidCard) _card],
             }),
           ));
   }

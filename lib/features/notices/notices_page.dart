@@ -14,6 +14,7 @@ import '../amathuba/amathuba_page.dart';
 import '../amathuba/amathuba_updates_page.dart';
 import '../student/alert_notification_settings.dart';
 import '../student/service_states.dart';
+import '../status/status_notice.dart';
 import '../student/student_login_page.dart';
 import 'notice_row.dart';
 import 'notices_feed.dart';
@@ -299,6 +300,7 @@ class _NoticesPageState extends State<NoticesPage> {
 
   /// What is missing from this list, and why. Never a reason to call it empty.
   List<Widget> _notes(BuildContext context) => [
+    _padded(context, [StatusNotice(store: widget.store)]),
     if (feed.stateOf(NoticeSource.uct) == NoticeSourceState.ended)
       _padded(context, [
         Padding(

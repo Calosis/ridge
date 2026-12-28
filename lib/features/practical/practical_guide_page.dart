@@ -502,7 +502,7 @@ class _Situations extends StatelessWidget {
 }
 
 /// A page that is still being read: the answers, then the subjects.
-class GuideSkeleton extends StatelessWidget {
+class GuideSkeleton extends StatelessWidget implements RidgeStandIn {
   const GuideSkeleton({super.key});
 
   @override

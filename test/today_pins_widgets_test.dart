@@ -293,7 +293,7 @@ void main() {
     ];
     expect({for (final page in pages) page.top}, hasLength(1));
     expect({for (final page in pages) page.width}, hasLength(1));
-    expect(pages.first.top - tile.bottom, 24);
+    expect(pages.first.top - tile.bottom, 28);
     expect(
       tester.getRect(find.byType(TodayPins)).bottom - pages.first.bottom,
       greaterThanOrEqualTo(16),
@@ -323,7 +323,10 @@ void main() {
       final shelf = TodayShelf.of(store);
       await _pump(tester, store);
       await _edit(tester);
-      expect(find.text('Reset pins'), findsNothing);
+      // Always there, and only of use once something has changed.
+      RidgeButton reset() =>
+          tester.widget<RidgeButton>(find.widgetWithText(RidgeButton, 'Reset'));
+      expect(reset().onPressed, isNull);
 
       await tester.tap(find.bySemanticsLabel('Remove Mail'));
       await tester.pumpAndSettle();
@@ -336,15 +339,18 @@ void main() {
 
       await tester.tap(find.bySemanticsLabel('Remove Jammie'));
       await tester.pumpAndSettle();
-      // Choosing a pin and letting go of it.
-      for (var i = 0; i < 2; i++) {
-        await tester.tapAt(_pin(tester, 'Mail'));
-        await tester.pumpAndSettle();
-      }
-      await tester.tap(find.text('Reset pins'));
+      await tester.tap(find.text('Reset'));
       await tester.pumpAndSettle();
-      expect(_shown(tester), ['Results', 'Mail', 'Jammie', 'library']);
+      expect(_shown(tester), ['Results', 'Mail', 'Jammie', 'card']);
       expect(shelf.isOwn, isFalse);
+      expect(reset().onPressed, isNull);
+
+      // A tap by mistake costs nobody their pins.
+      expect(find.text('Pins reset'), findsOneWidget);
+      await tester.tap(find.text('Undo'));
+      await tester.pumpAndSettle();
+      expect(_shown(tester), ['Results', 'Mail', 'card']);
+      expect(shelf.isOwn, isTrue);
     });
 
     testWidgets('adds from the list, and finds what is not in it', (
@@ -396,7 +402,7 @@ void main() {
       final (store, _) = await pinsStore();
       await _pump(tester, store);
       await _edit(tester);
-      final from = _pin(tester, 'Library'), to = _pin(tester, 'Results');
+      final from = _pin(tester, 'Student card'), to = _pin(tester, 'Results');
       final drag = await tester.startGesture(from);
       for (var step = 1; step <= 6; step++) {
         await tester.pump(const Duration(milliseconds: 60));
@@ -407,8 +413,8 @@ void main() {
       expect(TodayShelf.of(store).isOwn, isFalse);
       await drag.up();
       await tester.pumpAndSettle();
-      expect(_shown(tester), ['library', 'Results', 'Mail', 'Jammie']);
-      expect(TodayShelf.of(store).pins.first.id, 'library');
+      expect(_shown(tester), ['card', 'Results', 'Mail', 'Jammie']);
+      expect(TodayShelf.of(store).pins.first.id, 'card');
     });
 
     testWidgets('keeps courses among courses and pages among pages', (
@@ -420,7 +426,7 @@ void main() {
       await _edit(tester);
       const before = [
         'CSC2002S2026', 'MAM2000W2026', //
-        'Mail', 'Results', 'Jammie', 'library',
+        'Mail', 'Results', 'Jammie', 'card',
       ];
       expect(_shown(tester), before);
 
@@ -477,7 +483,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('Move right'));
       await tester.pumpAndSettle();
-      expect(_shown(tester), ['Results', 'Jammie', 'Mail', 'library']);
+      expect(_shown(tester), ['Results', 'Jammie', 'Mail', 'card']);
       for (var i = 0; i < 2; i++) {
         await tester.tap(find.text('Move right'), warnIfMissed: false);
         await tester.pumpAndSettle();
@@ -485,7 +491,7 @@ void main() {
       }
       await tester.tap(find.text('Move left'));
       await tester.pumpAndSettle();
-      expect(_shown(tester), ['Results', 'Jammie', 'Mail', 'library']);
+      expect(_shown(tester), ['Results', 'Jammie', 'Mail', 'card']);
 
       // Keyboard.
       Focus.of(tester.element(_name('Jammie'))).requestFocus();
@@ -495,7 +501,7 @@ void main() {
       expect(_shown(tester).first, 'Jammie');
       await tester.sendKeyEvent(LogicalKeyboardKey.delete);
       await tester.pumpAndSettle();
-      expect(_shown(tester), ['Results', 'Mail', 'library']);
+      expect(_shown(tester), ['Results', 'Mail', 'card']);
 
       // Screen reader.
       const right = CustomSemanticsAction(label: 'Move right');
@@ -520,7 +526,7 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      expect(_shown(tester), ['Mail', 'Results', 'library']);
+      expect(_shown(tester), ['Mail', 'Results', 'card']);
       handle.dispose();
     });
 
@@ -620,6 +626,40 @@ void main() {
       }
     }
   });
+
+  for (final width in [320.0, 360.0, 412.0]) {
+    testWidgets('Ridge’s choice is readable at $width px', (tester) async {
+      for (final courses in [<AmathubaCourse>[], pinCourses]) {
+        for (final text in [1.0, 1.3, 1.5, 2.0]) {
+          final (store, _) = await pinsStore(courses: courses);
+          await _pump(tester, store, size: Size(width, 900), text: text);
+          _expectWhole(tester);
+          expect(_shown(tester).last, 'card');
+          // On one line or on two, but never "Stude-nt".
+          expect(
+            _lines(tester, 'Student card').join(' '),
+            'Student card',
+            reason: '$text',
+          );
+          final name = tester.renderObject<RenderParagraph>(
+            find.descendant(
+              of: _name('Student card'),
+              matching: find.byType(RichText),
+            ),
+          );
+          for (final (start, end) in [(0, 7), (8, 12)]) {
+            expect(
+              name.getBoxesForSelection(
+                TextSelection(baseOffset: start, extentOffset: end),
+              ),
+              hasLength(1),
+              reason: '$text',
+            );
+          }
+        }
+      }
+    });
+  }
 
   group('Pin to Home', () {
     Future<void> button(

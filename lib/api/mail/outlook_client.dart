@@ -12,6 +12,7 @@ import '../../data/mail/mail_errors.dart';
 import '../../data/mail/mail_models.dart';
 import '../../data/mail/mail_writing.dart';
 import '../portal/student_portal.dart';
+import '../transport/reach.dart';
 import '../transport/reading.dart';
 
 export '../../data/mail/mail_access.dart';
@@ -328,6 +329,7 @@ class OutlookClient {
                 stopped: () => _closed || late,
               )
             : await _client.send(request);
+        Reach.instance.answered(request.url.host, response.statusCode);
         if (once && accept.contains(response.statusCode)) {
           // It has been sent. Losing the rest of the reply changes nothing.
           response.stream.drain<void>().ignore();
@@ -339,8 +341,9 @@ class OutlookClient {
           partial: request.method != 'GET',
         );
       })().timeout(timeout);
-    } on TimeoutException {
+    } on TimeoutException catch (error) {
       late = true;
+      Reach.instance.failed(request.url.host, error);
       if (once) throw const MailOutcomeUnknown();
       if (request.method != 'GET') throw const MailNoAnswer();
       throw const PortalException.of(
@@ -349,6 +352,7 @@ class OutlookClient {
         detail: 'Timeout',
       );
     } on http.ClientException catch (error) {
+      Reach.instance.failed(request.url.host, error);
       if (once && !_neverLeft(error)) throw const MailOutcomeUnknown();
       throw const PortalException.of(Trouble.offline, who: 'Outlook');
     } on HttpException {
@@ -468,6 +472,21 @@ class OutlookClient {
       'id,displayName,unreadItemCount,totalItemCount,childFolderCount';
 
   Future<List<MailFolder>> folders() => _folderList(['mailFolders']);
+
+  /// How many messages in the inbox are unread, or null when Outlook does not
+  /// say.
+  Future<int?> unreadInInbox() async {
+    final value = await _get(
+      graphUri(
+        ['mailFolders', MailFolderKind.inbox.wellKnown],
+        query: {r'$select': 'unreadItemCount'},
+      ),
+    );
+    return switch (value['unreadItemCount']) {
+      final num unread when unread >= 0 => unread.toInt(),
+      _ => null,
+    };
+  }
 
   Future<List<MailFolder>> _folderList(List<String> path) async {
     final folders = <MailFolder>[];

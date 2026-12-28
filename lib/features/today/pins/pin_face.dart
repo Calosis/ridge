@@ -137,7 +137,7 @@ class PinFaces {
   ]);
 
   late final _pages = {
-    for (final page in campusDestinations(store)) page.id: page,
+    for (final page in campusDestinations(store, now: now)) page.id: page,
   };
   late final _courses = {
     for (final course in KnownCourses.instance.all ?? const <AmathubaCourse>[])

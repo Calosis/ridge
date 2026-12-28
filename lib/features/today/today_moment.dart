@@ -25,7 +25,8 @@ enum TodayMoment {
   factory TodayMoment.of(TodayPlan plan, AcademicYear? year) {
     final now = plan.now;
     final season = year?.seasonOn(now)?.kind;
-    if (plan.closeExam != null ||
+    if (plan.examDay != null ||
+        plan.closeExam != null ||
         season == AcademicKind.exams ||
         season == AcademicKind.supplementary ||
         season == AcademicKind.consolidation) {
@@ -65,8 +66,9 @@ enum TodayGroup {
 ///
 /// [id] is what the phone remembers, so it never changes.
 enum TodayTile {
-  card('card', 'Student card', TodayGroup.me),
   due('due', 'Due soon', TodayGroup.me),
+  start('start', 'Start of the year', TodayGroup.me),
+  week('week', 'Your week ahead', TodayGroup.me),
   mail('mail', 'Unread mail', TodayGroup.me),
   study('study', 'Study time', TodayGroup.me),
   guide('guide', 'Good to know', TodayGroup.me),
@@ -93,21 +95,20 @@ enum TodayTile {
 const _first = <TodayMoment, List<TodayTile>>{
   .classes: [.jammie, .weather],
   .gap: [.libraries, .weather],
-  .evening: [.jammie, .weather],
+  .evening: [.week, .jammie, .weather],
+  .weekend: [.week],
   .exams: [.study, .libraries, .jammie, .guide],
   .holiday: [.libraries, .weather],
 };
 
-/// The order Ridge suggests for [moment]. The student card leads, and in its
-/// group whatever is [pressing] comes first.
+/// The order Ridge suggests for [moment]. In its group, whatever is [pressing]
+/// comes first.
 List<TodayTile> suggestedOrder(
   TodayMoment moment, {
   Set<TodayTile> pressing = const {},
 }) {
-  final usual = {...?_first[moment], ...TodayTile.values}
-    ..remove(TodayTile.card);
+  final usual = {...?_first[moment], ...TodayTile.values};
   return [
-    TodayTile.card,
     for (final group in TodayGroup.values)
       for (final first in [true, false])
         ...usual.where(

@@ -46,7 +46,7 @@ class HubDoors extends StatelessWidget {
           ),
         ),
         const SizedBox(width: RidgeSpace.m),
-        Icon(door.icon, size: 40, color: context.rc.paint(door.hue).tone),
+        RidgeGlyph(door.icon, size: 48, color: context.rc.paint(door.hue).tone),
       ],
     ),
   );

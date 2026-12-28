@@ -26,6 +26,7 @@ List<AddedData> addedDataOf(CampusStore store) => [
   AddedData(find: store.study.find, delete: store.study.delete),
   AddedData(find: store.card.find, delete: store.card.delete),
   AddedData(find: store.followedClubs.find, delete: store.followedClubs.delete),
+  AddedData(find: store.startList.find, delete: store.startList.delete),
   AddedData(
     find: TodayShelf.of(store).find,
     delete: TodayShelf.of(store).delete,

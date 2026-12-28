@@ -7,8 +7,6 @@ import 'package:ridge/api/portal/student_portal.dart';
 import 'package:ridge/app/campus_store.dart';
 import 'package:ridge/data/student_card/student_card.dart';
 import 'package:ridge/features/student_card/student_card_page.dart';
-import 'package:ridge/features/student_card/student_card_small.dart';
-import 'package:ridge/theme/ridge_theme.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../support/student_card_fixtures.dart';
@@ -61,56 +59,6 @@ void main() {
   galleryDeviceTest('student_card-page', () {
     signedIn();
     return page();
-  });
-
-  /// The small card on a page of its own, as wide as Today makes it.
-  Widget small(double width) {
-    if (opened == null) open();
-    return Builder(
-      builder: (context) => Scaffold(
-        backgroundColor: context.rc.canvas,
-        body: Align(
-          alignment: const Alignment(0, -.35),
-          child: SizedBox(
-            width: width,
-            child: StudentCardSmall(store: store),
-          ),
-        ),
-      ),
-    );
-  }
-
-  galleryTest('small', (tester, brightness, look) async {
-    signedIn();
-    await pumpGallery(tester, small(380), brightness: brightness);
-    await shoot(tester, 'student_card-small-$look');
-    await tester.tap(find.byType(StudentCardSmall));
-    await tester.pump();
-    for (final step in [1, 2, 3]) {
-      await tester.pump(const Duration(milliseconds: 60));
-      await shoot(tester, 'student_card-flight$step-$look');
-    }
-    await tester.pumpAndSettle();
-    await shoot(tester, 'student_card-landed-$look');
-  });
-
-  galleryTest('small, narrow and large', (tester, brightness, look) async {
-    signedIn(name: 'Nomathemba van der Westhuizen-Example', person: '5');
-    await pumpGallery(
-      tester,
-      small(288),
-      brightness: brightness,
-      size: smallPhone,
-    );
-    await shoot(tester, 'student_card-small-narrow-$look');
-    await pumpGallery(
-      tester,
-      small(288),
-      brightness: brightness,
-      size: smallPhone,
-      textScale: 2,
-    );
-    await shoot(tester, 'student_card-small-large-$look');
   });
 
   galleryTest('with a photo', (tester, brightness, look) async {
@@ -188,7 +136,7 @@ void main() {
     }
   });
 
-  galleryTest('one number, to and from the small card', (
+  galleryTest('one number, and adding the other', (
     tester,
     brightness,
     look,
@@ -197,15 +145,10 @@ void main() {
     sources.fees = () async => {};
     await pumpGallery(
       tester,
-      small(328),
+      page(),
       brightness: brightness,
       size: const Size(360, 780),
     );
-    await tester.tap(find.byType(StudentCardSmall));
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 120));
-    await shoot(tester, 'student_card-one-flight-$look');
-    await tester.pumpAndSettle();
     await shoot(tester, 'student_card-one-360-$look');
     await tester.tap(find.byTooltip('Change the card'));
     await tester.pumpAndSettle();

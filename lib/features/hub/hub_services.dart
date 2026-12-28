@@ -15,6 +15,8 @@ import '../mail/outlook_page.dart';
 import '../practical/practical_topics.dart' show openPracticalGuide;
 import '../services/library_page.dart';
 import '../services/service_pages.dart';
+import '../start/start_page.dart';
+import '../status/status_page.dart';
 import '../student/student_service_page.dart';
 import '../student_card/student_card_page.dart';
 import '../study/study_entries.dart';
@@ -43,6 +45,8 @@ enum HubScreen {
   jammie,
   clubs,
   wellness,
+  status,
+  start,
 }
 
 /// One service, however it is reached: a Ridge screen, an entry in UCT's
@@ -151,6 +155,16 @@ const hubServices = [
     RidgeHue.fynbos,
     screen: HubScreen.jammie,
     featureId: '23012',
+  ),
+  // Only while it is of use, see `StartNow.inSeason`.
+  HubService(
+    'start',
+    'Start of the year',
+    PhosphorIconsDuotone.backpack,
+    RidgeHue.protea,
+    group: HubGroup.study,
+    pinTitle: 'Year start',
+    screen: HubScreen.start,
   ),
   HubService(
     'planner',
@@ -298,6 +312,14 @@ const hubServices = [
     featureTitle: 'wellness',
   ),
   HubService(
+    'status',
+    'Is it down?',
+    PhosphorIconsDuotone.storefront,
+    RidgeHue.atlantic,
+    group: HubGroup.support,
+    screen: HubScreen.status,
+  ),
+  HubService(
     'card',
     'Student card',
     PhosphorIconsDuotone.identificationCard,
@@ -412,6 +434,10 @@ Future<void> openHubService(
       onShuttle();
     case HubScreen.clubs:
       await ridgePush(context, ClubsPage(store: store));
+    case HubScreen.status:
+      await ridgePush(context, StatusPage(store: store));
+    case HubScreen.start:
+      await ridgePush(context, StartPage(store: store));
     case HubScreen.wellness:
       // UCT's own guide where its catalogue has one, not its website.
       if (feature != null &&

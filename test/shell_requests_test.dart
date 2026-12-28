@@ -6,18 +6,21 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:ridge/api/mail/outlook_client.dart';
 import 'package:ridge/api/portal/student_portal.dart';
 import 'package:ridge/api/transport/reading.dart';
 import 'package:ridge/app/campus_store.dart';
 import 'package:ridge/app/ridge_shell.dart';
 import 'package:ridge/data/live/live.dart';
+import 'package:ridge/features/mail/inbox_check.dart';
+import 'package:ridge/features/today/pins/pin_board.dart';
 import 'package:ridge/theme/ridge_theme.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'support/campus_snapshots.dart';
 
 class _Store extends CampusStore {
-  _Store(super.preferences, {super.portal})
+  _Store(super.preferences, {super.portal, this.mailbox})
     : super(
         client: MockClient((_) async => http.Response('', 503)),
         live: LiveData(
@@ -25,6 +28,18 @@ class _Store extends CampusStore {
           storage: LiveStorage.memory(),
         ),
       );
+
+  /// Outlook, for the test that has some mail.
+  final http.Client? mailbox;
+
+  @override
+  late final inbox = InboxCheck(
+    studentPortal,
+    client: OutlookClient(
+      portal: studentPortal,
+      client: mailbox ?? MockClient((_) async => http.Response('', 503)),
+    ),
+  );
 
   @override
   Future<void> refreshShuttleCatalogue() async {}
@@ -82,7 +97,7 @@ void main() {
     await tester.pump();
   }
 
-  Future<CampusStore> start(WidgetTester tester) async {
+  Future<CampusStore> start(WidgetTester tester, {http.Client? mailbox}) async {
     tester.view.physicalSize = const Size(390, 844);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
@@ -92,6 +107,7 @@ void main() {
     });
     final store = _Store(
       await SharedPreferences.getInstance(),
+      mailbox: mailbox,
       portal: StudentPortal(
         client: MockClient((request) async {
           asked.add(request.url.path);
@@ -145,6 +161,32 @@ void main() {
     await tester.pumpWidget(const SizedBox());
     store.dispose();
   }
+
+  testWidgets('Home says how much mail is unread without opening Mail', (
+    tester,
+  ) async {
+    uct = (path) => path == '/cmauth/oauth/token'
+        ? {'access_token': 'made-up', 'expires_in': 3600}
+        : answers(path);
+    final outlook = <String>[];
+    final store = await start(
+      tester,
+      mailbox: MockClient((request) async {
+        outlook.add('${request.method} ${request.url.path}');
+        return http.Response(
+          '{"unreadItemCount": 7}',
+          200,
+          headers: {'content-type': 'application/json'},
+        );
+      }),
+    );
+    expect(outlook, ['GET /v1.0/me/mailFolders/inbox']);
+    expect(
+      find.descendant(of: find.byType(PinBoard), matching: find.text('7')),
+      findsOneWidget,
+    );
+    await close(tester, store);
+  });
 
   testWidgets('a start asks once, and a return seconds later nothing', (
     tester,

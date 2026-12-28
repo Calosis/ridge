@@ -508,7 +508,7 @@ class NeedForecast extends StatelessWidget {
   }
 }
 
-class NeedSkeleton extends StatelessWidget {
+class NeedSkeleton extends StatelessWidget implements RidgeStandIn {
   const NeedSkeleton({super.key});
 
   @override

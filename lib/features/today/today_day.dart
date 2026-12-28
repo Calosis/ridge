@@ -22,6 +22,7 @@ import '../../ui/ridge_skeleton.dart';
 import '../campus/campus_explorer.dart';
 import '../campus_info/academic_dates_page.dart';
 import '../campus/live_campus_page.dart';
+import '../exams/day/exam_day_card.dart';
 import '../exams/exam_widgets.dart';
 import '../exams/exams_page.dart';
 import '../personal/personal_look.dart';
@@ -48,7 +49,7 @@ TodayPlan todayPlan(CampusStore store, CampusBriefing briefing, DateTime now) {
   );
 }
 
-/// The two halves of a day. The student card stands between them on a phone.
+/// The two halves of a day. The pins stand between them on a phone.
 enum TodayPart {
   /// The answer to "what is next?": the class that is on or coming up, an exam
   /// that is close, or how long until there is something.
@@ -74,6 +75,7 @@ class TodayDay extends StatelessWidget {
     required this.onOpen,
     required this.onDay,
     required this.onRetry,
+    this.apart = false,
   });
 
   final TodayPart part;
@@ -90,6 +92,10 @@ class TodayDay extends StatelessWidget {
   final VoidCallback onDay;
   final VoidCallback onRetry;
 
+  /// Whether the rest of the day stands away from what is above it, as a group
+  /// of its own.
+  final bool apart;
+
   @override
   Widget build(BuildContext context) {
     final portal = store.studentPortal;
@@ -102,10 +108,11 @@ class TodayDay extends StatelessWidget {
           StudentSession.unconfirmed => !portal.offline,
           _ => false,
         };
-    final (
-      state,
-      child,
-    ) = waiting && plan.closeExam == null && plan.ahead.isEmpty
+    final (state, child) =
+        waiting &&
+            plan.examDay == null &&
+            plan.closeExam == null &&
+            plan.ahead.isEmpty
         ? (
             'loading',
             part == TodayPart.lead
@@ -116,6 +123,7 @@ class TodayDay extends StatelessWidget {
             // A new class or a new state cross-fades. A tick of the clock
             // only updates what is already there.
             [
+              plan.examDay?.lead.start,
               plan.closeExam?.start,
               plan.ahead.firstOrNull?.start,
               plan.ahead.firstOrNull?.title,
@@ -196,6 +204,7 @@ class TodayDay extends StatelessWidget {
         session == StudentSession.visitor || briefing.covers(plan.today);
     final note = _note(plan.now);
     final exam = plan.closeExam;
+    final examDay = plan.examDay;
     final examFirst = plan.examFirst;
     final ahead = plan.ahead;
     void exams() =>
@@ -210,18 +219,26 @@ class TodayDay extends StatelessWidget {
     // Nothing for as far as the timetable goes.
     final quiet =
         free && known && plan.next == null && briefing.covers(_lastDay(plan));
-    final visitor = !student && ahead.isEmpty && next == null && exam == null;
+    final visitor =
+        !student &&
+        ahead.isEmpty &&
+        next == null &&
+        exam == null &&
+        examDay == null;
     final farExam = exam == null
         ? plan.exams.where((exam) => plan.daysTo(exam) <= 60).firstOrNull
         : null;
 
     Widget cards(TodayPart part) {
-      final examCard = exam == null
+      final examCard = examDay != null
+          ? ExamDayCard(day: examDay, store: store)
+          : exam == null
           ? null
           : ExamCard(
               event: exam,
               store: store,
               note: examNote(store.examSync, exam, plan.now),
+              roomy: true,
             );
       final day = [
         if (ahead.isNotEmpty)
@@ -241,13 +258,22 @@ class TodayDay extends StatelessWidget {
               child: Text(_freeTitle(plan), style: context.type.heading),
             ),
           if (next != null) ...[
-            if (free) const SizedBox(height: RidgeSpace.s),
+            if (free) const SizedBox(height: RidgeSpace.m),
             _card(context, next, plan, eyebrow: _dayOf(next, plan)),
           ],
         ],
       ];
       // One of them leads. The other follows in the rest of the day.
-      final (first, second) = examFirst || day.isEmpty
+      final (
+        first,
+        second,
+      ) = examDay != null && !examDay.isToday && ahead.isNotEmpty
+          // What is left of the evening before stays right under the exam.
+          ? (
+              [?examCard, const SizedBox(height: TileFrame.between), ...day],
+              const <Widget>[],
+            )
+          : examFirst || day.isEmpty
           ? ([?examCard], day)
           : (day, [?examCard]);
       return Column(
@@ -295,7 +321,7 @@ class TodayDay extends StatelessWidget {
         ),
       if (plan.allDay.isNotEmpty)
         RidgeGroup(
-          inset: 16,
+          inset: TileFrame.inside,
           children: [
             for (final item in plan.allDay)
               RidgeRow(
@@ -317,8 +343,11 @@ class TodayDay extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        // A button alone is no group.
+        if (apart && line.first is! TileButton)
+          const SizedBox(height: TileFrame.apart - TileFrame.between),
         for (final (i, part) in line.indexed) ...[
-          if (i > 0) const SizedBox(height: RidgeSpace.m),
+          if (i > 0) const SizedBox(height: TileFrame.between),
           part,
         ],
       ],
@@ -440,8 +469,14 @@ class TodayDay extends StatelessWidget {
           : personalPaint(context, own.entry),
       venue: item.venue,
       venueFallback: own == null ? 'No venue listed' : null,
-      drawn: own != null,
-      mark: own != null || item.courseCode.isEmpty
+      roomy: true,
+      mark: own != null
+          ? RidgeGlyph(
+              personalIcon(own.entry.kind),
+              color: personalPaint(context, own.entry).tone,
+              size: 40,
+            )
+          : item.courseCode.isEmpty
           ? null
           : RidgeCourseMark(item.courseCode),
       eyebrow: eyebrow,
@@ -490,7 +525,7 @@ void addToDay(
 );
 
 /// The shape of a class card and the line that will run down from it.
-class TodayDayLoading extends StatelessWidget {
+class TodayDayLoading extends StatelessWidget implements RidgeStandIn {
   const TodayDayLoading({super.key});
 
   @override
@@ -508,7 +543,7 @@ class TodayDayLoading extends StatelessWidget {
               shape: ridgeShape(RidgeRadius.card),
             ),
             child: const Padding(
-              padding: EdgeInsets.all(18),
+              padding: EdgeInsets.all(TileFrame.inside),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
@@ -523,9 +558,9 @@ class TodayDayLoading extends StatelessWidget {
               ),
             ),
           ),
-          const SizedBox(height: RidgeSpace.m),
+          const SizedBox(height: TileFrame.between),
           Container(
-            padding: const EdgeInsets.fromLTRB(16, 16, 16, 18),
+            padding: const EdgeInsets.all(TileFrame.inside),
             decoration: ShapeDecoration(
               color: c.surface,
               shape: ridgeShape(RidgeRadius.card),
@@ -540,7 +575,7 @@ class TodayDayLoading extends StatelessWidget {
                     child: Row(
                       children: [
                         const SkeletonBlock(width: 52, height: 30),
-                        const SizedBox(width: 14),
+                        const SizedBox(width: RidgeSpace.l),
                         SkeletonBlock(width: width, height: 14),
                       ],
                     ),

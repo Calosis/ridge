@@ -108,9 +108,7 @@ class _Trail extends StatelessWidget {
               for (var step = 0; step < of; step++)
                 Expanded(
                   child: AnimatedContainer(
-                    duration: context.reduceMotion
-                        ? Duration.zero
-                        : RidgeMotion.standard,
+                    duration: context.motion(RidgeMotion.standard),
                     height: 4,
                     margin: EdgeInsets.only(left: step == 0 ? 0 : 3),
                     decoration: ShapeDecoration(
@@ -191,7 +189,7 @@ class _Station extends StatelessWidget {
   Widget _text(BuildContext context) {
     final sentences = sentenceSpans(item.spans);
     return AnimatedContainer(
-      duration: context.reduceMotion ? Duration.zero : RidgeMotion.standard,
+      duration: context.motion(RidgeMotion.standard),
       curve: RidgeMotion.curve,
       margin: const EdgeInsets.only(bottom: RidgeSpace.xs),
       padding: const EdgeInsets.fromLTRB(12, 11, 12, 11),

@@ -10,6 +10,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:phosphor_icons/phosphor_icons.dart';
 import 'package:ridge/api/portal/student_portal.dart';
 import 'package:ridge/app/campus_store.dart';
 import 'package:ridge/core/campus_clock.dart';
@@ -32,10 +33,13 @@ import 'package:ridge/features/notices/notices_feed.dart';
 import 'package:ridge/features/notices/ridge_notice.dart';
 import 'package:ridge/features/shuttles/jammie_notes.dart' show jammieAdvice;
 import 'package:ridge/features/today/today_day.dart';
+import 'package:ridge/features/today/today_due.dart';
 import 'package:ridge/features/today/today_header.dart';
 import 'package:ridge/features/today/today_page.dart';
 import 'package:ridge/features/today/today_way.dart';
+import 'package:ridge/features/today/pins/today_pins.dart';
 import 'package:ridge/features/today/tiles/tile_dates.dart';
+import 'package:ridge/features/today/tiles/tile_frame.dart';
 import 'package:ridge/features/today/tiles/tile_hours.dart';
 import 'package:ridge/features/today/tiles/tile_jammie.dart';
 import 'package:ridge/features/today/today_arrangement.dart';
@@ -982,6 +986,31 @@ void main() {
     }
   });
 
+  testWidgets('The student card is one of the pins, and nothing else', (
+    tester,
+  ) async {
+    await open(tester, account: true, name: 'Nompumelelo Example');
+    expect(
+      find.descendant(
+        of: find.byType(TodayPins),
+        matching: find.text('Student card'),
+      ),
+      findsOneWidget,
+    );
+    expect(find.text('Student card'), findsOneWidget);
+    // Students know what they are called.
+    expect(find.text('Nompumelelo Example'), findsNothing);
+    // The pins follow the day as one card follows another.
+    expect(
+      tester.getTopLeft(find.byType(TodayPins)).dy -
+          tester.getBottomLeft(find.byType(TodayDay).first).dy,
+      TileFrame.between,
+    );
+    // Nobody has opened the card, and it still knows whose it is. When somebody
+    // else signs in, it forgets this student.
+    expect(store.preferences.containsKey('studentCard.owner'), isTrue);
+  });
+
   testWidgets('A visitor gets places, services and the days ahead', (
     tester,
   ) async {
@@ -1259,6 +1288,72 @@ void main() {
     await tester.tap(find.text('Undo'));
     await tester.pumpAndSettle();
     expect(find.text('Return the textbook'), findsOneWidget);
+    semantics.dispose();
+  });
+
+  testWidgets('A finished task leaves once its tick was seen', (tester) async {
+    final semantics = tester.ensureSemantics();
+    await open(tester);
+    for (final title in ['Return the textbook', 'Call home']) {
+      await store.personal.saveTask(
+        PersonalTask(
+          id: title,
+          title: title,
+          created: DateTime.utc(2026, 10),
+          dueDay: DateTime.utc(2026, 10, 20),
+        ),
+      );
+    }
+    await tester.pumpAndSettle();
+    final tick = find.byIcon(PhosphorIconsFill.checkCircle);
+    final tile = find.byType(DueTile);
+    final before = tester.getSize(tile).height;
+
+    await tester.tap(find.bySemanticsLabel('Mark Return the textbook as done'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.text('Return the textbook'), findsOneWidget);
+    expect(find.descendant(of: tile, matching: tick), findsOneWidget);
+    expect(tester.getSize(tile).height, before);
+
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pumpAndSettle();
+    expect(find.text('Return the textbook'), findsNothing);
+    expect(find.text('Call home'), findsOneWidget);
+    expect(find.descendant(of: tile, matching: tick), findsNothing);
+    expect(tester.getSize(tile).height, lessThan(before));
+    semantics.dispose();
+  });
+
+  testWidgets('With large text the tick stands over the dates', (tester) async {
+    final semantics = tester.ensureSemantics();
+    await open(tester, scale: 2, height: 2600);
+    final day = DateTime.utc(2026, 10, 20);
+    CourseworkFeed.instance.publish([
+      AmathubaActivity.fromJson({
+        'id': '1',
+        'dueDate': '2026-10-21T21:59:00Z',
+        'source': {
+          'name': 'Essay',
+          'organization': {'name': 'CSC2002S 2026 | Computer Science 2B'},
+        },
+      }),
+    ], DateTime.utc(2026, 10, 20, 8, 13));
+    await store.personal.saveTask(
+      PersonalTask(id: 't', title: 'Call home', created: day, dueDay: day),
+    );
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    // Their words begin at the same place.
+    expect(
+      tester.getTopLeft(find.text('Call home')).dx,
+      tester.getTopLeft(find.text('Essay')).dx,
+    );
+    final tick = find.bySemanticsLabel('Mark Call home as done');
+    expect(tester.getSize(tick), const Size.square(48));
+    await tester.tap(tick);
+    await tester.pumpAndSettle();
+    expect(store.personal.tasks.single.isDone, isTrue);
     semantics.dispose();
   });
 }

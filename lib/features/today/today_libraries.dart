@@ -102,7 +102,7 @@ class LibrariesToday {
   /// they are closed, the rooms inside them that are still open.
   final String? note;
 
-  /// The other open ones, those that stay open longest first.
+  /// The other open ones that stay open longest.
   final List<LibraryGroup> others;
 
   /// They close early, or stay closed on a day when they usually open.
@@ -176,7 +176,8 @@ String _closes(LibraryOpen status, DateTime now) {
 String _until(String time) =>
     time == _allDay ? 'open $_allDay' : 'open until $time';
 
-/// At most three hours, latest first. What closes before those is one group.
+/// By the hour at which they close, the last two hours of the day. Those that
+/// close before are on the page behind the tile.
 List<LibraryGroup> _groups(
   List<LibraryPlace> libraries,
   Map<LibraryPlace, LibraryOpen> open,
@@ -192,14 +193,9 @@ List<LibraryGroup> _groups(
   for (final library in libraries) {
     (groups[time[library]!] ??= []).add(shortLibraryName(library.name));
   }
-  final all = [
-    for (final MapEntry(key: time, value: names) in groups.entries)
-      (time: time, names: names),
-  ];
-  if (all.length <= 3) return all;
   return [
-    ...all.take(2),
-    (time: 'Earlier', names: [for (final group in all.skip(2)) ...group.names]),
+    for (final MapEntry(key: time, value: names) in groups.entries.take(2))
+      (time: time, names: names),
   ];
 }
 

@@ -89,7 +89,7 @@ class _ThemeChoice extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = context.rc;
-    final duration = context.reduceMotion ? Duration.zero : RidgeMotion.quick;
+    final duration = context.motion(RidgeMotion.quick);
     return Semantics(
       container: true,
       selected: selected,
@@ -121,7 +121,15 @@ class _ThemeChoice extends StatelessWidget {
                   clipper: ShapeBorderClipper(
                     shape: ridgeShape(RidgeRadius.control),
                   ),
-                  child: _preview(),
+                  child: _Still(
+                    // Drawn again only when it would look different.
+                    key: ValueKey((
+                      campusLight,
+                      ClockScope.now(context).hour,
+                      Theme.of(context).brightness,
+                    )),
+                    child: _preview(),
+                  ),
                 ),
               ),
             ),
@@ -175,6 +183,36 @@ class _ThemeChoice extends StatelessWidget {
       ],
     ),
   };
+}
+
+/// Draws [child] once. Four whole skies, each in its small window, are too much
+/// to draw again whenever the page around them moves.
+class _Still extends StatefulWidget {
+  const _Still({super.key, required this.child});
+
+  final Widget child;
+
+  @override
+  State<_Still> createState() => _StillState();
+}
+
+class _StillState extends State<_Still> {
+  final _always = SnapshotController(allowSnapshotting: true);
+
+  @override
+  void dispose() {
+    _always.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => RepaintBoundary(
+    child: SnapshotWidget(
+      controller: _always,
+      autoresize: true,
+      child: widget.child,
+    ),
+  );
 }
 
 /// The lower right half, for the choice that is both.

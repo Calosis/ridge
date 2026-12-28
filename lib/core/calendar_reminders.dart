@@ -12,6 +12,13 @@ import '../data/personal/personal_calendar.dart';
 import '../data/portal/student_models.dart';
 import '../data/schedule/campus_briefing.dart';
 import 'campus_clock.dart';
+import 'week/week_source.dart';
+import 'week/week_words.dart';
+
+/// The hours on Sunday at which a student can hear about the week ahead, and
+/// the one that is suggested: early enough to still do something about Monday.
+const weekHours = [15, 16, 17, 18, 19, 20, 21];
+const defaultWeekHour = 18;
 
 const reminderLeadTimes = <int, String>{
   -1: 'Off',
@@ -62,7 +69,7 @@ List<EventReminder> planReminders(
 }
 
 /// Where a reminder comes from.
-enum ReminderSource { uct, entry, task }
+enum ReminderSource { uct, entry, task, week }
 
 /// A notification as the phone will show it, and what it is about.
 @immutable
@@ -267,11 +274,14 @@ class CalendarReminders extends ChangeNotifier {
     this.preferences,
     this.briefing, {
     this.personal,
+    this.week,
     FlutterLocalNotificationsPlugin? plugin,
+    this._now = DateTime.now,
   }) : plugin = plugin ?? FlutterLocalNotificationsPlugin() {
     briefing.addListener(_changed);
     briefing.portal.addListener(_changed);
     personal?.addListener(_changed);
+    week?.reminded.addListener(_changed);
     _sessionGeneration = briefing.portal.generation;
   }
 
@@ -280,6 +290,14 @@ class CalendarReminders extends ChangeNotifier {
   static const _uctPayload = 'uct-calendar';
   static const _personalPayload = 'ridge-personal:';
   static const _focusPayload = 'ridge-focus';
+
+  /// Also stands for the calendar of the week ahead where reminders are kept.
+  static const _weekPayload = 'ridge-week';
+  static const _weekKey = 'weekAhead.hour.v1';
+
+  /// Four numbers in turn, so that one that is still on the lock screen is not
+  /// replaced by the next.
+  static const _weekId = 90201;
 
   /// Repeats further away than this wait until everything else has a place.
   static const _repeatHorizon = Duration(days: 28);
@@ -290,7 +308,11 @@ class CalendarReminders extends ChangeNotifier {
   /// The student's own entries and tasks. Also tells whose reminders these
   /// are: an expired session is still the same student, a sign-out is not.
   final PersonalCalendar? personal;
+
+  /// What the notification on Sunday is made from. Without it there is none.
+  final WeekSource? week;
   final FlutterLocalNotificationsPlugin plugin;
+  final DateTime Function() _now;
 
   /// A reminder was tapped.
   VoidCallback? onOpen;
@@ -305,6 +327,9 @@ class CalendarReminders extends ChangeNotifier {
 
   /// The same for a notification about the exam timetable.
   VoidCallback? onOpenExams;
+
+  /// The same for the one about the week ahead.
+  VoidCallback? onOpenWeek;
   bool ready = false;
   bool disposed = false;
   String? error;
@@ -327,6 +352,29 @@ class CalendarReminders extends ChangeNotifier {
     } catch (_) {
       return {};
     }
+  }
+
+  /// The hour on Sunday at which the week ahead arrives, or null while it is
+  /// off. It is off until the student switches it on, also for somebody who
+  /// has other reminders.
+  int? get weekHour {
+    final hour = preferences.getInt(_weekKey);
+    return hour != null && hour >= 0 ? hour : null;
+  }
+
+  /// Whether the student has said yes or no to it before. Ridge asks once.
+  bool get weekAnswered => preferences.containsKey(_weekKey);
+
+  /// Switches the week ahead on, or off with null.
+  Future<void> setWeekHour(int? hour) async {
+    if (hour != null && !weekHours.contains(hour)) return;
+    if (hour != null && !await allow()) return;
+
+    await preferences.setInt(_weekKey, hour ?? -1);
+    error = null;
+    _changed();
+    notifyListeners();
+    await _queue;
   }
 
   /// Everything of UCT's that a bell can ring for: its calendars, and those
@@ -404,6 +452,8 @@ class CalendarReminders extends ChangeNotifier {
       onOpenFocus?.call();
     } else if (payload == examPayload && onOpenExams != null) {
       onOpenExams!();
+    } else if (payload == _weekPayload && onOpenWeek != null) {
+      onOpenWeek!();
     } else if (payload != null &&
         payload.startsWith(_personalPayload) &&
         onOpenItem != null) {
@@ -446,7 +496,9 @@ class CalendarReminders extends ChangeNotifier {
       _sessionGeneration = generation;
       // Without [personal] there is no telling who comes next.
       if (personal == null && !briefing.portal.authenticated) {
-        preferences.remove(_settingsKey);
+        preferences
+          ..remove(_settingsKey)
+          ..remove(_weekKey);
       }
     }
     final revision = ++_revision;
@@ -494,6 +546,27 @@ class CalendarReminders extends ChangeNotifier {
             item,
     ];
 
+    // The same for the week ahead: with nothing from UCT here, what is on the
+    // phone was right when it was planned.
+    final sundays = _sundays(now);
+    if (sundays.isNotEmpty &&
+        owner != PersonalCalendar.visitor &&
+        saved.owner == owner &&
+        briefing.eventsAt == null) {
+      kept.addAll(
+        saved.items.where(
+          (item) =>
+              item.calendar == _weekPayload &&
+              sundays.any((sunday) => sunday.at == item.at),
+        ),
+      );
+    }
+    final waiting = {for (final item in kept) item.id};
+    final weeks = [
+      for (final sunday in sundays)
+        if (!waiting.contains(sunday.id)) ?_weekReminder(sunday),
+    ];
+
     // The nearest first, except that the tenth repeat of a weekly shift does
     // not take the place of something that happens once.
     final horizon = now.add(_repeatHorizon);
@@ -510,6 +583,8 @@ class CalendarReminders extends ChangeNotifier {
           at: reminder.at,
           item: reminder,
         ),
+      for (final reminder in weeks)
+        (last: false, at: reminder.at, item: reminder),
       for (final item in kept) (last: false, at: item.at, item: item),
     ];
     all.sort(
@@ -528,16 +603,60 @@ class CalendarReminders extends ChangeNotifier {
     );
   }
 
+  /// The next two Sundays on which the week ahead is told, in instants. Two,
+  /// so that somebody who only opens Ridge from this notification gets the
+  /// next one too.
+  List<({int id, DateTime at, DateTime monday})> _sundays(DateTime now) {
+    final hour = weekHour;
+    if (hour == null || week == null) return const [];
+
+    final today = campusDay(uctTime(now));
+    final sunday = today.add(Duration(days: DateTime.sunday - today.weekday));
+    return [
+      for (var i = 0; i < 3; i++)
+        if (sunday.add(Duration(days: 7 * i)) case final day)
+          (
+            // fact: any day will do that the weeks are counted from
+            id: _weekId + day.difference(DateTime.utc(2024)).inDays ~/ 7 % 4,
+            at: campusInstant(day.add(Duration(hours: hour))),
+            monday: day.add(const Duration(days: 1)),
+          ),
+    ].where((sunday) => sunday.at.isAfter(now)).take(2).toList();
+  }
+
+  /// What it says then, or null when it has nothing to say.
+  PlannedReminder? _weekReminder(
+    ({int id, DateTime at, DateTime monday}) sunday,
+  ) {
+    final (:id, :at, :monday) = sunday;
+    final notice = weekNotice(
+      week!.read(monday, at: at),
+      usual: week!.isUsual(monday),
+    );
+    return notice == null
+        ? null
+        : PlannedReminder(
+            id: id,
+            at: at,
+            title: notice.title,
+            body: notice.body,
+            start: campusInstant(monday),
+            source: ReminderSource.week,
+            calendar: _weekPayload,
+          );
+  }
+
   Future<void> _sync(int revision) async {
     bool isCurrent() => !disposed && revision == _revision;
     if (!ready || !isCurrent()) return;
 
     try {
-      final now = DateTime.now(), owner = _owner;
+      final now = _now(), owner = _owner;
       final before = _scheduledFor ?? _saved.owner;
       if (before != owner && before != PersonalCalendar.visitor) {
         // Another student, or none, must never inherit reminders.
         await preferences.remove(_settingsKey);
+        await preferences.remove(_weekKey);
         await preferences.remove(_scheduleKey);
         if (!isCurrent()) return;
       }
@@ -590,15 +709,22 @@ class CalendarReminders extends ChangeNotifier {
         if (!isCurrent()) return;
         if (reminder._sameOnPhone(previous?[reminder.id])) continue;
 
-        final uct = reminder.source == ReminderSource.uct;
         await plugin.zonedSchedule(
           id: reminder.id,
           title: reminder.title,
           body: reminder.body,
           scheduledDate: tz.TZDateTime.from(reminder.at, tz.UTC),
-          notificationDetails: uct ? _uctDetails : _personalDetails,
+          notificationDetails: switch (reminder.source) {
+            ReminderSource.uct => _uctDetails,
+            ReminderSource.week => _weekDetails(reminder.body),
+            _ => _personalDetails,
+          },
           androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
-          payload: uct ? _uctPayload : '$_personalPayload${reminder.itemId}',
+          payload: switch (reminder.source) {
+            ReminderSource.uct => _uctPayload,
+            ReminderSource.week => _weekPayload,
+            _ => '$_personalPayload${reminder.itemId}',
+          },
         );
       }
       if (!isCurrent()) return;
@@ -632,12 +758,26 @@ class CalendarReminders extends ChangeNotifier {
     iOS: DarwinNotificationDetails(),
   );
 
+  /// Its words may take more than the one line that Android shows at first.
+  static NotificationDetails _weekDetails(String body) => NotificationDetails(
+    android: AndroidNotificationDetails(
+      'ridge_week',
+      'Your week ahead',
+      channelDescription: 'What the next week holds, on Sunday',
+      visibility: NotificationVisibility.private,
+      styleInformation: BigTextStyleInformation(body),
+    ),
+    iOS: const DarwinNotificationDetails(),
+  );
+
   static bool _isOurs(String? payload) =>
       payload != null &&
-      (payload == _uctPayload || payload.startsWith(_personalPayload));
+      (payload == _uctPayload ||
+          payload == _weekPayload ||
+          payload.startsWith(_personalPayload));
 
-  /// UCT's reminders that were given to the phone, by number and time. What
-  /// they say is not written down.
+  /// UCT's reminders, and those of the week ahead, that were given to the
+  /// phone, by number and time. What they say is not written down.
   ({String owner, List<_Kept> items}) get _saved {
     try {
       final data = jsonDecode(preferences.getString(_scheduleKey)!) as Map;
@@ -672,7 +812,7 @@ class CalendarReminders extends ChangeNotifier {
       'items': [
         for (final (:id, :at, :calendar, :exam) in kept.followedBy([
           for (final r in planned)
-            if (r.source == ReminderSource.uct)
+            if (r.calendar.isNotEmpty)
               (id: r.id, at: r.at, calendar: r.calendar, exam: r.examTimetable),
         ]))
           {
@@ -693,6 +833,7 @@ class CalendarReminders extends ChangeNotifier {
     briefing.removeListener(_changed);
     briefing.portal.removeListener(_changed);
     personal?.removeListener(_changed);
+    week?.reminded.removeListener(_changed);
     super.dispose();
   }
 }

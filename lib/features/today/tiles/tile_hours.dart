@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:phosphor_icons/phosphor_icons.dart';
 
 import '../../../theme/ridge_theme.dart';
 import '../../../ui/landscape/library_scene.dart';
@@ -9,7 +10,7 @@ import '../today_libraries.dart';
 import 'tile_frame.dart';
 
 /// The libraries, under a reading room whose lamps are lit while one of them is
-/// open. The gym stands below them on its own.
+/// open. They go on and off at that minute. The gym stands below them on its own.
 class OpenNowTile extends StatelessWidget {
   const OpenNowTile({
     super.key,
@@ -40,9 +41,14 @@ class OpenNowTile extends StatelessWidget {
     final libraries = this.libraries;
     final gym = this.gym;
     if (libraries == null) {
-      return TileFrame(
+      return SmallTile(
         name: 'Gym',
         spoken: 'Usually open ${gym!.until}',
+        picture: RidgeGlyph(
+          PhosphorIconsDuotone.barbell,
+          size: SmallTile.glyph,
+          color: context.rc.protea,
+        ),
         onTap: onGym,
         child: TileWords('Usually open ${gym.until}'.trim()),
       );
@@ -63,30 +69,32 @@ class OpenNowTile extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          RidgePress(
-            onTap: onLibraries,
-            depth: .985,
-            label: '$_name. ${_spoken(libraries)}',
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                room,
-                Padding(
-                  padding: TileFrame.padding.copyWith(bottom: 11),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      const TileLabel(_name, opens: true),
-                      const SizedBox(height: 6),
-                      words,
-                    ],
+          TileTouch(
+            child: RidgePress(
+              onTap: onLibraries,
+              depth: .985,
+              label: '$_name. ${_spoken(libraries)}',
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  TilePicture(child: room),
+                  Padding(
+                    padding: TileFrame.padding,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        const TileLabel(_name, opens: true),
+                        const SizedBox(height: TileFrame.under),
+                        words,
+                      ],
+                    ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
           ),
           Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16),
+            padding: const EdgeInsets.symmetric(horizontal: TileFrame.inside),
             child: Divider(height: 1, color: context.rc.line),
           ),
           RidgePress(
@@ -94,16 +102,27 @@ class OpenNowTile extends StatelessWidget {
             depth: .985,
             label: 'Gym, usually open ${gym.until}',
             child: Padding(
-              padding: const EdgeInsets.fromLTRB(16, 11, 16, 14),
-              child: Wrap(
-                spacing: RidgeSpace.s,
-                crossAxisAlignment: WrapCrossAlignment.center,
+              padding: const EdgeInsets.symmetric(
+                horizontal: TileFrame.inside,
+                vertical: RidgeSpace.l,
+              ),
+              child: Row(
                 children: [
-                  Text('Gym', style: context.type.label),
-                  Text(
-                    'usually open ${gym.until}'.trim(),
-                    style: context.type.meta,
+                  Expanded(
+                    child: Wrap(
+                      spacing: RidgeSpace.m,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        Text('Gym', style: context.type.label),
+                        Text(
+                          'usually open ${gym.until}'.trim(),
+                          style: context.type.meta,
+                        ),
+                      ],
+                    ),
                   ),
+                  const SizedBox(width: RidgeSpace.s),
+                  const TileArrow(),
                 ],
               ),
             ),
@@ -125,11 +144,10 @@ class OpenNowTile extends StatelessWidget {
 /// The hour of a group, where there is room to say what it means.
 String _when(String time) => switch (time) {
   '24 hours' => 'Open 24 hours',
-  'Earlier' => 'Earlier',
   _ => 'Until $time',
 };
 
-/// The one that leads, and the others by the hour at which they close.
+/// The one that leads, and under it the others by the hour at which they close.
 class _Libraries extends StatelessWidget {
   const _Libraries(this.libraries);
 
@@ -149,26 +167,25 @@ class _Libraries extends StatelessWidget {
           ),
       ],
     );
+    final groups = libraries.others;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Text(libraries.title, style: context.type.lead),
-        Text(
-          libraries.detail,
-          style: context.type.meta.copyWith(
-            color: libraries.isOpen ? context.rc.ink : null,
-          ),
+        TileWords(
+          libraries.title,
+          detail: libraries.detail,
+          leads: true,
+          strong: libraries.isOpen,
         ),
-        if (libraries.note case final note?)
-          Padding(
-            padding: const EdgeInsets.only(top: RidgeSpace.s),
-            child: Text(note, style: context.type.meta),
-          ),
-        if (libraries.others.isNotEmpty) const SizedBox(height: 7),
+        if (libraries.note case final note?) ...[
+          const SizedBox(height: TileFrame.under),
+          Text(note, style: context.type.meta),
+        ],
+        if (groups.isNotEmpty) const SizedBox(height: TileFrame.below),
         if (large)
-          for (final group in libraries.others)
+          for (final (i, group) in groups.indexed)
             Padding(
-              padding: const EdgeInsets.only(top: RidgeSpace.xs),
+              padding: EdgeInsets.only(top: i == 0 ? 0 : RidgeSpace.m),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
@@ -177,21 +194,24 @@ class _Libraries extends StatelessWidget {
                 ],
               ),
             )
-        else if (libraries.others.isNotEmpty)
+        else if (groups.isNotEmpty)
           Table(
             columnWidths: const {0: IntrinsicColumnWidth()},
             defaultVerticalAlignment: TableCellVerticalAlignment.baseline,
             textBaseline: TextBaseline.alphabetic,
             children: [
-              for (final group in libraries.others)
+              for (final (i, group) in groups.indexed)
                 TableRow(
                   children: [
                     Padding(
-                      padding: const EdgeInsets.only(right: 14, top: 3),
+                      padding: EdgeInsets.only(
+                        right: RidgeSpace.l,
+                        top: i == 0 ? 0 : RidgeSpace.s,
+                      ),
                       child: Text(group.time, style: context.type.label),
                     ),
                     Padding(
-                      padding: const EdgeInsets.only(top: 3),
+                      padding: EdgeInsets.only(top: i == 0 ? 0 : RidgeSpace.s),
                       child: names(group),
                     ),
                   ],
@@ -210,27 +230,35 @@ class _Room extends StatelessWidget {
   final List<Color> books;
   final bool open;
 
+  static const _warmUp = Duration(milliseconds: 1400);
+
   @override
   Widget build(BuildContext context) {
     Widget room(bool open) => RepaintBoundary(
       child: CustomPaint(painter: ReadingRoomPainter(light, books, open: open)),
     );
     return ExcludeSemantics(
-      child: SizedBox(
+      child: TileScene(
         height: ReadingRoomPainter.height,
-        child: open
-            // The lamps warm up once, when the tile comes into view.
-            ? TileDrawing(
-                duration: const Duration(milliseconds: 1400),
-                builder: (context, warm) => Stack(
-                  fit: StackFit.expand,
-                  children: [
-                    if (warm < 1) room(false),
-                    Opacity(opacity: warm, child: room(true)),
-                  ],
-                ),
-              )
-            : room(false),
+        // The lamps warm up once, when the tile comes into view.
+        child: TileDrawing(
+          duration: _warmUp,
+          builder: (context, seen) => TweenAnimationBuilder(
+            tween: Tween(end: open ? 1.0 : 0.0),
+            duration: context.reduceMotion ? Duration.zero : _warmUp,
+            curve: Curves.easeInOutCubic,
+            builder: (context, lit, _) {
+              final warm = seen * lit;
+              return Stack(
+                fit: StackFit.expand,
+                children: [
+                  if (warm < 1) room(false),
+                  if (warm > 0) Opacity(opacity: warm, child: room(true)),
+                ],
+              );
+            },
+          ),
+        ),
       ),
     );
   }

@@ -2,14 +2,16 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:phosphor_icons/phosphor_icons.dart';
 import 'package:ridge/api/portal/student_portal.dart';
 import 'package:ridge/app/campus_store.dart';
 import 'package:ridge/data/student_card/student_card.dart';
 import 'package:ridge/features/student_card/card_faces.dart';
 import 'package:ridge/features/search/campus_destinations.dart';
 import 'package:ridge/features/student_card/student_card_page.dart';
-import 'package:ridge/features/student_card/student_card_small.dart';
+import 'package:ridge/features/today/pins/today_pins.dart';
 import 'package:ridge/theme/ridge_theme.dart';
+import 'package:ridge/ui/ridge_components.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'mail_fixture.dart' show FakeFile, FakeFilePicker;
@@ -56,11 +58,7 @@ void main() {
     addTearDown(store.dispose);
   }
 
-  Future<void> show(
-    WidgetTester tester, {
-    bool still = false,
-    Widget Function()? home,
-  }) async {
+  Future<void> show(WidgetTester tester, {Widget Function()? home}) async {
     tester.view
       ..physicalSize = const Size(412, 892)
       ..devicePixelRatio = 1;
@@ -69,10 +67,6 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(
         theme: ridgeTheme(Brightness.light),
-        builder: (context, child) => MediaQuery(
-          data: MediaQuery.of(context).copyWith(disableAnimations: still),
-          child: child!,
-        ),
         home: home?.call() ?? StudentCardPage(store: store),
       ),
     );
@@ -388,87 +382,51 @@ void main() {
     expect(front(peopleSoftId), findsOneWidget);
   });
 
-  group('the small card', () {
-    Widget home() => Scaffold(
-      body: Center(
-        child: SizedBox(width: 380, child: StudentCardSmall(store: store)),
-      ),
+  testWidgets('its pin on Home opens it, and has no number on it', (
+    tester,
+  ) async {
+    final semantics = tester.ensureSemantics();
+    portal.open('1');
+    // As on Home, with what UCT sent already on the phone.
+    await show(
+      tester,
+      home: () => Scaffold(body: TodayPins(store: store)),
     );
-    final small = find.byType(StudentCardSmall);
-
-    for (final still in [false, true]) {
-      testWidgets('opens the full one, ${still ? 'without' : 'with'} motion', (
-        tester,
-      ) async {
-        final semantics = tester.ensureSemantics();
-        portal.open('1');
-        await show(tester, still: still, home: home);
-        expect(find.text('Thandiwe Example'), findsOneWidget);
-        expect(tester.getSize(small).height, inInclusiveRange(72, 96));
-
-        await tester.tap(small);
-        await tester.pump();
-        for (var frame = 0; frame < 12; frame++) {
-          await tester.pump(const Duration(milliseconds: 30));
-          expect(tester.takeException(), isNull);
-        }
-        await tester.pumpAndSettle();
-        expect(front(studentNumber), findsOneWidget);
-        expect(front(peopleSoftId), findsOneWidget);
-
-        await tester.tap(find.bySemanticsLabel('Back').first);
-        await tester.pumpAndSettle();
-        expect(find.byType(StudentCardPage), findsNothing);
-        expect(small, findsOneWidget);
-        semantics.dispose();
-      });
-    }
-
-    testWidgets('has no numbers on it, also not for a screen reader', (
-      tester,
-    ) async {
-      final semantics = tester.ensureSemantics();
-      portal.open('1');
-      await show(tester);
-      await tester.pumpWidget(
-        MaterialApp(theme: ridgeTheme(Brightness.light), home: home()),
-      );
-      await tester.pumpAndSettle();
-      expect(store.card.facts(StudentNumber.student).value, studentNumber);
-      for (final number in [studentNumber, peopleSoftId]) {
-        expect(find.textContaining(number), findsNothing);
-        expect(
-          find.semantics.byLabel(RegExp(number.split('').join(' ?'))),
-          findsNothing,
-        );
-      }
+    await store.card.refresh();
+    await tester.pumpAndSettle();
+    expect(store.card.facts(StudentNumber.student).value, studentNumber);
+    for (final number in [studentNumber, peopleSoftId]) {
+      expect(find.textContaining(number, findRichText: true), findsNothing);
       expect(
-        find.semantics.byLabel(
-          'Student card, Thandiwe Example. Shows your student number',
-        ),
-        findsOneWidget,
+        find.semantics.byLabel(RegExp(number.split('').join(' ?'))),
+        findsNothing,
       );
-      semantics.dispose();
-    });
+    }
+    expect(find.bySemanticsLabel('Student card'), findsOneWidget);
+    // Painted like the others, not a plain sign.
+    expect(
+      find.byWidgetPredicate(
+        (widget) =>
+            widget is RidgeGlyph &&
+            widget.icon == PhosphorIconsDuotone.identificationCard,
+      ),
+      findsOneWidget,
+    );
 
-    testWidgets('takes no room for a visitor or after signing out', (
+    await tester.tap(find.text('Student card'));
+    await tester.pumpAndSettle();
+    expect(front(studentNumber), findsOneWidget);
+    expect(front(peopleSoftId), findsOneWidget);
+    semantics.dispose();
+  });
+
+  testWidgets('a visitor has no pin for it', (tester) async {
+    await show(
       tester,
-    ) async {
-      await show(tester, home: home);
-      expect(StudentCardSmall.shows(store), isFalse);
-      expect(tester.getSize(small).height, 0);
-
-      portal.open('1');
-      await tester.pumpAndSettle();
-      expect(StudentCardSmall.shows(store), isTrue);
-      expect(tester.getSize(small).height, greaterThan(70));
-
-      final done = store.card.signedOut();
-      portal.leave();
-      await done;
-      await tester.pumpAndSettle();
-      expect(tester.getSize(small).height, 0);
-    });
+      home: () => Scaffold(body: TodayPins(store: store)),
+    );
+    expect(find.text('Your pins'), findsOneWidget);
+    expect(find.text('Student card'), findsNothing);
   });
 
   testWidgets('search finds the card by every name for it', (tester) async {

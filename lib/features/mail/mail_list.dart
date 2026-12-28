@@ -204,31 +204,33 @@ class _MailListState extends State<MailList> with TickerProviderStateMixin {
       }
       days.last.rows.add(entry);
     }
-    return RidgeMotionScope(
-      // The list as a whole has an entrance of its own.
-      active: true,
-      immediate: true,
-      child: SliverMainAxisGroup(
-        slivers: [
-          for (final (i, day) in days.indexed)
-            SliverMainAxisGroup(
-              key: day.key,
-              slivers: [
-                SliverToBoxAdapter(
-                  child: _Room(
-                    animation: day.rows.every((entry) => entry.leaving)
-                        ? day.rows.first.room
-                        : null,
-                    child: _Heading(day.rows.first.group, first: i == 0),
+    // It comes in as a whole, and after that only its new rows do.
+    return SliverArrival(
+      sliver: RidgeMotionScope(
+        active: true,
+        immediate: true,
+        child: SliverMainAxisGroup(
+          slivers: [
+            for (final (i, day) in days.indexed)
+              SliverMainAxisGroup(
+                key: day.key,
+                slivers: [
+                  SliverToBoxAdapter(
+                    child: _Room(
+                      animation: day.rows.every((entry) => entry.leaving)
+                          ? day.rows.first.room
+                          : null,
+                      child: _Heading(day.rows.first.group, first: i == 0),
+                    ),
                   ),
-                ),
-                SliverPadding(
-                  padding: ridgeGutters(context),
-                  sliver: _surface(day.rows),
-                ),
-              ],
-            ),
-        ],
+                  SliverPadding(
+                    padding: ridgeGutters(context),
+                    sliver: _surface(day.rows),
+                  ),
+                ],
+              ),
+          ],
+        ),
       ),
     );
   }

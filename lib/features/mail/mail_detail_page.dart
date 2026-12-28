@@ -645,7 +645,7 @@ class _NotOpened extends StatelessWidget {
   );
 }
 
-class _BodySkeleton extends StatelessWidget {
+class _BodySkeleton extends StatelessWidget implements RidgeStandIn {
   const _BodySkeleton();
 
   @override

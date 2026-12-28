@@ -407,7 +407,7 @@ String publishedHtml(String source, {String title = ''}) {
 }
 
 /// Lines of text that have not arrived yet.
-class ArticleSkeleton extends StatelessWidget {
+class ArticleSkeleton extends StatelessWidget implements RidgeStandIn {
   const ArticleSkeleton({super.key});
 
   @override

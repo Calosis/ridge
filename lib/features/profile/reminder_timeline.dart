@@ -15,6 +15,7 @@ class ReminderTimeline extends StatefulWidget {
     required this.paint,
     this.later = 0,
     this.onOpen,
+    this.onOpenWeek,
   });
 
   final List<PlannedReminder> reminders;
@@ -27,6 +28,9 @@ class ReminderTimeline extends StatefulWidget {
 
   /// Opens something the student added, by its id.
   final ValueChanged<String>? onOpen;
+
+  /// Opens the week ahead.
+  final VoidCallback? onOpenWeek;
 
   @override
   State<ReminderTimeline> createState() => _ReminderTimelineState();
@@ -57,7 +61,9 @@ class _ReminderTimelineState extends State<ReminderTimeline> {
           reminder,
           key: ValueKey(reminder.id),
           paint: widget.paint(reminder),
-          onTap: widget.onOpen == null || reminder.itemId.isEmpty
+          onTap: reminder.source == ReminderSource.week
+              ? widget.onOpenWeek
+              : widget.onOpen == null || reminder.itemId.isEmpty
               ? null
               : () => widget.onOpen!(reminder.itemId),
           last: index == shown.length - 1 && more == 0,
@@ -145,7 +151,10 @@ class _ReminderStop extends StatelessWidget {
     final stop = _Rail(
       node: paint.tone,
       // Drawn, not filled: the student added this one.
-      drawn: reminder.source != ReminderSource.uct,
+      drawn: const {
+        ReminderSource.entry,
+        ReminderSource.task,
+      }.contains(reminder.source),
       to: last ? .5 : 1,
       child: Padding(
         padding: const EdgeInsets.symmetric(vertical: 9),
@@ -168,7 +177,8 @@ class _ReminderStop extends StatelessWidget {
                   ),
                   Text(
                     reminder.body,
-                    maxLines: 2,
+                    // The week ahead says more than a time and a place.
+                    maxLines: reminder.source == ReminderSource.week ? 4 : 2,
                     overflow: TextOverflow.ellipsis,
                     style: context.type.meta,
                   ),

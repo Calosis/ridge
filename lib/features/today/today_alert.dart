@@ -5,13 +5,17 @@ import '../../app/campus_store.dart';
 import '../../core/campus_clock.dart';
 import '../../core/course_names.dart';
 import '../../data/portal/student_models.dart';
+import '../../data/status/status_words.dart';
 import '../../data/study/focus_session.dart';
 import '../../theme/ridge_theme.dart';
 import '../../ui/ridge_components.dart';
+import '../../ui/ridge_navigation.dart';
 import '../notices/notice_look.dart';
 import '../notices/open_notice.dart';
 import '../notices/ridge_notice.dart';
+import '../status/status_page.dart';
 import '../study/study_entries.dart';
+import 'tiles/tile_frame.dart';
 import 'today_plan.dart';
 
 /// One line above the day, for a notice that is new.
@@ -53,7 +57,7 @@ class TodayAlert extends StatelessWidget {
         child: notice == null
             ? const SizedBox(width: double.infinity)
             : Padding(
-                padding: const EdgeInsets.only(bottom: RidgeSpace.m),
+                padding: const EdgeInsets.only(bottom: TileFrame.between),
                 child: _line(context, notice),
               ),
       );
@@ -68,6 +72,44 @@ class TodayAlert extends StatelessWidget {
       lead: notice.urgent ? 'Overdue' : 'New',
       text: notice.title,
       onTap: () => openNotice(context, store, notice),
+    );
+  }
+}
+
+/// Something a student uses is down, or will be within a day, and UCT has said
+/// so. Only while it lasts.
+class TodayStatus extends StatelessWidget {
+  const TodayStatus({super.key, required this.store});
+
+  final CampusStore store;
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: store.status,
+    builder: (context, _) {
+      final now = ClockScope.now(context);
+      final alert = store.status.view.forHome;
+      return RidgeResize(
+        curve: RidgeMotion.enter,
+        clipBehavior: Clip.none,
+        child: alert == null
+            ? const SizedBox(width: double.infinity)
+            : Padding(
+                padding: const EdgeInsets.only(bottom: TileFrame.between),
+                child: _line(context, alertLine(alert, now)),
+              ),
+      );
+    },
+  );
+
+  Widget _line(BuildContext context, (String, String) words) {
+    final c = context.rc;
+    return _Line(
+      icon: PhosphorIconsFill.warning,
+      paint: RidgePaint(solid: c.amber, tone: c.amber, wash: c.washOf(c.amber)),
+      lead: words.$1,
+      text: words.$2,
+      onTap: () => ridgePush<void>(context, StatusPage(store: store)),
     );
   }
 }
@@ -100,7 +142,7 @@ class TodayStudying extends StatelessWidget {
     final paint = context.rc.coursePaint(session.course);
     final minutes = (session.left(now).inSeconds / 60).ceil();
     return Padding(
-      padding: const EdgeInsets.only(bottom: RidgeSpace.m),
+      padding: const EdgeInsets.only(bottom: TileFrame.between),
       child: _Line(
         icon: PhosphorIconsFill.timer,
         paint: paint,
@@ -145,9 +187,9 @@ class _Line extends StatelessWidget {
         shape: ridgeShape(RidgeRadius.tile),
       ),
       child: ConstrainedBox(
-        constraints: const BoxConstraints(minHeight: 46),
+        constraints: const BoxConstraints(minHeight: 48),
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(14, 8, 12, 8),
+          padding: const EdgeInsets.fromLTRB(RidgeSpace.l, 8, 14, 8),
           child: Row(
             children: [
               Icon(icon, size: 18, color: paint.tone),

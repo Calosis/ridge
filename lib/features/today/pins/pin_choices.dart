@@ -75,7 +75,7 @@ class PinChoices {
         title: [],
     };
     for (final page in found(
-      campusDestinations(store),
+      campusDestinations(store, now: faces.now),
       (page) => page.title,
       more: (page) => page.words,
     )) {

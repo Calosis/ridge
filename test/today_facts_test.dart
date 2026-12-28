@@ -350,14 +350,13 @@ void main() {
       expect(at(['24']).detail, 'Open until midnight');
     });
 
-    test('three hours at most, and the rest is earlier', () {
+    test('the last two hours, and the rest is on the page', () {
       final found = at([
         '8am-11pm', '8am-10pm', '8am-9pm', '8am-8pm', '8am-7pm', //
       ]);
       expect(found.others.map((group) => (group.time, group.names.length)), [
         ('22:00', 1),
         ('21:00', 1),
-        ('Earlier', 2),
       ]);
     });
 

@@ -20,6 +20,7 @@ import '../practical/practical_topics.dart';
 import '../profile/saved_page.dart';
 import '../safety/safety_page.dart';
 import '../shuttles/shuttles_page.dart';
+import '../start/start_now.dart';
 import '../student/student_service_page.dart';
 import '../study/study_entries.dart';
 import 'campus_search.dart';
@@ -79,6 +80,15 @@ const _otherWords = {
   'wellness': 'doctor counselling mental health clinic sick',
   'card': 'id campus access lost number identity',
   'welcome': 'first year orientation',
+  'start':
+      'registration register orientation o week oweek first year fresher new '
+      'student beginning checklist to do list parking disc wifi '
+      'returning international pre registration',
+  'status':
+      'amathuba mail email outlook uct mobile library website peoplesoft vula '
+      'wifi wi fi eduroam internet network printing papercut not working isnt '
+      'wont load loading offline outage broken error problem slow maintenance '
+      'service status icts',
 };
 
 /// What a student looks for a club by. The page itself knows them all.
@@ -96,16 +106,23 @@ const _details = {
   'Results': 'Your official marks from UCT',
   'planner': 'Exam revision, and the marks you still need',
   'card': 'Your student number',
+  'start': 'Everything to do before lectures, by date',
+  'status': 'What UCT says when something doesn’t work',
 };
 
 /// Every page and service with a name, in the Hub's order. The page of clubs
-/// opens with [club] in its search.
+/// opens with [club] in its search. With [now], what has its time in the year is
+/// only there in that time.
 List<CampusDestination> campusDestinations(
   CampusStore store, {
   String club = '',
+  DateTime? now,
 }) => [
   for (final service in [...hubServices, ...otherServices(store.content)])
-    if (service.available(store.content))
+    if (service.available(store.content) &&
+        (service.screen != HubScreen.start ||
+            now == null ||
+            StartNow.of(store, now).inSeason))
       CampusDestination(
         service.title,
         service.icon,
@@ -268,8 +285,9 @@ List<(int, PracticalTopic)> searchGuides(String query) {
 /// The destinations that answer [query], best first, each with its rank.
 List<(int, CampusDestination)> searchDestinations(
   CampusStore store,
-  String query,
-) {
+  String query, {
+  DateTime? now,
+}) {
   // One or two letters are the start of a name, not of another word for it.
   final named = query.trim().length < 3;
   final club = !named && searchRank(query, '', more: _clubWords) != null
@@ -279,6 +297,7 @@ List<(int, CampusDestination)> searchDestinations(
     for (final (index, destination) in campusDestinations(
       store,
       club: club,
+      now: now,
     ).indexed)
       if (searchRank(
             query,

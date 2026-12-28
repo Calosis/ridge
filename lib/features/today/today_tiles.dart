@@ -6,6 +6,7 @@ import '../../core/home_widgets/coursework_feed.dart';
 import '../../data/campus/campus_weather.dart';
 import '../../data/campus_info/academic_dates.dart';
 import '../../data/portal/student_models.dart';
+import '../../data/schedule/campus_briefing.dart';
 import '../../data/study/focus_log.dart';
 import '../../theme/ridge_theme.dart';
 import '../../ui/landscape/scene_light.dart';
@@ -23,7 +24,8 @@ import '../mail/outlook_page.dart';
 import '../notices/notices_card.dart';
 import '../notices/ridge_notice.dart';
 import '../practical/practical_topics.dart';
-import '../student_card/student_card_small.dart';
+import '../start/start_now.dart';
+import '../start/start_tile.dart';
 import 'pins/today_pins.dart';
 import '../study/study_entries.dart';
 import 'tiles/tile_dates.dart';
@@ -31,6 +33,7 @@ import 'tiles/tile_hours.dart';
 import 'tiles/tile_jammie.dart';
 import 'tiles/tile_small.dart';
 import 'tiles/tile_weather.dart';
+import 'tiles/tile_week.dart';
 import 'today_due.dart';
 import 'today_facts.dart';
 import 'today_jammie.dart';
@@ -42,19 +45,25 @@ import 'today_plan.dart';
 class TodayTiles {
   TodayTiles({
     required this.store,
+    required this.briefing,
     required this.plan,
     required this.facts,
     required this.onShuttle,
     required this.onOpen,
+    this.onWeek,
     this.alert,
     this.weather,
   });
 
   final CampusStore store;
+  final CampusBriefing briefing;
   final TodayPlan plan;
   final TodayFacts facts;
   final VoidCallback onShuttle;
   final ValueChanged<TodayItem> onOpen;
+
+  /// Opens the week ahead, which has no tile without it.
+  final VoidCallback? onWeek;
 
   /// The notice that already has a line at the top of the page.
   final RidgeNotice? alert;
@@ -77,12 +86,16 @@ class TodayTiles {
   late final int _studied = store.study.focus.log.minutes(
     FocusLog.weekOf(store.study.focus.now),
   );
+  late final _start = StartNow.of(store, now);
+  late final _week = onWeek == null ? null : WeekTile.of(store, briefing, now);
   late final _gym = facts.gym?.runs(now) ?? false ? facts.gym : null;
 
   /// Exams, holidays, events and what is marked for a whole later day.
   late final _dates = nextDates([
     for (final exam in plan.exams)
-      if (exam != plan.closeExam && plan.daysTo(exam) <= 60)
+      if (exam != plan.closeExam &&
+          !(plan.examDay?.has(exam) ?? false) &&
+          plan.daysTo(exam) <= 60)
         ComingOther(
           _dayOf(uctTime(exam.start!)),
           '${examName(exam)} exam',
@@ -110,14 +123,14 @@ class TodayTiles {
 
   /// What the student has pinned right above says it already.
   late final Set<TodayTile> pinned = {
-    if (TodayShelf.of(store).showsCard) TodayTile.card,
     if (TodayShelf.of(store).showsMail) TodayTile.mail,
   };
 
   bool has(TodayTile tile) => !pinned.contains(tile) && _has(tile);
 
   bool _has(TodayTile tile) => switch (tile) {
-    TodayTile.card => StudentCardSmall.shows(store),
+    TodayTile.start => _start.onHome,
+    TodayTile.week => _week != null,
     TodayTile.due => _due.isNotEmpty,
     // It stays while another campus loads, or there would be no way back. With
     // an answer that is over, it has nothing to say.
@@ -131,7 +144,9 @@ class TodayTiles {
       store.studentPortal.session == StudentSession.active &&
           (_mail?.unread ?? 0) > 0,
     TodayTile.dates => _dates.isNotEmpty,
-    TodayTile.guide => _topic != null,
+    // The start of the year has the parking disc on its list.
+    TodayTile.guide =>
+      _topic != null && !(_topic.id == 'parking' && _start.onHome),
     TodayTile.notices => store.notices.all.any(
       (notice) =>
           notice.unread &&
@@ -153,11 +168,19 @@ class TodayTiles {
   static bool isSmall(TodayTile tile) =>
       tile == TodayTile.mail || tile == TodayTile.study;
 
-  Widget build(BuildContext context, TodayTile tile) {
+  /// [half] as wide as the others, beside another small one.
+  Widget build(BuildContext context, TodayTile tile, {bool half = false}) {
     void open(Widget page) => ridgePush(context, page);
     switch (tile) {
-      case TodayTile.card:
-        return StudentCardSmall(store: store);
+      case TodayTile.start:
+        return StartTile(store: store);
+      case TodayTile.week:
+        return WeekTile(
+          week: _week!,
+          now: now,
+          light: _light(context),
+          onTap: onWeek!,
+        );
       case TodayTile.due:
         return DueTile(
           store: store,
@@ -186,6 +209,7 @@ class TodayTiles {
         return StudyTile(
           minutes: _studied,
           onTap: () => openStudyPlanner(context, store),
+          half: half,
         );
       case TodayTile.mail:
         final at = uctTime(_mail!.at);
@@ -193,6 +217,7 @@ class TodayTiles {
           unread: _mail.unread,
           at: now.difference(at).inMinutes >= 15 ? 'at ${clockTime(at)}' : null,
           onTap: () => open(OutlookPage(portal: store.studentPortal)),
+          half: half,
         );
       case TodayTile.dates:
         return ComingTile(
@@ -216,6 +241,8 @@ class TodayTiles {
         return GuideTile(
           title: _topic!.title,
           why: facts.guide!.why,
+          icon: _topic.icon,
+          hue: _topic.hue,
           onTap: () => openPracticalGuide(context, store, _topic.id),
         );
       case TodayTile.notices:

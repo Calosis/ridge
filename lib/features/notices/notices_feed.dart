@@ -331,9 +331,10 @@ class NoticesFeed extends ChangeNotifier {
             asOf.difference(synced) < amathubaInterval) {
           return;
         }
-        final work = await amathuba.activitySnapshot(asOf);
+        final snapshot = amathuba.workSnapshot(asOf);
+        final work = await snapshot.items, later = await snapshot.later;
         await known;
-        if (current()) _coursework.publish(work, asOf);
+        if (current()) _coursework.publish(work, asOf, later: later);
       }),
     ]);
     if (current()) {

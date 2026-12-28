@@ -172,7 +172,7 @@ class SliverClubGrid extends StatelessWidget {
 }
 
 /// What the tiles look like before UCT has answered.
-class ClubGridSkeleton extends StatelessWidget {
+class ClubGridSkeleton extends StatelessWidget implements RidgeStandIn {
   const ClubGridSkeleton({super.key});
 
   @override

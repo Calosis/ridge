@@ -148,7 +148,7 @@ class LibraryResult extends StatelessWidget {
   }
 }
 
-class ResultsSkeleton extends StatelessWidget {
+class ResultsSkeleton extends StatelessWidget implements RidgeStandIn {
   const ResultsSkeleton({super.key});
 
   @override

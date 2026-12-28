@@ -152,7 +152,7 @@ class _Reveal extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final color = armed ? action.paint.onSolid : action.paint.tone;
-    final duration = context.reduceMotion ? Duration.zero : RidgeMotion.quick;
+    final duration = context.motion(RidgeMotion.quick);
     return ExcludeSemantics(
       child: AnimatedContainer(
         duration: duration,

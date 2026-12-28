@@ -36,7 +36,7 @@ class PinBoard extends StatefulWidget {
   });
 
   /// The room a card keeps around its board.
-  static const inset = 18.0;
+  static const inset = 20.0;
 
   final List<PinFace> faces;
   final bool editing;
@@ -648,8 +648,8 @@ class _PinView extends StatelessWidget {
 
   /// An icon, with its name [beside] or [below] it.
   static const picture = 52.0;
-  static const beside = 12.0;
-  static const below = 8.0;
+  static const beside = 14.0;
+  static const below = 10.0;
 
   /// What a tile keeps around its words.
   static const inside = 14.0;
@@ -702,7 +702,7 @@ class _PinView extends StatelessWidget {
   Widget _surface(BuildContext context, double radius, Widget child) {
     final c = context.rc;
     return AnimatedContainer(
-      duration: context.reduceMotion ? Duration.zero : RidgeMotion.quick,
+      duration: context.motion(RidgeMotion.quick),
       foregroundDecoration: ShapeDecoration(
         shape: ridgeShape(
           radius,

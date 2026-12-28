@@ -90,7 +90,7 @@ class PollOption extends StatelessWidget {
         : c.sunk;
     final quiet = locked && !selected && share == null;
     final face = AnimatedContainer(
-      duration: context.reduceMotion ? Duration.zero : RidgeMotion.quick,
+      duration: context.motion(RidgeMotion.quick),
       curve: RidgeMotion.curve,
       clipBehavior: Clip.antiAlias,
       decoration: ShapeDecoration(
@@ -172,7 +172,7 @@ class _Mark extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = context.rc;
     return AnimatedContainer(
-      duration: context.reduceMotion ? Duration.zero : RidgeMotion.quick,
+      duration: context.motion(RidgeMotion.quick),
       width: 24,
       height: 24,
       decoration: BoxDecoration(

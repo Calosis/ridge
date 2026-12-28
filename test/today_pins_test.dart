@@ -16,6 +16,8 @@ import 'package:ridge/features/today/pins/pin_choices.dart';
 import 'package:ridge/features/today/pins/pin_face.dart';
 import 'package:ridge/features/today/pins/pin_layout.dart';
 import 'package:ridge/features/today/pins/today_shelf.dart';
+import 'package:ridge/features/today/today_arrangement.dart';
+import 'package:ridge/features/today/today_moment.dart' show TodayTile;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'support/pins_fixtures.dart';
@@ -60,7 +62,7 @@ void main() {
           'Mail',
           'Results',
           'Jammie',
-          'library',
+          'card',
         ]);
       },
     );
@@ -86,7 +88,7 @@ void main() {
           'Results',
           'Mail',
           'Jammie',
-          'library',
+          'card',
         ]);
       }
     });
@@ -174,7 +176,7 @@ void main() {
         'MAM2000W2026',
         'Mail',
         'Jammie',
-        'library',
+        'card',
         'exams',
       ]);
 
@@ -207,7 +209,7 @@ void main() {
       final second = shelf.snapshot();
       await shelf.remove(const TodayPin.page('Jammie'));
       await second();
-      expect(_ids(shelf), ['Results', 'Jammie', 'library']);
+      expect(_ids(shelf), ['Results', 'Jammie', 'card']);
       await undo();
       expect(_ids(shelf), before);
       expect(shelf.isOwn, isFalse);
@@ -242,6 +244,152 @@ void main() {
     });
   });
 
+  // It was a tile of its own on Home until it moved to the pins.
+  group('The student card', () {
+    String saved(List<String> ids) => jsonEncode({
+      'pins': [
+        for (final id in ids) {'kind': 'page', 'id': id},
+      ],
+    });
+    String key(String account) =>
+        TodayShelf.keyOf(PersonalCalendar.spaceOf(account));
+    const hidden = '{"off": ["card"]}';
+    const card = TodayPin.page('card');
+
+    test('takes the place of the library, and only of a student', () {
+      for (final courses in [
+        <TodayPin>[],
+        [for (final course in pinCourses) TodayPin.course(course, owner: '77')],
+      ]) {
+        List<String> ids({required bool card}) => [
+          for (final pin in suggestedPins(
+            visitor: false,
+            courses: courses,
+            card: card,
+          ))
+            pin.id,
+        ];
+        final now = ids(card: true), without = ids(card: false);
+        expect(now.last, 'card');
+        expect(without.last, 'library');
+        expect(now, hasLength(without.length));
+      }
+      for (final hub in [
+        null,
+        ['radio'],
+      ]) {
+        expect(
+          suggestedPins(visitor: true, fromHub: hub),
+          isNot(contains(card)),
+        );
+      }
+    });
+
+    test('is the last of the student’s own pins, once', () async {
+      final (store, _) = await pinsStore(
+        connected: null,
+        saved: {
+          key('student-1'): saved(['fees', 'Mail']),
+        },
+      );
+      final shelf = TodayShelf.of(store);
+      expect(_ids(shelf), ['fees', 'Mail', 'card']);
+      expect(_titles(store).last, 'Student card');
+      expect(_ids(await _again(store)), ['fees', 'Mail', 'card']);
+
+      await shelf.remove(card);
+      expect(_ids(await _again(store)), ['fees', 'Mail']);
+      await shelf.add(const TodayPin.page('exams'));
+      expect(_ids(await _again(store)), ['fees', 'Mail', 'exams']);
+    });
+
+    test('stays where the student had pinned it', () async {
+      final (store, _) = await pinsStore(
+        saved: {
+          key('student-1'): saved(['card', 'fees']),
+        },
+      );
+      expect(_ids(TodayShelf.of(store)), ['card', 'fees']);
+    });
+
+    test('is there for a student who had no pins at all', () async {
+      final (store, _) = await pinsStore(
+        saved: {key('student-1'): saved(const [])},
+      );
+      final shelf = TodayShelf.of(store);
+      expect(_ids(shelf), ['card']);
+      await shelf.remove(card);
+      expect(_ids(await _again(store)), isEmpty);
+    });
+
+    test('is not added to a full shelf, also not later', () async {
+      const full = [
+        'Mail', 'Results', 'Jammie', 'library', 'fees', 'exams', //
+        'clubs', 'news', 'tasks', 'planner',
+      ];
+      expect(full, hasLength(maxTodayPins));
+      final (store, _) = await pinsStore(
+        saved: {key('student-1'): saved(full)},
+      );
+      final shelf = TodayShelf.of(store);
+      expect(_ids(shelf), full);
+      await shelf.remove(const TodayPin.page('news'));
+      expect(_ids(await _again(store)), [...full]..remove('news'));
+    });
+
+    test('does not come back to who had hidden it', () async {
+      final (store, portal) = await pinsStore(
+        connected: null,
+        saved: {
+          'today.arrangement.v1': hidden,
+          key('student-1'): saved(['fees', 'Mail']),
+        },
+      );
+      final shelf = TodayShelf.of(store);
+      expect(_ids(shelf), ['fees', 'Mail']);
+      // Whoever has Ridge's choice keeps the one from before.
+      portal.become('student-2');
+      expect(_ids(shelf), ['Results', 'Mail', 'Jammie', 'library']);
+
+      // Arranging Home afterwards does not bring it back either.
+      final home = TodayArrangement.of(store);
+      await home.show(TodayTile.weather, false);
+      await home.reset();
+      portal.become('student-1');
+      expect(_ids(shelf), ['fees', 'Mail']);
+      expect(_ids(await _again(store)), ['fees', 'Mail']);
+      // Unless they ask for it.
+      await shelf.add(card);
+      expect(_ids(await _again(store)), ['fees', 'Mail', 'card']);
+    });
+
+    test('is every account’s own matter', () async {
+      final (store, portal) = await pinsStore(
+        connected: null,
+        saved: {
+          key('student-1'): saved(['fees']),
+          key('student-2'): saved(['exams']),
+          TodayShelf.keyOf(PersonalCalendar.visitor): saved(['clubs']),
+        },
+      );
+      final shelf = TodayShelf.of(store);
+      await shelf.remove(card);
+      expect(_ids(shelf), ['fees']);
+
+      portal.become('student-2');
+      expect(_ids(shelf), ['exams', 'card']);
+      await _signOut(store, portal);
+      expect(_ids(shelf), ['clubs']);
+      await shelf.add(const TodayPin.page('events'));
+      expect(_ids(shelf), ['clubs', 'events']);
+
+      portal.become('student-1');
+      expect(_ids(shelf), ['fees']);
+      portal.become('student-2');
+      expect(_ids(shelf), ['exams', 'card']);
+    });
+  });
+
   group('Whose pins', () {
     test('every account and a visitor have a shelf of their own', () async {
       final (store, portal) = await pinsStore(courses: pinCourses);
@@ -257,7 +405,7 @@ void main() {
       await shelf.arrange(const [TodayPin.page('clubs')]);
 
       portal.become('student-2');
-      expect(_ids(shelf), ['Results', 'Mail', 'Jammie', 'library']);
+      expect(_ids(shelf), ['Results', 'Mail', 'Jammie', 'card']);
 
       await _signOut(store, portal);
       expect(_ids(shelf), ['clubs']);
@@ -373,23 +521,23 @@ void main() {
       await shelf.reset();
       expect(_ids(await _again(store)), [
         'CSC2002S2026', 'MAM2000W2026', 'Mail', 'Results', 'Jammie', //
-        'library',
+        'card',
       ]);
       expect(store.preferences.getStringList('hubPins'), hasLength(9));
     });
 
     group('survive', () {
-      const old = ['fees', 'radio', 'Mail'];
+      const old = ['fees', 'radio', 'Mail'], now = [...old, 'card'];
 
       Future<(CampusStore, PinsPortal)> updated({String? account}) =>
           pinsStore(account: account, connected: null, saved: {'hubPins': old});
 
       test('starting the same version again and again', () async {
         final (store, _) = await updated(account: 'student-1');
-        expect(_ids(TodayShelf.of(store)), old);
+        expect(_ids(TodayShelf.of(store)), now);
         for (var start = 0; start < 3; start++) {
           final shelf = await _again(store);
-          expect(_ids(shelf), old);
+          expect(_ids(shelf), now);
           expect(shelf.isOwn, isFalse);
           shelf.dispose();
         }
@@ -401,7 +549,7 @@ void main() {
         final lost = TodayShelf(_FullPreferences(hub: old), store.personal);
         expect(await lost.add(const TodayPin.page('exams')), isFalse);
         // Nothing of it reached the phone, so the next start has the old ones.
-        expect(_ids(await _again(store)), old);
+        expect(_ids(await _again(store)), now);
         expect(store.preferences.getStringList('hubPins'), old);
       });
 
@@ -418,7 +566,7 @@ void main() {
         await shelf.add(const TodayPin.page('events'));
 
         portal.become('student-1');
-        expect(_ids(shelf), [...old, 'exams']);
+        expect(_ids(shelf), [...now, 'exams']);
         expect(store.preferences.getStringList('hubPins'), old);
       });
 
@@ -428,7 +576,7 @@ void main() {
         final shelf = TodayShelf.of(store);
         expect(_ids(shelf), ['radio']);
         portal.become('student-1');
-        expect(_ids(shelf), old);
+        expect(_ids(shelf), now);
       });
 
       test('a damaged shelf of a student who had not changed it', () async {
@@ -439,7 +587,7 @@ void main() {
             TodayShelf.keyOf(PersonalCalendar.spaceOf('student-1')): '{"pi',
           },
         );
-        expect(_ids(TodayShelf.of(store)), old);
+        expect(_ids(TodayShelf.of(store)), now);
       });
     });
 
@@ -477,7 +625,7 @@ void main() {
             'action': 'https://example.test/$id',
           }),
       ];
-      expect(_titles(store), ['UCT Radio', 'PG Events']);
+      expect(_titles(store), ['UCT Radio', 'PG Events', 'Student card']);
       expect(hubService(store.content, 'service:1'), isNull);
       // Gone from UCT's list today, and not from the shelf.
       expect(_ids(TodayShelf.of(store)), contains('service:1'));
@@ -570,7 +718,7 @@ void main() {
         '{"pins": [{"kind": "page", "id": "fees"}, 4, {"kind": "page"}, '
         '{"kind": "page", "id": "exams", "title": 5}]}',
       );
-      expect(_ids(shelf), ['fees', 'exams']);
+      expect(_ids(shelf), ['fees', 'exams', 'card']);
     });
 
     test('by a later version is kept and not shown', () async {
@@ -584,14 +732,14 @@ void main() {
           ],
         }),
       );
-      expect(_ids(shelf), ['fees', 'Mail']);
+      expect(_ids(shelf), ['fees', 'Mail', 'card']);
       await shelf.add(const TodayPin.page('exams'));
       final preferences = await SharedPreferences.getInstance();
       final kept = jsonDecode(
         preferences.getString(TodayShelf.keyOf(shelf.space))!,
       );
       expect((kept as Map)['pins'][1], later);
-      expect(kept['pins'], hasLength(4));
+      expect(kept['pins'], hasLength(5));
     });
 
     test('a course opens by its name before Amathuba has answered', () async {
@@ -748,7 +896,7 @@ void main() {
       expect(layout.slots[1].height, 87);
       // The second tile starts where the third page does.
       expect(layout.slots[1].left, layout.slots[4].left);
-      expect(layout.height, 87 + 24 + 96);
+      expect(layout.height, 87 + 28 + 96);
     });
   });
 }

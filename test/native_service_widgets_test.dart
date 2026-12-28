@@ -7,6 +7,7 @@ import 'package:ridge/features/services/faq_page.dart';
 import 'package:ridge/features/services/library_page.dart';
 import 'package:ridge/features/services/news_page.dart';
 import 'package:ridge/features/services/service_directory_page.dart';
+import 'package:ridge/features/services/service_look.dart';
 import 'package:ridge/theme/ridge_theme.dart';
 import 'package:ridge/ui/ridge_refresh.dart';
 import 'package:material_ui/material_ui.dart';
@@ -34,6 +35,18 @@ void main() {
     await value.load();
     return value;
   }
+
+  test('A service has a name that people would write', () {
+    for (final (title, name) in [
+      ('UCT Student_Handbook', 'Student Handbook'),
+      ('campus_safety', 'Campus safety'),
+      ('UCT news', 'News'),
+      ('UCT', 'UCT'),
+    ]) {
+      final feature = UctFeature.fromJson({'code': '1', 'desc': title});
+      expect(serviceName(feature), name);
+    }
+  });
 
   testWidgets(
     'Financial aid uses native search, answer expansion and persistent bookmarks',

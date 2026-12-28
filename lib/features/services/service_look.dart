@@ -21,7 +21,10 @@ const _silent = {'81747'};
 /// One name for a service wherever it is listed or opened.
 String serviceName(UctFeature feature) =>
     _names[feature.id] ??
-    switch (feature.title.replaceFirst(RegExp(r'^UCT\s+'), '')) {
+    switch (feature.title
+        // Some are called like the file behind them.
+        .replaceAll('_', ' ')
+        .replaceFirst(RegExp(r'^UCT\s+'), '')) {
       '' => feature.title,
       final name => name[0].toUpperCase() + name.substring(1),
     };

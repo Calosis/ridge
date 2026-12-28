@@ -45,8 +45,7 @@ class OutlookPage extends StatefulWidget {
   State<OutlookPage> createState() => _OutlookPageState();
 }
 
-class _OutlookPageState extends State<OutlookPage>
-    with SingleTickerProviderStateMixin {
+class _OutlookPageState extends State<OutlookPage> {
   static const _gives = [
     RidgeBenefit(
       PhosphorIconsDuotone.envelopeOpen,
@@ -65,10 +64,6 @@ class _OutlookPageState extends State<OutlookPage>
     ),
   ];
 
-  late final AnimationController inboxReveal;
-  late final inboxOpacity = inboxReveal.drive(
-    CurveTween(curve: Curves.easeOutCubic),
-  );
   late final OutlookClient client;
   late final MailActions actions;
   late int generation;
@@ -136,7 +131,6 @@ class _OutlookPageState extends State<OutlookPage>
   @override
   void initState() {
     super.initState();
-    inboxReveal = AnimationController(vsync: this, value: 1);
     client = widget.client ?? OutlookClient(portal: widget.portal);
     generation = widget.portal.generation;
     final portal = widget.portal;
@@ -147,6 +141,7 @@ class _OutlookPageState extends State<OutlookPage>
           MailGlance.writer(portal).changed(by, generation: portal.generation),
     )..addListener(actionsChanged);
     client.access.addListener(accessChanged);
+    MailGlance.writer(portal).opened();
     portal.addListener(sessionChanged);
     scroll.addListener(onScroll);
     start();
@@ -341,12 +336,6 @@ class _OutlookPageState extends State<OutlookPage>
         filter: filter,
       );
       if (!mounted || serial != request || gen != generation) return;
-      if (!append && messages.isEmpty && result.messages.isNotEmpty) {
-        inboxReveal.duration = context.reduceMotion
-            ? RidgeMotion.quick
-            : RidgeMotion.standard;
-        inboxReveal.forward(from: 0);
-      }
       setState(() {
         actions.settle(result.messages);
         for (final fresh in result.messages) {
@@ -727,14 +716,18 @@ class _OutlookPageState extends State<OutlookPage>
     widget.portal.removeListener(sessionChanged);
     client.access.removeListener(accessChanged);
     // What was asked for still reaches Outlook after leaving Mail.
-    if (widget.client == null) actions.idle.whenComplete(client.close);
+    final glance = MailGlance.writer(widget.portal),
+        own = widget.client == null;
+    actions.idle.whenComplete(() {
+      glance.closed();
+      if (own) client.close();
+    });
     actions.dispose();
     search.dispose();
     searchFocus.dispose();
     scroll.dispose();
     folders.dispose();
     reader?.dispose();
-    inboxReveal.dispose();
     super.dispose();
   }
 
@@ -820,13 +813,10 @@ class _OutlookPageState extends State<OutlookPage>
   Widget content(BuildContext context, List<MailMessage> visible) {
     final place = folders.value.label(folder);
     if (visible.isNotEmpty) {
-      return SliverFadeTransition(
-        opacity: inboxOpacity,
-        sliver: MailList(
-          messages: visible,
-          now: ClockScope.now(context),
-          builder: row,
-        ),
+      return MailList(
+        messages: visible,
+        now: ClockScope.now(context),
+        builder: row,
       );
     }
     if (loading) return const SliverToBoxAdapter(child: MailSkeleton());

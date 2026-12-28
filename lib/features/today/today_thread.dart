@@ -50,17 +50,20 @@ class TodayThread extends StatelessWidget {
   /// The times stand on leaves as wide as those of the dates.
   static const _leaf = 52.0;
 
+  /// From there to the words.
+  static const _beside = RidgeSpace.l;
+
   @override
   Widget build(BuildContext context) => RidgeCard(
-    padding: const EdgeInsets.fromLTRB(16, 13, 16, 16),
+    padding: TileFrame.padding,
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         TileLabel(title),
         // A free stretch brings its own room, to be easy to hit.
-        if (!_startsFree) const SizedBox(height: 8),
+        if (!_startsFree) const SizedBox(height: RidgeSpace.m),
         LayoutBuilder(builder: (context, box) => _build(context, box.maxWidth)),
-        const SizedBox(height: RidgeSpace.m),
+        const SizedBox(height: TileFrame.inside),
         RidgeButton(
           label: addOwnLabel,
           icon: PhosphorIconsBold.plus,
@@ -80,7 +83,7 @@ class TodayThread extends StatelessWidget {
 
   Widget _build(BuildContext context, double width) {
     final scaler = MediaQuery.textScalerOf(context);
-    var text = scaler.scale(_leaf) + 14;
+    var text = scaler.scale(_leaf) + _beside;
     // With no room for the words beside it, the time goes above them.
     final stacked = width - text < scaler.scale(135);
     if (stacked) text = 0;
@@ -183,10 +186,10 @@ class _Gap extends StatelessWidget {
     final gap = ConstrainedBox(
       constraints: BoxConstraints(
         minHeight: free
-            ? 44
+            ? RidgeSpace.l + MediaQuery.textScalerOf(context).scale(28)
             : first
             ? 0
-            : 14,
+            : RidgeSpace.l,
       ),
       child: overlaps || free
           ? Padding(
@@ -260,8 +263,8 @@ class _Block extends StatelessWidget {
       final TodayOwn own => own,
       _ => null,
     };
+    // The course's code is in its sheet: here its name stands above.
     final where = [
-      ?item.code,
       ?item.kind,
       if (item.venue.isNotEmpty)
         item.venue
@@ -298,13 +301,15 @@ class _Block extends StatelessWidget {
           overflow: TextOverflow.ellipsis,
           style: context.type.lead,
         ),
-        if (where.isNotEmpty)
+        if (where.isNotEmpty) ...[
+          const SizedBox(height: 2),
           Text(
             where,
             maxLines: stacked ? 5 : 3,
             overflow: TextOverflow.ellipsis,
             style: context.type.meta,
           ),
+        ],
       ],
     );
     return RidgePress(
@@ -313,20 +318,24 @@ class _Block extends StatelessWidget {
       label:
           '${item.title}, ${item.time}'
           '${item.publishedEnd == null ? '' : ' to ${clockTime(item.end)}'}'
-          '${where.isEmpty ? '' : ', $where'}'
+          '${[?item.code, if (where.isNotEmpty) where].map((words) => ', $words').join()}'
           '${own == null ? '' : ', added by you'}',
       child: ConstrainedBox(
         constraints: const BoxConstraints(minHeight: 44),
         child: stacked
             ? Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
-                children: [time, const SizedBox(height: 4), words],
+                children: [
+                  time,
+                  const SizedBox(height: RidgeSpace.s),
+                  words,
+                ],
               )
             : Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  SizedBox(width: inset - 14, child: time),
-                  const SizedBox(width: 14),
+                  SizedBox(width: inset - TodayThread._beside, child: time),
+                  const SizedBox(width: TodayThread._beside),
                   Expanded(
                     child: Padding(
                       padding: const EdgeInsets.only(top: 3),

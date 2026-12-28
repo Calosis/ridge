@@ -2,6 +2,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:ridge/data/shuttles/shuttle_timetable.dart';
+import 'package:ridge/features/today/tiles/tile_frame.dart';
 import 'package:ridge/features/today/tiles/tile_hours.dart';
 import 'package:ridge/features/today/tiles/tile_jammie.dart';
 import 'package:ridge/features/today/today_jammie.dart';
@@ -406,6 +407,166 @@ void main() {
             .where((paint) => paint.painter is JammieBusPainter),
         isEmpty,
       );
+    });
+
+    group('when a bus leaves', () {
+      final due = DateTime.utc(2026, 10, 20, 13, 20);
+      const name = 'Jammie from Tugwell';
+      JammieToday bus(DateTime at, int minutes, {String stop = name}) =>
+          JammieToday(
+            scene: JammieStopState.coming,
+            name: stop,
+            title: 'to Upper Campus South',
+            time: '13:20',
+            at: at,
+            minutes: minutes,
+          );
+      final next = bus(due.add(const Duration(minutes: 15)), 15);
+
+      Future<ValueNotifier<JammieToday>> show(
+        WidgetTester tester,
+        JammieToday first, {
+        bool still = false,
+      }) async {
+        final jammie = ValueNotifier(first);
+        addTearDown(jammie.dispose);
+        await _show(
+          tester,
+          ValueListenableBuilder(
+            valueListenable: jammie,
+            builder: (context, value, _) => _jammieTile(value),
+          ),
+          still: still,
+        );
+        await tester.pumpAndSettle();
+        return jammie;
+      }
+
+      double front(WidgetTester tester) =>
+          _painter<JammieBusPainter>(tester).front;
+
+      testWidgets('it drives off, and then the next one comes', (tester) async {
+        final jammie = await show(tester, bus(due, 0));
+        final stop = front(tester);
+        jammie.value = next;
+        await tester.pump();
+        expect(front(tester), closeTo(stop, 1));
+        await tester.pump(const Duration(milliseconds: 2300));
+        expect(front(tester), greaterThan(stop + 100));
+        await tester.pump(const Duration(milliseconds: 200));
+        await tester.pump();
+        expect(front(tester), lessThan(stop));
+        await tester.pumpAndSettle();
+        expect(front(tester), lessThan(stop));
+      });
+
+      testWidgets('the road is empty after the last one', (tester) async {
+        final jammie = await show(tester, bus(due, 0));
+        jammie.value = JammieToday(
+          scene: JammieStopState.empty,
+          name: name,
+          title: 'to Upper Campus South',
+          at: due.add(const Duration(hours: 17)),
+        );
+        await tester.pump();
+        expect(tester.hasRunningAnimations, isTrue);
+        await tester.pumpAndSettle();
+        expect(
+          find.byWidgetPredicate(
+            (widget) =>
+                widget is CustomPaint && widget.painter is JammieBusPainter,
+          ),
+          findsNothing,
+        );
+      });
+
+      testWidgets('nothing drives off without a reason or motion', (
+        tester,
+      ) async {
+        // Another stop, and a phone that was put away.
+        for (final (first, second) in [
+          (bus(due, 0), bus(next.at!, 15, stop: 'Jammie from Rosebank')),
+          (bus(due, 9), next),
+        ]) {
+          final jammie = await show(tester, first);
+          jammie.value = second;
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 2300));
+          expect(front(tester), lessThan(_end(tester) + 1));
+        }
+        final jammie = await show(tester, bus(due, 0), still: true);
+        jammie.value = next;
+        await tester.pump();
+        expect(tester.hasRunningAnimations, isFalse);
+      });
+    });
+
+    testWidgets('the lamps go out when the last library closes', (
+      tester,
+    ) async {
+      final libraries = ValueNotifier(_open);
+      addTearDown(libraries.dispose);
+      await _show(
+        tester,
+        ValueListenableBuilder(
+          valueListenable: libraries,
+          builder: (context, value, _) => _libraryTile(value),
+        ),
+      );
+      List<bool> rooms() => [
+        for (final paint in tester.widgetList<CustomPaint>(
+          find.byType(CustomPaint),
+        ))
+          if (paint.painter case ReadingRoomPainter(:final open)) open,
+      ];
+      await tester.pumpAndSettle();
+      expect(rooms(), [true]);
+      libraries.value = const LibrariesToday(
+        title: 'All closed',
+        detail: 'The first open tomorrow at 08:00',
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 700));
+      expect(rooms(), [false, true]);
+      await tester.pumpAndSettle();
+      expect(rooms(), [false]);
+      libraries.value = _open;
+      await tester.pumpAndSettle();
+      expect(rooms(), [true]);
+    });
+
+    testWidgets('come closer while a finger is on the tile', (tester) async {
+      double scale() => tester
+          .widget<ScaleTransition>(
+            find.descendant(
+              of: find.byType(TilePicture),
+              matching: find.byType(ScaleTransition),
+            ),
+          )
+          .scale
+          .value;
+      await _show(tester, _libraryTile());
+      await tester.pumpAndSettle();
+      expect(scale(), 1);
+      final finger = await tester.startGesture(
+        tester.getCenter(find.byType(TilePicture)),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(scale(), greaterThan(1.02));
+      // The page is scrolled.
+      await finger.moveBy(const Offset(0, -60));
+      await tester.pumpAndSettle();
+      expect(scale(), 1);
+      await finger.up();
+
+      await _show(tester, _libraryTile(), still: true);
+      final still = await tester.startGesture(
+        tester.getCenter(find.byType(TilePicture)),
+      );
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(scale(), 1);
+      await still.cancel();
     });
 
     testWidgets('are painted again only for another light or place', (
