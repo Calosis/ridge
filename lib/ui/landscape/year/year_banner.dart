@@ -93,6 +93,7 @@ class YearBannerPainter extends CustomPainter {
       words: [
         Rect.fromLTRB(0, 0, math.min(size.width * .56, 268), horizon * .8),
       ],
+      trees: false,
     );
     for (final painter in [
       SkyPainter(scene),

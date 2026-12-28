@@ -32,7 +32,7 @@ class RidgeChip extends StatelessWidget {
         haptic: true,
         focusRadius: 20,
         child: AnimatedContainer(
-          duration: context.reduceMotion ? Duration.zero : RidgeMotion.quick,
+          duration: context.motion(RidgeMotion.quick),
           curve: RidgeMotion.curve,
           constraints: const BoxConstraints(minHeight: 40),
           padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 9),

@@ -33,7 +33,7 @@ enum CapeSeason {
 typedef YearPlace = ({CapeSeason season, bool away});
 
 /// How high a landscape is whose horizon is [horizon] from its top. It ends in
-/// dunes under that, and the land of a [YearGround] lies over them.
+/// bare ground under that, and the land of a [YearGround] lies over them.
 double heightOver(double horizon) =>
     horizon + (horizon * .15 / .85).clamp(24, 50);
 

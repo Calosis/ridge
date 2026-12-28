@@ -197,6 +197,18 @@ class PaperTrees {
   static void _oval(Path path, Offset center, double rx, double ry) => path
       .addOval(Rect.fromCenter(center: center, width: rx * 2, height: ry * 2));
 
+  /// Only as shapes against the sky, [dark] with a little [light] on them.
+  void flat(Canvas canvas, Color dark, Color light) => canvas
+    ..drawPath(_wood, Paint()..color = dark)
+    ..drawPath(_leaves, Paint()..color = dark)
+    ..drawPath(_sunny, Paint()..color = light);
+
+  /// The outlines of [flat], for a place that cannot run this painter.
+  ({Path dark, Path light}) get outlines => (
+    dark: Path.combine(PathOperation.union, _wood, _leaves),
+    light: Path.combine(PathOperation.union, _sunny, Path()),
+  );
+
   /// [leaf] is their own colour, before the [light] falls on it. [far] mixes
   /// them into the air behind.
   void paint(

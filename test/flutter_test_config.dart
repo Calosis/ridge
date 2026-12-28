@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:ridge/api/transport/reach.dart';
 import 'package:ridge/api/transport/reading.dart';
 
 /// Runs around every test file below this folder.
@@ -11,5 +12,6 @@ import 'package:ridge/api/transport/reading.dart';
 Future<void> testExecutable(FutureOr<void> Function() testMain) async {
   readPauses = const [Duration.zero];
   setUp(Connection.instance.forget);
+  setUp(Reach.instance.forget);
   await testMain();
 }

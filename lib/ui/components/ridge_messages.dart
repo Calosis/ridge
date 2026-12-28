@@ -11,6 +11,7 @@ import '../../theme/ridge_theme.dart';
 import '../campus_landscape.dart';
 import '../ridge_navigation.dart';
 import 'ridge_buttons.dart';
+import 'ridge_posted.dart';
 
 enum RidgeTone { info, caution, error, success }
 
@@ -41,10 +42,14 @@ class RidgeNote extends StatelessWidget {
     this.onAction,
     this.tone = RidgeTone.info,
     this.onDismiss,
+    this.posted,
   });
 
   final String message;
   final String? title;
+
+  /// Under the message, when something of UCT failed.
+  final RidgePosted? posted;
   final String? action;
   final VoidCallback? onAction;
   final RidgeTone tone;
@@ -84,6 +89,7 @@ class RidgeNote extends StatelessWidget {
                     color: title == null ? c.ink : c.ink2,
                   ),
                 ),
+                ?posted,
                 if (action != null)
                   Padding(
                     padding: const EdgeInsets.only(top: 2),
@@ -120,10 +126,14 @@ class RidgeEmpty extends StatelessWidget {
     this.icon,
     this.action,
     this.compact = false,
+    this.posted,
   });
 
   final String title;
   final String message;
+
+  /// Under the message, when something of UCT failed.
+  final RidgePosted? posted;
 
   /// Without an icon the ridge is drawn instead.
   final IconData? icon;
@@ -166,7 +176,11 @@ class RidgeEmpty extends StatelessWidget {
               style: context.type.body.copyWith(color: c.ink2),
             ),
           ),
-          if (action != null) ...[const SizedBox(height: 20), action!],
+          if (posted != null) ...[const SizedBox(height: 4), posted!],
+          if (action != null) ...[
+            SizedBox(height: posted == null ? 20 : 10),
+            action!,
+          ],
         ],
       ),
     );
@@ -222,6 +236,7 @@ class RidgeTrouble extends StatelessWidget {
       },
       title: 'Couldn’t load $what',
       message: troubleWords(error, who: who),
+      posted: RidgePosted(error, who: who, centered: true),
       action: Wrap(
         alignment: WrapAlignment.center,
         spacing: RidgeSpace.s,
@@ -255,9 +270,13 @@ void showRidgeTrouble(
   VoidCallback? onRetry,
 }) {
   if (troubleOf(error) == Trouble.superseded) return;
+  // UCT's own word for it says more than that nobody answered.
+  final posted = StatusScope.wordsFor(context, error, who);
   showRidgeToast(
     context,
-    undoneWords('Not updated', error, who: who),
+    posted == null
+        ? undoneWords('Not updated', error, who: who)
+        : 'Not updated. $posted.',
     icon: PhosphorIconsRegular.cloudSlash,
     action: onRetry == null ? null : 'Try again',
     onAction: onRetry,

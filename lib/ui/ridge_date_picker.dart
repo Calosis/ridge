@@ -496,7 +496,7 @@ class _PickerDay extends StatelessWidget {
         label: '$label${today ? ', today' : ''}',
         onTap: onTap,
         child: AnimatedContainer(
-          duration: context.reduceMotion ? Duration.zero : RidgeMotion.quick,
+          duration: context.motion(RidgeMotion.quick),
           margin: const EdgeInsets.all(2),
           alignment: Alignment.center,
           decoration: ShapeDecoration(

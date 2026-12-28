@@ -49,6 +49,7 @@ class RidgeViewer extends StatefulWidget {
     this.progress,
     this.onSignIn,
     this.onPage,
+    this.onSaved,
     this.onDispose,
   });
 
@@ -75,6 +76,9 @@ class RidgeViewer extends StatefulWidget {
   /// Opens the address as a web page: when it turns out to be one, and when the
   /// file does not come.
   final VoidCallback? onPage;
+
+  /// The student has saved the file somewhere.
+  final VoidCallback? onSaved;
 
   /// Stops a [load] that nobody waits for any more.
   final VoidCallback? onDispose;
@@ -216,6 +220,8 @@ class _RidgeViewerState extends State<RidgeViewer> {
       // Null when the student closed the phone's own dialog again.
       if (!await saveMailAttachment(file.name, file.contentType, file.bytes)) {
         words = '';
+      } else {
+        widget.onSaved?.call();
       }
     } catch (_) {
       words =

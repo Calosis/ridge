@@ -9,6 +9,7 @@ import 'art_cache.dart';
 import 'landscape_look.dart';
 import 'mountain_art.dart';
 import 'mountain_trace.dart';
+import 'soft_tufts.dart';
 
 /// One cloud: its place as fractions of the header, its size in pixels per
 /// unit, and the seed of its shape. The [wide] ones fill out a wide header.
@@ -22,38 +23,6 @@ typedef Cloud = ({
   double strength,
   bool wide,
 });
-
-/// Soft round tufts of one colour, from which every cloud here is built. One
-/// shader serves all of them, so nothing needs a blur.
-class _Tufts {
-  _Tufts(this.canvas, Color color)
-    : _paint = Paint()
-        ..shader = ui.Gradient.radial(
-          Offset.zero,
-          1,
-          [
-            for (final alpha in const [1.0, .94, .66, .26, .06, 0.0])
-              color.withValues(alpha: alpha),
-          ],
-          const [0, .34, .58, .78, .91, 1],
-        );
-
-  final Canvas canvas;
-  final Paint _paint;
-
-  void add(double x, double y, double rx, double ry, double strength) {
-    canvas
-      ..save()
-      ..translate(x, y)
-      ..scale(rx, ry)
-      ..drawCircle(
-        Offset.zero,
-        1,
-        _paint..color = Colors.black.withValues(alpha: strength),
-      )
-      ..restore();
-  }
-}
 
 /// Clouds in the sky and the cloth on the table, painted for one look.
 class WeatherArt extends LandscapeArt {
@@ -322,8 +291,8 @@ class WeatherArt extends LandscapeArt {
     final random = math.Random(cloud.seed);
     c.scale(cloud.stretch, 1);
     // A shaded underside first, then the billows that catch the light.
-    final under = _Tufts(c, Color.lerp(tint, look.sky.ridge, .34)!);
-    final billows = _Tufts(c, tint);
+    final under = Color.lerp(tint, look.sky.ridge, .34)!;
+    final mesh = SoftTufts(SoftTufts.full);
     final tufts = [
       for (var i = 0; i < 11; i++)
         () {
@@ -333,13 +302,21 @@ class WeatherArt extends LandscapeArt {
           return (x: x * 42, y: -r * .62, r: r);
         }(),
     ];
-    under.add(0, 1, 52, 8, cloud.strength * .4);
+    mesh.add(under, 0, 1, 52, 8, cloud.strength * .4);
     for (var i = 0; i < tufts.length; i += 2) {
       final t = tufts[i];
-      under.add(t.x, t.y + 3.5, t.r * 1.7, t.r * .9, cloud.strength * .42);
+      mesh.add(
+        under,
+        t.x,
+        t.y + 3.5,
+        t.r * 1.7,
+        t.r * .9,
+        cloud.strength * .42,
+      );
     }
     for (final t in tufts) {
-      billows.add(
+      mesh.add(
+        tint,
         t.x - 1,
         t.y - 1.5,
         t.r * 1.05,
@@ -347,6 +324,7 @@ class WeatherArt extends LandscapeArt {
         cloud.strength * .62,
       );
     }
+    mesh.paint(c);
   });
 
   static const _west = 460.0;
@@ -366,7 +344,8 @@ class WeatherArt extends LandscapeArt {
   }
 
   static ui.Picture _cap(LandscapeLook look) => recordPicture((c) {
-    final tufts = _Tufts(c, _tint(look));
+    final tint = _tint(look);
+    final tufts = SoftTufts(SoftTufts.full);
     final random = math.Random(5);
     final heavy = (look.weather?.cloudCover ?? 0) >= .5;
     final full = heavy ? 1.0 : .86;
@@ -379,7 +358,7 @@ class WeatherArt extends LandscapeArt {
       (309.0, -71.0, 9.0),
       (314.0, -78.0, 9.0),
     ]) {
-      tufts.add(x, y, r * 1.3, r * .8, .5 * full);
+      tufts.add(tint, x, y, r * 1.3, r * .8, .5 * full);
     }
     for (var x = _east; x < _west; x += 5.5) {
       final along = (x - _east) / (_west - _east);
@@ -390,6 +369,7 @@ class WeatherArt extends LandscapeArt {
       final r = 3 + depth * (heavy ? 7.5 : 5.5);
       tufts
         ..add(
+          tint,
           x + random.nextDouble() * 4,
           top + 1.5 - r * .42,
           r * 1.9 + 3,
@@ -397,6 +377,7 @@ class WeatherArt extends LandscapeArt {
           .78 * full,
         )
         ..add(
+          tint,
           x + random.nextDouble() * 5,
           top + 3 + depth * 4,
           9 + random.nextDouble() * 5,
@@ -404,18 +385,20 @@ class WeatherArt extends LandscapeArt {
           .5 * full,
         );
     }
+    tufts.paint(c);
   });
 
   /// Three tufts, each lower, wider and thinner than the one before.
   static ui.Picture _fold(int seed, LandscapeLook look) => recordPicture((c) {
-    final tufts = _Tufts(c, _tint(look));
+    final tint = _tint(look);
     final random = math.Random(seed + 11);
     double sway() => random.nextDouble() * .5 - .25;
-    tufts
-      ..add(0, .12, .75, .3, .5)
-      ..add(sway(), .4, .85, .34, .42)
-      ..add(sway() * 1.6, .7, .95, .32, .24)
-      ..add(sway() * 2, .95, .8, .26, .12);
+    SoftTufts(SoftTufts.full)
+      ..add(tint, 0, .12, .75, .3, .5)
+      ..add(tint, sway(), .4, .85, .34, .42)
+      ..add(tint, sway() * 1.6, .7, .95, .32, .24)
+      ..add(tint, sway() * 2, .95, .8, .26, .12)
+      ..paint(c);
   });
 
   /// Where the cloth pours over the edge. It runs furthest down the gullies.
@@ -439,11 +422,13 @@ class WeatherArt extends LandscapeArt {
   }();
 
   static ui.Picture _fog(LandscapeLook look) => recordPicture((c) {
-    final tufts = _Tufts(c, Color.lerp(look.sky.bottom, look.sky.cloud, .55)!);
+    final tint = Color.lerp(look.sky.bottom, look.sky.cloud, .55)!;
+    final tufts = SoftTufts(SoftTufts.full);
     final random = math.Random(8);
     for (var i = -20; i < 32; i++) {
       final depth = random.nextDouble();
       tufts.add(
+        tint,
         60 + i * 27 + random.nextDouble() * 30,
         -8 - depth * 42,
         70 + random.nextDouble() * 60,
@@ -451,6 +436,7 @@ class WeatherArt extends LandscapeArt {
         .5 - depth * .22,
       );
     }
+    tufts.paint(c);
   });
 }
 

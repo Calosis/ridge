@@ -27,6 +27,7 @@ class CampusLandscape extends StatefulWidget {
     this.weather,
     this.view = LandscapeView.today,
     this.words = const [],
+    this.trees = true,
   });
 
   final DateTime date;
@@ -55,6 +56,9 @@ class CampusLandscape extends StatefulWidget {
   /// clear of them. Without any, only the usual place of a greeting is kept
   /// free of stars.
   final List<Rect> words;
+
+  /// Whether trees stand in front. Not where a page draws land of its own.
+  final bool trees;
 
   @override
   State<CampusLandscape> createState() => _CampusLandscapeState();
@@ -122,7 +126,10 @@ class _CampusLandscapeState extends State<CampusLandscape>
         (previous.weather != look.weather ||
             previous.canvas != look.canvas ||
             _distance(previous.sky.mid, sky.mid) > .04);
-    if (visible && !context.reduceMotion) {
+    if (context.motion(RidgeMotion.sky) == Duration.zero) {
+      _from = look;
+      _fade.value = 1;
+    } else if (visible) {
       _from = LandscapeLook.lerp(_from ?? previous, previous, _fade.value);
       _fade.forward(from: 0);
     } else if (!_fade.isAnimating) {
@@ -173,6 +180,7 @@ class _CampusLandscapeState extends State<CampusLandscape>
                       parallax: still ? 0 : widget.parallax,
                       pull: widget.pull,
                       words: widget.words,
+                      trees: widget.trees,
                     );
                     // Each layer keeps its own drawing, so a drifting cloud
                     // never repaints the mountain in front of it.

@@ -488,9 +488,13 @@ void main() {
       expect(pulled.summit - rest.summit, closeTo(80, .001));
     });
 
-    test('Ends in the plain colour of the page, at any height', () async {
-      const width = 400;
-      for (final height in [188.0, 195.4, 240.7, 320.0]) {
+    test('Ends in a straight line, at any height and width', () async {
+      for (final (width, height) in [
+        (400, 188.0),
+        (400, 195.4),
+        (1366, 240.7),
+        (400, 320.0),
+      ]) {
         for (final brightness in Brightness.values) {
           final scene = _scene(
             _at(19.5),
@@ -515,15 +519,17 @@ void main() {
           final image = recorder.endRecording().toImageSync(width, 330);
           final bytes = (await image.toByteData())!;
           image.dispose();
-          for (var y = height.floor() - 3; y < height.ceil() + 3; y++) {
-            for (var x = 0; x < width; x += 20) {
-              final at = (y * width + x) * 4;
-              expect(
-                (bytes.getUint8(at), bytes.getUint8(at + 1)),
-                ((page.r * 255).round(), (page.g * 255).round()),
-                reason: '$height $brightness $x,$y',
-              );
-            }
+          bool plain(int x, int y) {
+            final at = (y * width + x) * 4;
+            return bytes.getUint8(at) == (page.r * 255).round() &&
+                bytes.getUint8(at + 1) == (page.g * 255).round();
+          }
+
+          for (var x = 0; x < width; x += 20) {
+            final reason = '$width $height $brightness $x';
+            // Land up to the edge, and the page right below it.
+            expect(plain(x, height.floor() - 1), isFalse, reason: reason);
+            expect(plain(x, height.ceil()), isTrue, reason: reason);
           }
         }
       }

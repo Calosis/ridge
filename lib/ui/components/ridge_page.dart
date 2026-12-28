@@ -85,8 +85,11 @@ class RidgePage extends StatelessWidget {
     this.titleTapLabel,
     this.scrollKey,
     this.seed,
+    this.scene,
     this.maxWidth = RidgeSpace.maxContent,
-  }) : _landscape = false,
+  }) : assert(scene == null || paint != null, 'A scene stands on its paint'),
+       _landscape = false,
+       pinnedRise = 0,
        view = null;
 
   /// A dock tab: the shared landscape behind the title, no back button, and
@@ -100,6 +103,7 @@ class RidgePage extends StatelessWidget {
     this.actions = const [],
     this.pinned,
     this.pinnedHeight = 60,
+    this.pinnedRise = 0,
     this.controller,
     this.onRefresh,
     this.refreshLabel = 'Refreshing',
@@ -110,6 +114,7 @@ class RidgePage extends StatelessWidget {
     this.maxWidth = RidgeSpace.maxContent,
   }) : _landscape = true,
        seed = null,
+       scene = null,
        paint = null,
        header = null,
        bottomBar = null,
@@ -131,12 +136,20 @@ class RidgePage extends StatelessWidget {
   final Widget? pinned;
   final double pinnedHeight;
 
+  /// How far [pinned] stands in the landscape above it. It is a card then, and
+  /// brings its own ground.
+  final double pinnedRise;
+
   /// Paint the header in a course or route colour.
   final RidgePaint? paint;
 
   /// Chooses the stretch of ridge in a painted header, such as a course code,
   /// so that it matches that course's [RidgeCover]. Defaults to the title.
   final String? seed;
+
+  /// Painted behind the title in place of the ridge of [paint], such as the
+  /// scene of a course.
+  final RidgeHeaderScene? scene;
 
   /// Extra content under the title, folding away with it, such as a
   /// [RidgeByline].
@@ -200,8 +213,10 @@ class RidgePage extends StatelessWidget {
           actions: actions,
           pinned: pinned,
           pinnedHeight: pinnedHeight,
+          pinnedRise: pinnedRise,
           paint: paint,
           seed: seed,
+          scene: scene,
           header: header,
           landscape: _landscape,
           maxWidth: maxWidth,
@@ -218,7 +233,9 @@ class RidgePage extends StatelessWidget {
           ...slivers!
         else
           SliverPadding(
-            padding: gutters.copyWith(top: RidgeSpace.s),
+            padding: gutters.copyWith(
+              top: _landscape ? RidgeSpace.l : RidgeSpace.s,
+            ),
             sliver: SliverList.list(children: ridgeCascade(children)),
           ),
         SliverToBoxAdapter(child: SizedBox(height: bottom)),
@@ -249,6 +266,24 @@ class RidgePage extends StatelessWidget {
   }
 }
 
+/// A picture behind the title and the byline of a painted header. It reaches
+/// from the top of the screen to the end of the header, moves with the title
+/// and slides away under the bar.
+///
+/// A phone on its side has no room for it and keeps the cut paper.
+@immutable
+class RidgeHeaderScene {
+  const RidgeHeaderScene({required this.height, required this.builder});
+
+  /// What the picture needs for itself, below all words.
+  final double height;
+
+  /// Paints it as large as the box it gets. Everything above [clear] has words
+  /// on it and shows only the calm ground of the header's paint, so that they
+  /// reach 4.5:1 on each of its pixels.
+  final Widget Function(BuildContext context, double clear) builder;
+}
+
 /// The folding header as a sliver, for pages that build their own scroll view.
 class RidgeHeader extends StatelessWidget {
   const RidgeHeader({
@@ -258,6 +293,7 @@ class RidgeHeader extends StatelessWidget {
     this.actions = const [],
     this.pinned,
     this.pinnedHeight = 60,
+    this.pinnedRise = 0,
     this.paint,
     this.header,
     this.landscape = false,
@@ -269,11 +305,13 @@ class RidgeHeader extends StatelessWidget {
     this.onTitleTap,
     this.titleTapLabel,
     this.seed,
+    this.scene,
     this.maxWidth = RidgeSpace.maxContent,
-  });
+  }) : assert(scene == null || paint != null, 'A scene stands on its paint');
 
   final String title;
   final String? seed;
+  final RidgeHeaderScene? scene;
   final double maxWidth;
   final int titleLines;
   final bool longTitle;
@@ -292,6 +330,9 @@ class RidgeHeader extends StatelessWidget {
   final List<Widget> actions;
   final Widget? pinned;
   final double pinnedHeight;
+
+  /// See [RidgePage.pinnedRise].
+  final double pinnedRise;
   final RidgePaint? paint;
   final PreferredSizeWidget? header;
   final bool landscape;
@@ -409,6 +450,8 @@ class _HeaderDelegate extends SliverPersistentHeaderDelegate {
 
   double get _pinned => page.pinned == null ? 0 : page.pinnedHeight;
 
+  RidgeHeaderScene? get _scene => short ? null : page.scene;
+
   /// Space between the bar and the pinned controls when fully open.
   double get _fold => page.landscape
       ? short
@@ -417,7 +460,8 @@ class _HeaderDelegate extends SliverPersistentHeaderDelegate {
       : titleHeight +
             subtitleHeight +
             14 +
-            (page.header?.preferredSize.height ?? 0);
+            (page.header?.preferredSize.height ?? 0) +
+            (_scene?.height ?? 0);
 
   @override
   double get minExtent => top + bar + _pinned;
@@ -434,10 +478,14 @@ class _HeaderDelegate extends SliverPersistentHeaderDelegate {
       LayoutBuilder(
         builder: (context, box) {
           final stretch = math.max(0.0, box.maxHeight - maxExtent);
-          final fold = (shrink / _fold).clamp(0.0, 1.0);
+          // The words are gone before the scene below them is.
+          final fold = (shrink / (_fold - (_scene?.height ?? 0))).clamp(
+            0.0,
+            1.0,
+          );
           return page.landscape
               ? _landscape(context, box.maxHeight, shrink, stretch, fold)
-              : _plain(context, box.maxHeight, shrink, fold);
+              : _plain(context, shrink, stretch, fold);
         },
       );
 
@@ -495,11 +543,12 @@ class _HeaderDelegate extends SliverPersistentHeaderDelegate {
 
   Widget _plain(
     BuildContext context,
-    double height,
     double shrink,
+    double stretch,
     double fold,
   ) {
     final paint = page.paint;
+    final scene = _scene;
     final background = paint?.solid ?? colors.canvas;
     final ink = paint?.onSolid ?? colors.ink;
     final ink2 = paint?.onSolid2 ?? colors.ink2;
@@ -523,8 +572,23 @@ class _HeaderDelegate extends SliverPersistentHeaderDelegate {
         child: ClipRect(
           child: Stack(
             children: [
-              // The paper moves with the title and slides under the bar.
-              if (paint != null)
+              // The picture moves with the title and slides under the bar.
+              if (scene != null)
+                Positioned(
+                  left: 0,
+                  right: 0,
+                  top: stretch - shrink,
+                  height: top + bar + _fold,
+                  child: ExcludeSemantics(
+                    child: RepaintBoundary(
+                      child: scene.builder(
+                        context,
+                        top + bar + _fold - scene.height,
+                      ),
+                    ),
+                  ),
+                )
+              else if (paint != null)
                 Positioned(
                   left: 0,
                   right: 0,
@@ -591,7 +655,10 @@ class _HeaderDelegate extends SliverPersistentHeaderDelegate {
                 top: 0,
                 height: top + bar,
                 child: ColoredBox(
-                  color: background,
+                  // The scene goes on behind an open bar.
+                  color: scene == null
+                      ? background
+                      : background.withValues(alpha: (shrink / 16).clamp(0, 1)),
                   child: Padding(
                     padding: EdgeInsets.only(
                       top: top,
@@ -732,7 +799,7 @@ class _HeaderDelegate extends SliverPersistentHeaderDelegate {
     final closed = const Interval(.35, .9).transform(fold);
     final ink = Color.lerp(phase.text, colors.ink, closed)!;
     final scale = 1 - fold * .34;
-    final sceneHeight = maxExtent - _pinned;
+    final sceneHeight = maxExtent - _pinned + page.pinnedRise;
     final light = ink.computeLuminance() > .5;
     return AnnotatedRegion<SystemUiOverlayStyle>(
       value: (light ? SystemUiOverlayStyle.light : SystemUiOverlayStyle.dark)
@@ -867,7 +934,10 @@ class _HeaderDelegate extends SliverPersistentHeaderDelegate {
                   child: _actions(context),
                 ),
               ),
-              if (page.pinned != null) _pinnedArea(colors.canvas),
+              if (page.pinned != null)
+                _pinnedArea(
+                  page.pinnedRise > 0 ? Colors.transparent : colors.canvas,
+                ),
               _hairline(fold, false),
             ],
           ),

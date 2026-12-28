@@ -124,8 +124,8 @@ void main() {
     // The tile on a phone of 360, also with text twice as large, and the head
     // of the sheet. Behind the words means everywhere below the open sky.
     const places = [
-      (Size(318, 147), SkyHours.lane),
-      (Size(318, 205), SkyHours.lane),
+      (Size(318, 147), SkyNow.lane),
+      (Size(318, 205), SkyNow.lane),
       (Size(320, 132), 60.0),
     ];
     final worst = <String, (double, String)>{};
@@ -219,8 +219,8 @@ void main() {
     final at = DateTime.utc(2026, 12, 22, 12, 20);
     Future<bool> moves(String name) async {
       final scene = SkyScene(_hours[name]!, at, Brightness.light);
-      final a = await _pixels(scene, size, SkyHours.lane, 10);
-      final b = await _pixels(scene, size, SkyHours.lane, 10.4);
+      final a = await _pixels(scene, size, SkyNow.lane, 10);
+      final b = await _pixels(scene, size, SkyNow.lane, 10.4);
       for (var i = 110 * 318 * 4; i < a.length; i++) {
         if ((a[i] - b[i]).abs() > 3) return true;
       }
@@ -250,7 +250,7 @@ void main() {
               brightness,
             ),
             size,
-            SkyHours.lane,
+            SkyNow.lane,
             3,
           );
           light.add(_rows(pixels, size).take(40).reduce((a, b) => a + b) / 40);
@@ -277,7 +277,7 @@ void main() {
       await _pixels(
         SkyScene(_hours[name]!, at, Brightness.light),
         size,
-        SkyHours.lane,
+        SkyNow.lane,
         3,
       ),
       size,
@@ -299,7 +299,7 @@ void main() {
           brightness,
         );
         final rows = _rows(
-          await _pixels(scene, size, SkyHours.lane, 3),
+          await _pixels(scene, size, SkyNow.lane, 3),
           size,
         ).skip(56).toList();
         final down = rows.last < rows.first;
@@ -318,7 +318,7 @@ void main() {
         DateTime.utc(2026, 12, 22, hour, minute),
         Brightness.light,
       ),
-      SkyHours.lane,
+      SkyNow.lane,
     ).place(const Size(320, 147));
 
     expect(sun(6).dx, lessThan(60));
@@ -328,7 +328,7 @@ void main() {
     expect(sun(17).dy, lessThan(sun(19, 30).dy));
     // It never stands behind the words.
     for (var hour = 0; hour < 24; hour++) {
-      expect(sun(hour).dy, lessThanOrEqualTo(SkyHours.lane - 11));
+      expect(sun(hour).dy, lessThanOrEqualTo(SkyNow.lane - 11));
     }
   });
 

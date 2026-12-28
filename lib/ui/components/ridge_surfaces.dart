@@ -2,6 +2,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:phosphor_icons/phosphor_icons.dart';
 
 import '../../theme/ridge_theme.dart';
+import '../landscape/icons/icon_painter.dart';
+import '../ridge_arrival.dart';
 import '../ridge_motion.dart';
 import 'ridge_buttons.dart';
 import 'ridge_press.dart';
@@ -44,7 +46,7 @@ class RidgeCard extends StatelessWidget {
       );
     }
     final surface = AnimatedContainer(
-      duration: context.reduceMotion ? Duration.zero : RidgeMotion.standard,
+      duration: context.motion(RidgeMotion.standard),
       clipBehavior: Clip.antiAlias,
       decoration: _surface(context, color: color ?? paint?.solid),
       child: content,
@@ -81,7 +83,9 @@ ShapeDecoration _surface(BuildContext context, {Color? color}) =>
             ],
     );
 
-/// The tinted tile behind an icon at the start of a row.
+/// The tile at the start of a row: a small thing cut from paper, in the colour
+/// that the page gives. An icon that nobody has painted yet stands on the same
+/// tile as it is.
 class RidgeGlyph extends StatelessWidget {
   const RidgeGlyph(
     this.icon, {
@@ -95,19 +99,24 @@ class RidgeGlyph extends StatelessWidget {
   final Color color;
   final double size;
 
-  /// Paint the tile solid with a white icon, for pinned or primary services.
+  /// Paint the tile in full colour, for pinned or primary services.
   final RidgePaint? solid;
 
   @override
-  Widget build(BuildContext context) => Container(
-    width: size,
-    height: size,
-    decoration: ShapeDecoration(
-      color: solid?.solid ?? context.rc.washOf(color),
-      shape: ridgeShape(size * .3),
-    ),
-    child: Icon(icon, size: size * .54, color: solid?.onSolid ?? color),
-  );
+  Widget build(BuildContext context) {
+    final look = IconLook.of(context.rc, color, solid: solid?.solid);
+    return Container(
+      width: size,
+      height: size,
+      decoration: ShapeDecoration(
+        color: look.tile,
+        shape: ridgeShape(size * .3),
+      ),
+      child: IconPainter.paints(icon)
+          ? CustomPaint(painter: IconPainter(icon, look))
+          : Icon(icon, size: size * .54, color: solid?.onSolid ?? look.stand),
+    );
+  }
 }
 
 /// Which course a row belongs to: the letters of its department in the colour
@@ -260,7 +269,7 @@ class RidgeRow extends StatelessWidget {
         onLongPress: onLongPress,
         depth: .985,
         child: AnimatedContainer(
-          duration: context.reduceMotion ? Duration.zero : RidgeMotion.quick,
+          duration: context.motion(RidgeMotion.quick),
           decoration: ShapeDecoration(
             color: c.neutralFill.withValues(
               alpha: selected ? c.neutralFill.a : 0,
@@ -391,19 +400,21 @@ class _RidgeSliverGroupState extends State<RidgeSliverGroup> {
   }
 
   @override
-  Widget build(BuildContext context) => DecoratedSliver(
-    decoration: _surface(context),
-    sliver: SliverList.separated(
-      itemCount: widget.itemCount,
-      findItemIndexCallback: switch (widget.findChildIndex) {
-        final find? => (key) => key is ValueKey<Key> ? find(key.value) : null,
-        null => null,
-      },
-      separatorBuilder: (context, _) => Divider(
-        indent: widget.inset,
-        color: context.rc.line.withValues(alpha: .7),
+  Widget build(BuildContext context) => SliverArrival(
+    sliver: DecoratedSliver(
+      decoration: _surface(context),
+      sliver: SliverList.separated(
+        itemCount: widget.itemCount,
+        findItemIndexCallback: switch (widget.findChildIndex) {
+          final find? => (key) => key is ValueKey<Key> ? find(key.value) : null,
+          null => null,
+        },
+        separatorBuilder: (context, _) => Divider(
+          indent: widget.inset,
+          color: context.rc.line.withValues(alpha: .7),
+        ),
+        itemBuilder: _row,
       ),
-      itemBuilder: _row,
     ),
   );
 }
@@ -455,15 +466,21 @@ class RidgeSection extends StatelessWidget {
             const SizedBox(width: RidgeSpace.m),
             trailing!,
           ],
-          if (action != null) ...[
-            const SizedBox(width: RidgeSpace.m),
-            RidgeButton(
-              label: action!,
-              variant: RidgeButtonStyle.quiet,
-              small: true,
-              onPressed: onAction,
-            ),
-          ],
+          // Often there only once the content under it has loaded.
+          AnimatedSwitcher(
+            duration: RidgeMotion.standard,
+            child: action == null
+                ? const SizedBox.shrink()
+                : Padding(
+                    padding: const EdgeInsets.only(left: RidgeSpace.m),
+                    child: RidgeButton(
+                      label: action!,
+                      variant: RidgeButtonStyle.quiet,
+                      small: true,
+                      onPressed: onAction,
+                    ),
+                  ),
+          ),
         ],
       ),
     ),

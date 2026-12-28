@@ -11,6 +11,7 @@ import 'campus_sky.dart';
 import 'celestial.dart' show moonPhase;
 import 'landscape_clock.dart';
 import 'sky_art.dart';
+import 'soft_tufts.dart';
 import 'weather_art.dart' show Lightning;
 
 /// What stands in the sky. Each comes from the forecast of one hour.
@@ -502,9 +503,10 @@ class SkyBackPainter extends CustomPainter {
         sky.isDark ? .6 : .15,
       )!;
       final close = sky.isDark ? lane - at.dy + 1 : 25.0;
-      _Tufts(canvas, warm)
-        ..add(0, 0, 25, math.min(25, close), .34)
-        ..add(0, 0, 16, math.min(16, close), .5);
+      SoftTufts()
+        ..add(warm, 0, 0, 25, math.min(25, close), .34)
+        ..add(warm, 0, 0, 16, math.min(16, close), .5)
+        ..paint(canvas);
       canvas.drawCircle(Offset.zero, 9.5, Paint()..color = warm);
     } else if (scene.isOpen) {
       canvas
@@ -853,10 +855,9 @@ class _AirArt extends LandscapeArt {
     final light = Color.lerp(sky.cloud, sky.sun, .4)!;
     final shade = Color.lerp(sky.cloud, key.zenith, sky.isDark ? .55 : .42)!;
     final tones = [
-      for (final t in const [0.0, .3, .6, 1.0])
-        _Tufts(c, Color.lerp(shade, light, t)!),
+      for (final t in const [0.0, .3, .6, 1.0]) Color.lerp(shade, light, t)!,
     ];
-    final foot = _Tufts(c, shade);
+    final mesh = SoftTufts();
     // Where the heap is highest, and a second top beside it.
     final top = const [-.22, .3, .02, -.12][shape];
     final second = const [.42, -.42, .55, .5][shape];
@@ -879,9 +880,11 @@ class _AirArt extends LandscapeArt {
         // Both ends fray out.
         final there = 1 - math.pow(u.abs(), 2.4).toDouble();
         final lit = up * .7 + high * .4 + random.nextDouble() * .25 - .1;
-        tones[(lit * 3).round().clamp(0, 3)].add(x, y, r * 1.4, r, .78 * there);
+        final tone = tones[(lit * 3).round().clamp(0, 3)];
+        mesh.add(tone, x, y, r * 1.4, r, .78 * there);
         if (lit > .2) {
-          tones[3].add(
+          mesh.add(
+            light,
             x - r * .2,
             y - r * .3,
             r * .9,
@@ -894,7 +897,8 @@ class _AirArt extends LandscapeArt {
     // Its foot is flat, and dissolves in shade.
     for (var i = 0; i < 6; i++) {
       final u = (-1 + 2 * (i + random.nextDouble()) / 6) * .4;
-      foot.add(
+      mesh.add(
+        shade,
         u * 50,
         -2.5 - random.nextDouble() * 2,
         17,
@@ -902,6 +906,7 @@ class _AirArt extends LandscapeArt {
         sky.isDark ? .26 : .34,
       );
     }
+    mesh.paint(c);
   });
 
   /// A deck of cloud across the whole sky, that dissolves downwards. Where its
@@ -938,12 +943,8 @@ class _AirArt extends LandscapeArt {
           const [0, .22, .5, 1],
         ),
     );
-    final heap = _Tufts(c, body);
-    final glow = _Tufts(c, light);
-    final under = _Tufts(
-      c,
-      layer == 2 ? body : Color.lerp(body, sky.shade, .25)!,
-    );
+    final under = layer == 2 ? body : Color.lerp(body, sky.shade, .25)!;
+    final mesh = SoftTufts();
     void around(double x, double rx, void Function(double x) add) {
       add(x);
       if (x < rx) add(x + run);
@@ -956,17 +957,19 @@ class _AirArt extends LandscapeArt {
       final y = 6 - 3 * wave + random.nextDouble() * 5;
       final lit = math.pow(random.nextDouble(), 1.6).toDouble();
       around(x, r * 2.4, (x) {
-        glow.add(x, y - r * .3, r * 1.9, r * .8, .35 + .55 * lit);
-        heap.add(x + 3, y + r * .28, r * 2.0, r * .78, .8);
-        under.add(x + 6, y + r * .85, r * 1.7, r * .4, .3);
+        mesh
+          ..add(light, x, y - r * .3, r * 1.9, r * .8, .35 + .55 * lit)
+          ..add(body, x + 3, y + r * .28, r * 2.0, r * .78, .8)
+          ..add(under, x + 6, y + r * .85, r * 1.7, r * .4, .3);
       });
     }
+    mesh.paint(c);
   });
 
   /// High ice: long threads, all combed the same way.
   static ui.Picture _wisps(_AirKey key) => recordPicture((c) {
     final random = math.Random(9);
-    final tufts = _Tufts(c, key.sky.cloud);
+    final tufts = SoftTufts();
     for (final (x, y, long) in const [
       (62.0, 13.0, 1.0),
       (205.0, 33.0, .7),
@@ -976,6 +979,7 @@ class _AirArt extends LandscapeArt {
         final along = random.nextDouble() * 2 - 1;
         final across = random.nextDouble() * 2 - 1;
         tufts.add(
+          key.sky.cloud,
           x + along * 44 * long,
           y - along * 4.5 + across * 5,
           (14 + random.nextDouble() * 26) * long,
@@ -984,14 +988,15 @@ class _AirArt extends LandscapeArt {
         );
       }
     }
+    tufts.paint(c);
   });
 
   static ui.Picture _mist(int layer, _AirKey key) => recordPicture((c) {
     final random = math.Random(layer + 8);
-    final tufts = _Tufts(
-      c,
-      key.sky.behindText(Color.lerp(key.sky.cloud, key.sky.bottom, .35)!),
+    final tint = key.sky.behindText(
+      Color.lerp(key.sky.cloud, key.sky.bottom, .35)!,
     );
+    final tufts = SoftTufts();
     for (var x = 0.0; x < run; x += 30) {
       final rx = 60 + random.nextDouble() * 50;
       final wave = math.sin(x / run * 4 * math.pi + layer * 1.7);
@@ -999,40 +1004,9 @@ class _AirArt extends LandscapeArt {
           ry = 6 + random.nextDouble() * 9;
       final strength = .3 + random.nextDouble() * .3;
       for (final at in [x, if (x < 120) x + run, if (x > run - 120) x - run]) {
-        tufts.add(at, y, rx, ry, strength);
+        tufts.add(tint, at, y, rx, ry, strength);
       }
     }
+    tufts.paint(c);
   });
-}
-
-/// Soft round tufts of one colour, as in the clouds over the mountain. One
-/// shader serves all of them, so nothing needs a blur.
-class _Tufts {
-  _Tufts(this.canvas, Color color)
-    : _paint = Paint()
-        ..shader = ui.Gradient.radial(
-          Offset.zero,
-          1,
-          [
-            for (final alpha in const [1.0, .94, .62, .22, .05, 0.0])
-              color.withValues(alpha: alpha),
-          ],
-          const [0, .38, .62, .82, .93, 1],
-        );
-
-  final Canvas canvas;
-  final Paint _paint;
-
-  void add(double x, double y, double rx, double ry, double strength) {
-    canvas
-      ..save()
-      ..translate(x, y)
-      ..scale(rx, ry)
-      ..drawCircle(
-        Offset.zero,
-        1,
-        _paint..color = Colors.black.withValues(alpha: strength),
-      )
-      ..restore();
-  }
 }

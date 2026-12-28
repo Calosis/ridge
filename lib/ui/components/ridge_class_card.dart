@@ -47,7 +47,6 @@ class RidgeDaySheet extends StatelessWidget {
     required this.child,
     this.paint,
     this.seed = '',
-    this.drawn = false,
     this.selected = false,
     this.foot,
     this.onTap,
@@ -60,10 +59,6 @@ class RidgeDaySheet extends StatelessWidget {
 
   /// Picks the stretch of the ridge under the paint, such as a course code.
   final String seed;
-
-  /// For what the student added: a pencil line around it, where UCT's own has
-  /// a plain edge.
-  final bool drawn;
 
   /// Open beside the day.
   final bool selected;
@@ -78,7 +73,7 @@ class RidgeDaySheet extends StatelessWidget {
     final paint = this.paint;
     final shape = ridgeShape(
       RidgeRadius.card,
-      side: drawn || selected
+      side: selected
           ? BorderSide.none
           : BorderSide(color: c.line.withValues(alpha: .6)),
     );
@@ -95,7 +90,7 @@ class RidgeDaySheet extends StatelessWidget {
       decoration: ShapeDecoration(
         color: c.surface,
         shape: shape,
-        shadows: context.isNight || drawn
+        shadows: context.isNight
             ? const []
             : [
                 BoxShadow(
@@ -106,13 +101,7 @@ class RidgeDaySheet extends StatelessWidget {
               ],
       ),
       child: CustomPaint(
-        foregroundPainter: drawn || selected
-            ? _EdgePainter(
-                color: selected ? c.primary : c.ink3,
-                width: selected ? 2 : 1.4,
-                dashed: !selected,
-              )
-            : null,
+        foregroundPainter: selected ? _EdgePainter(c.primary) : null,
         child: ClipPath(
           clipper: ShapeBorderClipper(shape: ridgeShape(RidgeRadius.card)),
           child: foot == null
@@ -139,43 +128,23 @@ class RidgeDaySheet extends StatelessWidget {
   }
 }
 
+/// The line around what is open beside the day.
 class _EdgePainter extends CustomPainter {
-  const _EdgePainter({
-    required this.color,
-    required this.width,
-    required this.dashed,
-  });
+  const _EdgePainter(this.color);
 
   final Color color;
-  final double width;
-  final bool dashed;
 
   @override
-  void paint(Canvas canvas, Size size) {
-    final edge = ridgeShape(RidgeRadius.card)
-        .getOuterPath((Offset.zero & size).deflate(width / 2));
-    final line = Paint()
+  void paint(Canvas canvas, Size size) => canvas.drawPath(
+    ridgeShape(RidgeRadius.card).getOuterPath((Offset.zero & size).deflate(1)),
+    Paint()
       ..style = PaintingStyle.stroke
-      ..strokeWidth = width
-      ..strokeCap = StrokeCap.round
-      ..color = color;
-    if (!dashed) {
-      canvas.drawPath(edge, line);
-      return;
-    }
-    for (final part in edge.computeMetrics()) {
-      // Whole strokes only, so that the line closes.
-      final strokes = (part.length / 9).round();
-      final step = part.length / strokes;
-      for (var i = 0; i < strokes; i++) {
-        canvas.drawPath(part.extractPath(i * step, (i + .55) * step), line);
-      }
-    }
-  }
+      ..strokeWidth = 2
+      ..color = color,
+  );
 
   @override
-  bool shouldRepaint(covariant _EdgePainter old) =>
-      old.color != color || old.width != width || old.dashed != dashed;
+  bool shouldRepaint(covariant _EdgePainter old) => old.color != color;
 }
 
 /// A class, exam or event as one object: when, then what and where.
@@ -196,7 +165,7 @@ class RidgeClassCard extends StatelessWidget {
     this.venueFallback = 'No venue listed',
     this.eyebrow,
     this.mark,
-    this.drawn = false,
+    this.roomy = false,
     this.footer,
     this.onTap,
     this.onVenue,
@@ -221,8 +190,8 @@ class RidgeClassCard extends StatelessWidget {
   /// A `RidgeCourseMark`, usually. A painted card is mark enough and hides it.
   final Widget? mark;
 
-  /// See [RidgeDaySheet.drawn]. Such a card is never painted.
-  final bool drawn;
+  /// More space inside, where the card leads a page: on Home.
+  final bool roomy;
 
   /// Extra facts under the venue, such as a seat number. Always on paper.
   final Widget? footer;
@@ -236,8 +205,7 @@ class RidgeClassCard extends StatelessWidget {
     final c = context.rc;
     final phase = ridgeClassPhase(start, end, now);
     final past = phase == RidgeClassPhase.past;
-    final live = phase == RidgeClassPhase.now;
-    final painted = live && !drawn;
+    final painted = phase == RidgeClassPhase.now;
     final status = eyebrow ?? ridgeCountdown(start, end, now);
     final ink = painted
         ? paint.onSolid
@@ -263,16 +231,16 @@ class RidgeClassCard extends StatelessWidget {
                 children: [
                   if (status != null)
                     Padding(
-                      padding: const EdgeInsets.only(bottom: 3),
+                      padding: EdgeInsets.only(bottom: roomy ? 5 : 3),
                       child: Row(
                         children: [
-                          if (live) ...[
+                          if (painted) ...[
                             const RidgeNowDot(),
                             const SizedBox(width: 7),
                           ],
                           Expanded(
                             child: Text(
-                              live && eyebrow == null
+                              painted && eyebrow == null
                                   ? 'Now · $status'
                                   : status,
                               style: context.type.label.copyWith(color: quiet),
@@ -297,7 +265,7 @@ class RidgeClassCard extends StatelessWidget {
             ],
           ],
         ),
-        const SizedBox(height: RidgeSpace.s),
+        SizedBox(height: roomy ? 10 : RidgeSpace.s),
         Text(
           title,
           maxLines: 5,
@@ -305,7 +273,7 @@ class RidgeClassCard extends StatelessWidget {
           style: context.type.heading.copyWith(color: ink),
         ),
         if (detail != null) ...[
-          const SizedBox(height: 3),
+          SizedBox(height: roomy ? RidgeSpace.xs : 3),
           Text(detail!, style: context.type.code.copyWith(color: quiet)),
         ],
         if (where != null) ...[
@@ -348,7 +316,7 @@ class RidgeClassCard extends StatelessWidget {
           ),
         ],
         if (footer != null && !painted) ...[
-          const SizedBox(height: 10),
+          SizedBox(height: roomy ? RidgeSpace.m : 10),
           footer!,
         ],
       ],
@@ -356,16 +324,19 @@ class RidgeClassCard extends StatelessWidget {
     return RidgeDaySheet(
       paint: painted ? paint : null,
       seed: detail ?? title,
-      drawn: drawn,
       foot: painted && footer != null
           ? Padding(
-              padding: const EdgeInsets.fromLTRB(16, 12, 14, 14),
+              padding: roomy
+                  ? const EdgeInsets.fromLTRB(20, 14, 18, 16)
+                  : const EdgeInsets.fromLTRB(16, 12, 14, 14),
               child: footer,
             )
           : null,
       onTap: onTap,
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(16, 14, 14, 15),
+        padding: roomy
+            ? const EdgeInsets.fromLTRB(20, 16, 18, 17)
+            : const EdgeInsets.fromLTRB(16, 14, 14, 15),
         child: body,
       ),
     );

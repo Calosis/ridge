@@ -103,7 +103,7 @@ class _RidgeSelectState<T extends Object> extends State<RidgeSelect<T>> {
         depth: widget.compact ? .97 : .985,
         focusRadius: widget.compact ? 20 : RidgeRadius.control,
         child: AnimatedContainer(
-          duration: context.reduceMotion ? Duration.zero : RidgeMotion.quick,
+          duration: context.motion(RidgeMotion.quick),
           constraints: BoxConstraints(minHeight: widget.compact ? 40 : 56),
           padding: widget.compact
               ? const EdgeInsets.fromLTRB(15, 9, 12, 9)

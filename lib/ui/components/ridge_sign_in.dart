@@ -8,6 +8,7 @@ import '../../theme/ridge_theme.dart';
 import '../landscape/desk_scene.dart';
 import 'ridge_buttons.dart';
 import 'ridge_messages.dart';
+import 'ridge_posted.dart';
 import 'ridge_surfaces.dart';
 
 export '../landscape/desk_scene.dart' show DeskScene;
@@ -394,6 +395,7 @@ class RidgeOfflineNote extends StatelessWidget {
     return RidgeNote(
       Trouble.offline.words(),
       title: 'Couldn’t load $what',
+      posted: const RidgePosted(Trouble.offline),
       action: 'Try again',
       onAction: onRetry,
     );

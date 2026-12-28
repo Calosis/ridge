@@ -366,6 +366,7 @@ class _RidgeReadingState extends State<RidgeReading> {
             ),
           RidgeResize(
             child: Stack(
+              clipBehavior: Clip.none,
               children: [
                 _Beginning(
                   limit: closed ? limit : double.infinity,
@@ -379,10 +380,12 @@ class _RidgeReadingState extends State<RidgeReading> {
                   child: widget.child,
                 ),
                 if (_long && closed)
+                  // One further than the text, so that nothing of its next line
+                  // shows where both end between two pixels.
                   Positioned(
                     left: 0,
                     right: 0,
-                    bottom: 0,
+                    bottom: -1,
                     height: limit * .32,
                     child: IgnorePointer(
                       child: DecoratedBox(

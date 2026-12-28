@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../theme/ridge_theme.dart';
+import 'ridge_arrival.dart';
 
 /// Kept-alive tabs must not spend their entrance animation while offstage.
 /// Increment [revision] to replay on navigation or when fresh data arrives.
@@ -141,9 +142,17 @@ class _RidgeEntranceState extends State<RidgeEntrance>
 }
 
 /// Reusable for eager columns and lazy slivers. Nested reveals don't double up.
+/// A [RidgeStandIn] fades into what takes its place.
 List<Widget> ridgeCascade(List<Widget> children) => [
   for (final (i, child) in children.indexed)
-    RidgeEntrance(order: i, child: child),
+    RidgeEntrance(
+      order: i,
+      child: RidgeArrival(
+        stamp: child is RidgeStandIn ? null : 'here',
+        resize: false,
+        child: child,
+      ),
+    ),
 ];
 
 /// Grows and shrinks with its child. Without motion the child is laid out

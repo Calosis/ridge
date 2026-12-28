@@ -23,6 +23,14 @@ extension RidgeContext on BuildContext {
   bool get isNight => Theme.of(this).brightness == Brightness.dark;
 
   bool get reduceMotion => MediaQuery.disableAnimationsOf(this);
+
+  /// How long something here takes to change its colour or shape: no time with
+  /// reduced motion, and none while nobody sees it. A page behind another one
+  /// stands still, so it would keep its old colours until it is seen again.
+  Duration motion(Duration duration) =>
+      reduceMotion || !TickerMode.valuesOf(this).enabled
+      ? Duration.zero
+      : duration;
 }
 
 abstract final class RidgeMotion {

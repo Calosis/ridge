@@ -13,6 +13,7 @@ import 'landscape_look.dart';
 import 'landscape_view.dart';
 import 'mountain_art.dart';
 import 'mountain_trace.dart';
+import 'paper_trees.dart';
 import 'sky_art.dart';
 import 'weather_art.dart';
 
@@ -144,6 +145,7 @@ class LandscapeScene {
     this.parallax = 0,
     this.pull = 0,
     this.words = const [],
+    this.trees = true,
   });
 
   final LandscapeLook look;
@@ -157,6 +159,9 @@ class LandscapeScene {
 
   /// The text and buttons in front of the sky.
   final List<Rect> words;
+
+  /// Whether trees stand in front. Not where a page draws land of its own.
+  final bool trees;
 
   /// The [words], or the usual place of a greeting if nobody said.
   List<Rect> wordsIn(Size size) => words.isNotEmpty
@@ -185,11 +190,12 @@ class LandscapeScene {
       other.pan == pan &&
       other.parallax == parallax &&
       other.pull == pull &&
+      other.trees == trees &&
       listEquals(other.words, words);
 
   @override
   int get hashCode =>
-      Object.hash(look, date, height, pan, parallax, pull, words.length);
+      Object.hash(look, date, height, pan, parallax, pull, trees, words.length);
 }
 
 abstract class _ScenePainter extends CustomPainter {
@@ -201,8 +207,8 @@ abstract class _ScenePainter extends CustomPainter {
   bool shouldRepaint(covariant _ScenePainter old) => old.scene != scene;
 }
 
-/// Everything but the dunes. Header heights are rarely whole pixels, and
-/// whatever reached the last one would shine through under the dunes as a line.
+/// Everything but the ground. Header heights are rarely whole pixels, and
+/// whatever reached the last one would shine through under it as a line.
 Rect _aboveEdge(Size size) =>
     Rect.fromLTRB(0, 0, size.width, math.max(0, size.height - 4));
 
@@ -369,11 +375,11 @@ class SkyPainter extends _ScenePainter {
   }
 }
 
-/// The five massifs, the city lights, and the dunes that end the picture.
+/// The five massifs, the city lights, and the ground that ends the picture.
 class MountainPainter extends _ScenePainter {
   const MountainPainter(super.scene);
 
-  static final _dunes = ArtCache<(CampusSky, Color), _DuneArt>(_DuneArt.new);
+  static final _ground = ArtCache<CampusSky, _GroundArt>(_GroundArt.new);
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -410,82 +416,106 @@ class MountainPainter extends _ScenePainter {
       ..restore()
       ..clipRect(Offset.zero & size);
 
-    // The near dunes end the picture in the page's own colour, so the change
-    // from sky to page is an edge in the landscape at any hour.
-    final top = frame.shore - (size.height - frame.shore) * .25;
+    // The slope one stands on. It ends in a straight line, like every other
+    // picture in Ridge.
+    final ground = _ground[scene.look.sky];
+    final deep = size.height - frame.shore;
     canvas
       ..save()
-      ..translate(0, top)
-      ..scale(_duneWidth(size.width), size.height - top)
-      ..drawPicture(_dunes[(scene.look.sky, scene.look.canvas)].picture)
+      // The land across the flats ends on the shore, and nothing may show a
+      // line there.
+      ..translate(0, frame.shore)
+      ..scale(size.width, deep)
+      ..drawPicture(ground.earth)
       ..restore();
+    if (!scene.trees) return;
+
+    // Close by, so they pass quicker than the mountain when the view turns.
+    final view = scene.pan.at(0);
+    final middle =
+        size.width / 2 - (view.center - LandscapeView.today.center) * 460;
+    final scale = deep / _GroundArt.deep;
+    canvas
+      ..translate(middle, size.height)
+      ..scale(scale);
+    // A wide screen sees the end of the row, where it begins again.
+    const row = _GroundArt.row;
+    final last = ((size.width - middle) / scale / row + .5).floor();
+    for (var i = (-middle / scale / row + .5).floor(); i <= last; i++) {
+      canvas
+        ..save()
+        ..translate(i * row, 0)
+        ..drawPicture(ground.trees)
+        ..restore();
+    }
   }
 }
 
-/// A wide header shows more dunes rather than wider ones.
-double _duneWidth(double width) =>
-    width <= 440 ? width : 440 + (width - 440) * .22;
-
-class _DuneArt extends LandscapeArt {
-  _DuneArt((CampusSky, Color) look)
-    : picture = recordPicture((c) {
-        final (sky, canvas) = look;
+/// The ground and what grows on it, on the slope under the university.
+class _GroundArt extends LandscapeArt {
+  _GroundArt(CampusSky sky)
+    : earth = recordPicture((c) {
         c.drawRect(
-          const Rect.fromLTWH(0, 0, 5, .9),
-          Paint()
-            ..shader = ui.Gradient.linear(Offset.zero, const Offset(0, .34), [
-              sky.bottom.withValues(alpha: 0),
-              sky.bottom,
-            ]),
-        );
-        final dune = Color.lerp(sky.ridge, sky.bottom, .3)!;
-        c.drawPath(
-          _far,
+          const Rect.fromLTRB(0, -.5, 1, 1.02),
           Paint()
             ..shader = ui.Gradient.linear(
-              const Offset(0, .2),
-              const Offset(0, .8),
-              [dune, Color.lerp(dune, sky.bottom, .55)!],
+              const Offset(0, -.5),
+              const Offset(0, 1),
+              [
+                sky.bottom.withValues(alpha: 0),
+                sky.bottom,
+                Color.lerp(sky.ridge, sky.bottom, .55)!,
+              ],
+              const [0, 1 / 3, 1],
             ),
         );
-        c.drawPath(_near, Paint()..color = canvas);
+      }),
+      trees = recordPicture((c) {
+        final dark = Color.lerp(sky.ridge, const Color(0xFF0B1626), .34)!;
+        _grove().flat(c, dark, Color.lerp(dark, sky.bottom, .22)!);
       });
 
-  // The two cross, so they read as ground and not as a pair of waves.
-  // Only the near one, in the colour of the page, reaches the edge.
-  static final _far = Path()
-    ..moveTo(0, .34)
-    ..cubicTo(.1, .24, .17, .22, .27, .3)
-    ..cubicTo(.4, .4, .5, .56, .66, .66)
-    ..cubicTo(.76, .6, .86, .44, 1, .36)
-    ..cubicTo(1.12, .29, 1.24, .27, 1.38, .36)
-    ..cubicTo(1.54, .47, 1.66, .6, 1.84, .58)
-    ..cubicTo(2.04, .55, 2.14, .27, 2.4, .25)
-    ..cubicTo(2.7, .23, 2.84, .56, 3.1, .56)
-    ..cubicTo(3.4, .56, 3.6, .3, 3.9, .3)
-    ..cubicTo(4.3, .3, 4.6, .5, 5, .5)
-    ..lineTo(5, .9)
-    ..lineTo(0, .9)
-    ..close();
-  static final _near = Path()
-    ..moveTo(0, .74)
-    ..cubicTo(.12, .76, .26, .74, .4, .62)
-    ..cubicTo(.52, .52, .62, .46, .73, .52)
-    ..cubicTo(.84, .58, .92, .68, 1, .7)
-    ..cubicTo(1.16, .75, 1.3, .74, 1.46, .64)
-    ..cubicTo(1.62, .54, 1.74, .47, 1.9, .5)
-    ..cubicTo(2.12, .54, 2.2, .72, 2.44, .72)
-    ..cubicTo(2.7, .72, 2.86, .5, 3.1, .5)
-    ..cubicTo(3.4, .5, 3.5, .72, 3.8, .72)
-    ..cubicTo(4.2, .72, 4.5, .55, 5, .55)
-    ..lineTo(5, 1.02)
-    ..lineTo(0, 1.02)
-    ..close();
+  /// How deep the ground is that [trees] are drawn for.
+  static const deep = 50.0;
 
-  final ui.Picture picture;
+  /// How long a row of [trees] is, with its middle at zero.
+  static const row = 2000.0;
+
+  final ui.Picture earth;
+
+  /// From the middle of the picture, with their feet at zero.
+  final ui.Picture trees;
+
+  /// Groups of trees with room between them, where the mountain stands free.
+  static PaperTrees _grove() {
+    final trees = PaperTrees()
+      ..shrubs(const Rect.fromLTRB(-1000, -11, 1000, 2), 3, size: 7);
+    for (final (index, x) in const [
+      -930.0, -770.0, -620.0, -470.0, -330.0, -150.0, //
+      172.0, 330.0, 500.0, 650.0, 800.0, 950.0,
+    ].indexed) {
+      trees.shrubs(Rect.fromLTRB(x - 58, -17, x + 58, 2), index + 5, size: 8);
+      final big = 60.0 + index * 7 % 5 * 4;
+      switch (index % 3) {
+        case 0:
+          trees.pine(x + 12, -1, big + 6, index * 3 + 4);
+        case 1:
+          trees
+            ..cypress(x - 52, -1, big * .62, index + 2)
+            ..cypress(x - 36, -1, big * .84, index + 7)
+            ..pine(x + 22, -1, big * .92, index * 3 + 1);
+        case _:
+          trees
+            ..pine(x - 24, -1, big, index * 3 + 4)
+            ..pine(x + 30, -1, big * .7, index * 5 + 9)
+            ..cypress(x + 66, -1, big * .7, index + 2);
+      }
+    }
+    return trees;
+  }
 
   @override
-  Iterable<ui.Picture> get pictures => [picture];
+  Iterable<ui.Picture> get pictures => [earth, trees];
 }
 
 /// Clouds behind the mountain, the stars that twinkle, and distant lightning.
@@ -559,7 +589,7 @@ class ForegroundPainter extends _ScenePainter {
       final lift = size.height - scene.height;
       canvas
         ..translate(0, lift)
-        // It lands behind the dunes.
+        // It lands behind the ground.
         ..clipRect(
           Rect.fromLTRB(0, -lift, size.width, scene.frame(size).shore - lift),
         );
@@ -575,7 +605,7 @@ class ForegroundPainter extends _ScenePainter {
   void _tablecloth(Canvas canvas, Size size, double time) {
     final art = WeatherArt.of(scene.look);
     final frame = scene.frame(size, Massif.table.lag);
-    // In a close view the dunes stand halfway up the cliffs.
+    // In a close view the ground stands halfway up the cliffs.
     final ground = (frame.shore - frame.horizon) / frame.scale - 5;
     canvas.save();
     frame.apply(canvas, dy: scene.parallax * Massif.table.drift);

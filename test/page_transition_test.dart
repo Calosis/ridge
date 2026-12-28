@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:ridge/theme/ridge_package_theme.dart';
 import 'package:ridge/theme/ridge_theme.dart';
 import 'package:ridge/ui/ridge_navigation.dart';
+import 'package:ridge/ui/ridge_zoom.dart';
 import 'package:transition_lab/transition_lab.dart';
 
 /// Opens and closes a page at night, and collects every bright surface that is
@@ -77,7 +78,7 @@ void main() {
       await _flashes(
         tester,
         (context) => Navigator.of(context)
-            .push(ZoomPageRoute<void>(tag: 'source', builder: (_) => _second)),
+            .push(RidgeZoomRoute<void>(tag: 'source', builder: (_) => _second)),
       ),
       isEmpty,
     );

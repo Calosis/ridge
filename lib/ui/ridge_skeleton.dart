@@ -1,12 +1,13 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../theme/ridge_theme.dart';
+import 'ridge_arrival.dart';
 
 /// Content-shaped placeholders share a single moving sheen per loading region.
 ///
 /// The sheen is light passing over the blocks. It never repaints them, so
 /// cards and blocks inside the region keep their own colours.
-class RidgeSkeleton extends StatefulWidget {
+class RidgeSkeleton extends StatefulWidget implements RidgeStandIn {
   const RidgeSkeleton({super.key, required this.child});
 
   final Widget child;
@@ -69,7 +70,7 @@ class _RidgeSkeletonState extends State<RidgeSkeleton>
 }
 
 /// One line of text, one glyph or one figure that has not arrived yet.
-class SkeletonBlock extends StatelessWidget {
+class SkeletonBlock extends StatelessWidget implements RidgeStandIn {
   const SkeletonBlock({
     super.key,
     this.width,
@@ -93,7 +94,7 @@ class SkeletonBlock extends StatelessWidget {
 }
 
 /// Shared card loading state for Today and connected student services.
-class RidgeLoadingCards extends StatelessWidget {
+class RidgeLoadingCards extends StatelessWidget implements RidgeStandIn {
   const RidgeLoadingCards({super.key, this.count = 1});
 
   final int count;
