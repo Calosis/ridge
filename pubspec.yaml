@@ -56,3 +56,4 @@ flutter:
         - asset: assets/fonts/HankenGrotesk.ttf
   assets:
     - assets/data/
+    - assets/branding/ridge-mark.webp

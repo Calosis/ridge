@@ -1,3 +1,4 @@
+# tools/generate_ridge_branding.py draws every size itself, see assets/branding/README.md.
 flutter_native_splash:
   android: true
   ios: true
