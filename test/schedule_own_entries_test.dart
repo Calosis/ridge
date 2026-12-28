@@ -321,13 +321,13 @@ void main() {
     link.show(DateTime.utc(2026, 8, 31));
     await tester.pumpAndSettle();
     expect(find.text('Vacation'), findsOneWidget);
-    expect(find.textContaining('Until 6 September.'), findsOneWidget);
+    expect(find.textContaining('Until 6 September'), findsOneWidget);
 
     // Not "Exams" for a title, as if one of them had not loaded.
     link.show(DateTime.utc(2026, 11, 10));
     await tester.pumpAndSettle();
     expect(find.text('Exams'), findsNothing);
-    expect(find.textContaining('Exams until 20 November.'), findsOneWidget);
+    expect(find.textContaining('Exams until 20 November'), findsOneWidget);
 
     await tester.ensureVisible(find.text('Academic dates'));
     await tester.pumpAndSettle();

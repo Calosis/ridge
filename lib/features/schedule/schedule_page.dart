@@ -11,7 +11,6 @@ import '../../core/campus_clock.dart';
 import '../../core/course_names.dart';
 import '../../data/campus_info/academic_dates.dart';
 import '../../data/campus_info/campus_sources.dart';
-import '../../data/campus_info/campus_words.dart' show dateName;
 import '../../data/exams/exam_details.dart';
 import '../../data/exams/exam_sync.dart';
 import '../../data/personal/personal_calendar.dart';
@@ -26,13 +25,18 @@ import '../../ui/ridge_date_picker.dart';
 import '../../ui/ridge_navigation.dart';
 import '../../ui/ridge_skeleton.dart';
 import '../campus_info/academic_dates_page.dart';
+import '../campus_info/academic_pictures.dart' show placeNow;
 import '../exams/exam_widgets.dart';
 import '../exams/exams_page.dart';
 import '../personal/personal_notice.dart';
 import '../personal/personal_sheets.dart';
 import '../profile/reminders_page.dart';
+import '../week/week_link.dart';
 import 'beside_scroll.dart';
 import 'day_travel.dart';
+import 'free_day.dart';
+import 'free_day_facts.dart';
+import 'free_day_land.dart';
 import 'schedule_agenda.dart';
 import 'schedule_day_pager.dart';
 import 'schedule_event_sheet.dart';
@@ -510,6 +514,7 @@ class _SchedulePageState extends State<SchedulePage>
             ),
         ],
         pinnedHeight: ScheduleWeekStrip.heightOf(context, marked: !week),
+        pinnedRise: ScheduleWeekStrip.riseOf(context),
         pinned: ScheduleWeekStrip(
           // A new set of columns starts at the week on show.
           key: ValueKey(week),
@@ -693,6 +698,22 @@ class _SchedulePageState extends State<SchedulePage>
     }
   }
 
+  /// A day with no more than this leaves room for the land.
+  static const _light = 2;
+
+  /// Where the year is on a day with little or nothing on it, for the land under
+  /// it. Null when there is more, or there may be.
+  YearPlace? _landOn(DateTime day) {
+    final (:events, :loaded) = _on(day);
+    return _shape != _Shape.week &&
+            filter == ScheduleFilter.all &&
+            events.length <= _light &&
+            loaded &&
+            _complete(day)
+        ? placeNow(_year, day)
+        : null;
+  }
+
   /// The days, filling at least what is left of the screen. With [around] they
   /// get something beside them.
   Widget _pages(
@@ -719,12 +740,24 @@ class _SchedulePageState extends State<SchedulePage>
             minHeight: height,
             onLanded: _swiped,
             ready: (day) => _on(day).loaded,
-            builder: (day) => builder(day, height),
+            builder: (day) => _landOn(day) == null
+                ? builder(day, height)
+                : FreeDayRoom(day: day, child: builder(day, height)),
           );
+          final gutters = ridgeGutters(context, max: _width);
           built = SliverToBoxAdapter(
-            child: around == null
-                ? days
-                : around(days, before - _pinnedHeight(context)),
+            child: FreeDayLand(
+              travel: travel,
+              placeOn: _landOn,
+              week: gutters,
+              height: height,
+              below:
+                  RidgeDock.contentClearance +
+                  MediaQuery.paddingOf(context).bottom,
+              child: around == null
+                  ? days
+                  : around(days, before - _pinnedHeight(context)),
+            ),
           );
         }
         return built!;
@@ -999,19 +1032,36 @@ class _SchedulePageState extends State<SchedulePage>
         else if (!loaded)
           const _DaySkeleton()
         // Where classes may be missing, the note above says so and why.
-        else if (_complete(day) || events.isNotEmpty)
-          _FreeDay(
-            filter: filter,
-            special: _specialOn(day),
-            onSpecial: _openTermDates,
-            now: now,
-            visitor: _visitor,
-            sure: due.isEmpty && _surelyFree(day),
-            hidden: events.length,
-            next: filter == ScheduleFilter.all ? _nextAfter(day) : null,
-            onNext: chooseDay,
-            onClear: _showAll,
+        else if (filter != ScheduleFilter.all &&
+            (_complete(day) || events.isNotEmpty))
+          FilteredDay(filter: filter, hidden: events.length, onClear: _showAll)
+        else if (_complete(day))
+          RidgeEntrance(
+            child: FreeDayCard(
+              facts: FreeDayFacts.of(
+                day,
+                now,
+                year: _year,
+                special: _specialOn(day),
+                event: _nextAfter(day),
+                visitor: _visitor,
+                sure: due.isEmpty && _surelyFree(day),
+              ),
+              now: now,
+              onDates: _openTermDates,
+              onNext: chooseDay,
+              onAdd: _personal == null ? null : _add,
+            ),
           ),
+        if (shown.isNotEmpty && filter == ScheduleFilter.all)
+          if (widget.store case final store?)
+            WeekLink(
+              day,
+              now: now,
+              store: store,
+              briefing: widget.briefing,
+              reminders: widget.reminders,
+            ),
       ],
     );
   }
@@ -1311,122 +1361,7 @@ class _FilterChoices extends StatelessWidget {
   );
 }
 
-/// UCT answered, and there is nothing on.
-class _FreeDay extends StatelessWidget {
-  const _FreeDay({
-    required this.filter,
-    required this.special,
-    required this.onSpecial,
-    required this.now,
-    required this.visitor,
-    required this.sure,
-    required this.hidden,
-    required this.next,
-    required this.onNext,
-    required this.onClear,
-  });
-
-  final ScheduleFilter filter;
-
-  /// Why nothing is on, when UCT's calendar says so.
-  final AcademicDate? special;
-
-  /// Shows it among UCT's published dates, with their source.
-  final ValueChanged<AcademicDate> onSpecial;
-
-  /// Campus time.
-  final DateTime now;
-
-  /// UCT was not asked, so nothing can be said for it.
-  final bool visitor;
-
-  /// Ridge knows that nothing is on, and not only that it found nothing.
-  final bool sure;
-
-  /// Events on this day that the filter leaves out.
-  final int hidden;
-  final StudentEvent? next;
-  final ValueChanged<DateTime> onNext;
-  final VoidCallback onClear;
-
-  @override
-  Widget build(BuildContext context) {
-    if (filter != ScheduleFilter.all) {
-      return RidgeEmpty(
-        title: 'No ${filter.label.toLowerCase()} on this day',
-        message: hidden == 0
-            ? 'Nothing else on this day either.'
-            : hidden == 1
-            ? 'The filter is hiding 1 other thing.'
-            : 'The filter is hiding $hidden other things.',
-        action: RidgeButton(
-          label: 'Show everything',
-          variant: RidgeButtonStyle.tonal,
-          onPressed: onClear,
-        ),
-      );
-    }
-
-    final next = this.next;
-    final start = next == null ? null : uctTime(next.start!);
-    final weekday = start == null ? '' : campusDays[start.weekday - 1];
-    final special = this.special;
-    // Time off is the reason. "Exams" as a title would look like one is
-    // missing.
-    final off =
-        special?.kind == AcademicKind.holiday ||
-        special?.kind == AcademicKind.vacation;
-    return RidgeEmpty(
-      title: off
-          ? special!.name
-          : visitor
-          ? 'Nothing planned'
-          : sure
-          ? 'A free day'
-          : 'Nothing scheduled',
-      message: [
-        if (special != null && !special.isOneDay)
-          '${off ? 'Until' : '${special.name} until'} '
-              '${dateName(special.last, now)}.',
-        if (next == null)
-          visitor
-              ? 'Tap the plus to add classes, shifts or training.'
-              : special == null
-              ? 'UCT lists no classes, tests or events.'
-              : special.isOneDay
-              ? 'Public holiday'
-              : null
-        else if (next.allDay)
-          'Next is ${eventTitle(next)} on $weekday.'
-        else
-          'Next is ${eventTitle(next)} on $weekday at ${hhmm(next.start!)}.',
-      ].nonNulls.join(' '),
-      action: start == null && special == null
-          ? null
-          : Wrap(
-              alignment: WrapAlignment.center,
-              spacing: RidgeSpace.s,
-              runSpacing: RidgeSpace.s,
-              children: [
-                if (start != null)
-                  RidgeButton(
-                    label: 'Go to $weekday',
-                    variant: RidgeButtonStyle.tonal,
-                    onPressed: () => onNext(start),
-                  ),
-                if (special != null)
-                  RidgeButton(
-                    label: 'Academic dates',
-                    variant: RidgeButtonStyle.quiet,
-                    onPressed: () => onSpecial(special),
-                  ),
-              ],
-            ),
-    );
-  }
-}
-
-class _DaySkeleton extends StatelessWidget {
+class _DaySkeleton extends StatelessWidget implements RidgeStandIn {
   const _DaySkeleton();
 
   @override
@@ -1461,7 +1396,7 @@ class _DaySkeleton extends StatelessWidget {
   );
 }
 
-class _WeekSkeleton extends StatelessWidget {
+class _WeekSkeleton extends StatelessWidget implements RidgeStandIn {
   const _WeekSkeleton();
 
   @override

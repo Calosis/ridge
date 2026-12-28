@@ -120,11 +120,11 @@ class ScheduleTimeline extends StatelessWidget {
         final add = onAdd;
         children.add(
           _Gap(
-            inset: columns.words,
-            gap: stop.start.difference(from),
+            columns: columns,
+            from: from,
+            until: stop.start,
             known: complete,
             present: present,
-            until: stop.start,
             onAdd: add == null || !now.isBefore(from)
                 ? null
                 : () => add(from, stop.start),
@@ -222,7 +222,6 @@ class ScheduleTimeline extends StatelessWidget {
       now: now,
       paint: eventPaint(context, event),
       mark: _Mark(event, size: 40),
-      drawn: own,
       venue: venue,
       // The student knows where their own things are; UCT has to say.
       venueFallback: own ? null : 'No venue listed',
@@ -324,8 +323,7 @@ class _Row extends StatelessWidget {
     final own = event is OwnEvent;
     final paint = eventPaint(context, event);
     final past = phase == RidgeClassPhase.past;
-    final live = phase == RidgeClassPhase.now;
-    final painted = live && !own;
+    final painted = phase == RidgeClassPhase.now;
     final ink = painted
         ? paint.onSolid
         : past
@@ -346,7 +344,7 @@ class _Row extends StatelessWidget {
     final words = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        if (live && start != null)
+        if (painted && start != null)
           Padding(
             padding: const EdgeInsets.only(bottom: 2),
             child: Row(
@@ -430,7 +428,6 @@ class _Row extends StatelessWidget {
     return RidgeDaySheet(
       paint: painted ? paint : null,
       seed: eventPigment(event),
-      drawn: own,
       selected: selected,
       onTap: onTap,
       child: Padding(
@@ -480,21 +477,12 @@ class _Mark extends StatelessWidget {
   Widget build(BuildContext context) {
     final event = this.event;
     if (event is OwnEvent) {
-      final tone = eventPaint(context, event).tone;
-      return Container(
-        width: size,
-        height: size,
-        decoration: ShapeDecoration(
-          shape: ridgeShape(
-            size * .3,
-            side: BorderSide(color: tone, width: 1.3),
-          ),
-        ),
-        child: Icon(
+      return Semantics(
+        label: 'Added by you',
+        child: RidgeGlyph(
           personalIcon(event.item.kind),
-          size: size * .5,
-          color: tone,
-          semanticLabel: 'Added by you',
+          color: eventPaint(context, event).tone,
+          size: size,
         ),
       );
     }
@@ -535,28 +523,45 @@ class _Overlap extends StatelessWidget {
   );
 }
 
-/// The time between two classes. Quiet when it is free, silent when it is only
-/// the walk between venues.
+/// The time between two classes. A free one is a hollow between their sheets,
+/// with something to do in it, and one that is only the walk between venues is
+/// left out.
 class _Gap extends StatelessWidget {
   const _Gap({
-    required this.inset,
-    required this.gap,
-    required this.present,
+    required this.columns,
+    required this.from,
     required this.until,
+    required this.present,
     required this.known,
     required this.onAdd,
   });
 
-  final double inset;
-  final Duration gap;
+  final _Columns columns;
+
+  /// Campus time.
+  final DateTime from, until;
 
   /// Whether this is now.
   final bool present;
-  final DateTime until;
 
   /// Known to be free, rather than only empty as far as Ridge could load.
   final bool known;
   final VoidCallback? onAdd;
+
+  /// Lunch when it is time for that, otherwise what the time is enough for.
+  (IconData, Color) _picture(RidgeColors c) {
+    final noon = DateTime.utc(from.year, from.month, from.day, 12);
+    final two = noon.add(const Duration(hours: 2));
+    final midday = (until.isBefore(two) ? until : two).difference(
+      from.isAfter(noon) ? from : noon,
+    );
+    if (midday >= DayAgenda.shortestFree) {
+      return (PhosphorIconsDuotone.forkKnife, c.restio);
+    }
+    return until.difference(from) < const Duration(minutes: 90)
+        ? (PhosphorIconsDuotone.coffee, c.disa)
+        : (PhosphorIconsDuotone.tree, c.atlantic);
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -566,28 +571,63 @@ class _Gap extends StatelessWidget {
         child: _NowLine(until: known ? until : null),
       );
     }
+    final gap = until.difference(from);
     if (!known || gap < DayAgenda.shortestFree) {
       return const SizedBox(height: RidgeSpace.s);
     }
 
     final c = context.rc;
-    final free = ConstrainedBox(
-      constraints: const BoxConstraints(minHeight: 44),
-      child: Padding(
-        // The plus stands under the marks.
-        padding: EdgeInsets.fromLTRB(inset, 6, 24, 6),
-        child: Row(
-          children: [
-            Expanded(
-              child: Text(
-                '${spanLabel(gap)} free',
-                style: context.type.meta.copyWith(color: c.ink3),
-              ),
+    final (icon, color) = _picture(c);
+    final glyph = RidgeGlyph(icon, color: color, size: 40);
+    final free = Container(
+      margin: const EdgeInsets.symmetric(vertical: RidgeSpace.s),
+      padding: const EdgeInsets.fromLTRB(
+        _Columns._edge,
+        10,
+        _Columns._edge,
+        10,
+      ),
+      decoration: ShapeDecoration(
+        color: c.sunk,
+        shape: ridgeShape(RidgeRadius.card),
+      ),
+      child: Row(
+        children: [
+          // Under the times of the classes, and the words under their names.
+          if (columns.stacked)
+            Padding(
+              padding: const EdgeInsets.only(right: RidgeSpace.m),
+              child: glyph,
+            )
+          else
+            SizedBox(
+              width: columns.time + _Columns._between,
+              child: Align(alignment: Alignment.centerLeft, child: glyph),
             ),
-            if (onAdd != null)
-              Icon(PhosphorIconsRegular.plus, size: 16, color: c.ink3),
-          ],
-        ),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('${spanLabel(gap)} free', style: context.type.label),
+                Text(
+                  '${clockTime(from)} to ${clockTime(until)}',
+                  style: context.type.meta,
+                ),
+              ],
+            ),
+          ),
+          if (onAdd != null)
+            Container(
+              width: 32,
+              height: 32,
+              margin: const EdgeInsets.only(left: RidgeSpace.s),
+              decoration: BoxDecoration(
+                color: c.surface,
+                shape: BoxShape.circle,
+              ),
+              child: Icon(PhosphorIconsBold.plus, size: 14, color: c.link),
+            ),
+        ],
       ),
     );
     if (onAdd == null) return free;

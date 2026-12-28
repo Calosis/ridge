@@ -568,9 +568,7 @@ class _Weekdays extends StatelessWidget {
                   height: 48,
                   child: Center(
                     child: AnimatedContainer(
-                      duration: context.reduceMotion
-                          ? Duration.zero
-                          : RidgeMotion.quick,
+                      duration: context.motion(RidgeMotion.quick),
                       width: size,
                       height: size,
                       alignment: Alignment.center,
@@ -633,9 +631,7 @@ class _Pigments extends StatelessWidget {
                 child: Align(
                   alignment: Alignment.centerLeft,
                   child: AnimatedContainer(
-                    duration: context.reduceMotion
-                        ? Duration.zero
-                        : RidgeMotion.quick,
+                    duration: context.motion(RidgeMotion.quick),
                     curve: RidgeMotion.settle,
                     width: 26,
                     height: hue == chosen ? 32 : 20,

@@ -10,8 +10,6 @@ import '../../../core/campus_clock.dart';
 import '../../../data/live/official_pages.dart';
 import '../../../data/shuttles/shuttle_departures.dart';
 import '../../../data/shuttles/shuttle_editions.dart';
-import '../../../data/shuttles/shuttle_journeys.dart' show shuttleStopId;
-import '../../../data/shuttles/shuttle_stops.dart' show shuttlePlaceName;
 import '../../../data/shuttles/shuttle_timetable.dart';
 import '../../../theme/ridge_theme.dart';
 import '../../../ui/common.dart';
@@ -27,9 +25,11 @@ import '../shuttle_live.dart';
 import 'full_table_page.dart';
 import 'timetable_choice.dart';
 import 'timetable_departures.dart';
+import 'timetable_trip.dart';
 
 /// One route. The painted header holds the next bus from the student's stop;
-/// under it are the line that bus runs and every time that day.
+/// under it is every time of the day. A touched time opens its stops right
+/// there, and the header follows.
 class TimetablePage extends StatefulWidget {
   const TimetablePage({
     super.key,
@@ -199,9 +199,8 @@ class _TimetablePageState extends State<TimetablePage> with ShuttleLive {
     final day = selectedDay ?? thisDay;
     final today = day == thisDay;
     final tomorrow = thisDay.add(const Duration(days: 1));
-    final holiday =
-        holidayOverride ??
-        jammieHoliday(day, JammieAdviceScope.holidays(context));
+    final published = JammieAdviceScope.holidays(context);
+    final holiday = holidayOverride ?? jammieHoliday(day, published);
     // The timetable that counts on this day, which can be another one tomorrow.
     final dated = route.on(day);
     final stops = jammieStopsOn(route);
@@ -244,7 +243,8 @@ class _TimetablePageState extends State<TimetablePage> with ShuttleLive {
           .indexWhere((way) => way.trips.contains(soonest))
           .clamp(0, 1 << 20);
     }
-    final trips = directions.elementAtOrNull(toward)?.trips ?? const [];
+    final way = directions.elementAtOrNull(toward);
+    final trips = way?.trips ?? const <JammieTrip>[];
     final next = outside ? null : trips.where(toCome).firstOrNull;
     final selected =
         trips.where((trip) => trip.at == picked && toCome(trip)).firstOrNull ??
@@ -375,6 +375,17 @@ class _TimetablePageState extends State<TimetablePage> with ShuttleLive {
             stop: stopName,
             day: today ? 'today' : 'on $dayLabel',
             tables: dated.tabs.map((table) => table.label).join(', '),
+            // Nothing is said about a bus that goes the other way.
+            to: directions.length > 1 ? way?.destination : null,
+            last: trips.lastOrNull,
+            first: trips.isEmpty
+                ? null
+                : _firstOn(
+                    tomorrow,
+                    stop,
+                    way?.destination,
+                    holiday: jammieHoliday(tomorrow, published),
+                  ),
             state: tables.isEmpty
                 ? holiday && dated.tabs.isNotEmpty
                       ? _Nothing.unsaid
@@ -391,43 +402,37 @@ class _TimetablePageState extends State<TimetablePage> with ShuttleLive {
           gap: RidgeSpace.xl,
           runGap: 0,
           children: [
-            if (selected != null)
-              _TripLine(
-                trip: selected,
-                paint: paint,
-                onStop: selectStop,
-                onCopy: () => copyTrip(selected, now),
-              ),
             if (trips.isNotEmpty)
-              _column([
-                RidgeSection(
-                  'From $stopName',
-                  first: selected != null && jammieSideBySide(context),
-                ),
-                Padding(
-                  padding: const EdgeInsets.only(bottom: RidgeSpace.m),
-                  child: Text(
-                    [
-                      dayLabel,
-                      if (holiday) 'public holiday',
-                      if (tables.isNotEmpty)
-                        '${tables.map((table) => table.label).join(', ')} timetable',
-                    ].join(' · '),
-                    style: context.type.meta,
-                  ),
-                ),
-                HourPoster(
-                  key: ValueKey((stop, day, toward, override)),
-                  trips: trips,
+              DayTimes(
+                key: ValueKey((stop, day, toward, override)),
+                title: 'From $stopName',
+                first: selected != null && !outside,
+                detail: [
+                  '$dayLabel${holiday ? ', public holiday' : ''}',
+                  if (override != null) '${tables.single.label} timetable',
+                  // Outside its dates the timetable says nothing about this day.
+                  if (!outside) 'Last bus ${trips.last.time}',
+                ],
+                trips: trips,
+                now: now,
+                today: today,
+                next: next,
+                selected: selected,
+                onSelect: (trip) => setState(() => picked = trip.at),
+                tripBuilder: (trip) => TripStops(
+                  trip: trip,
                   paint: paint,
-                  now: today ? now : null,
-                  next: next,
-                  selected: selected,
-                  onSelect: (trip) => setState(() => picked = trip.at),
+                  wait: today ? jammieWait(jammieMinutes(trip.at, now)) : null,
+                  onStop: selectStop,
+                  onCopy: () => copyTrip(trip, now),
                 ),
-              ]),
+              ),
             _column([
-              const RidgeSection('The timetable'),
+              RidgeSection(
+                'The timetable',
+                first:
+                    selected != null && !outside && jammieSideBySide(context),
+              ),
               const SizedBox(height: 6),
               RidgeGroup(
                 inset: RidgeSpace.l,
@@ -524,6 +529,20 @@ class _TimetablePageState extends State<TimetablePage> with ShuttleLive {
     );
   }
 
+  /// The first bus of [day] that goes the same way, if UCT has one.
+  JammieTrip? _firstOn(
+    DateTime day,
+    String stop,
+    String? destination, {
+    required bool holiday,
+  }) => !jammieRunsInPeriod(route, day)
+      ? null
+      : jammieDirections(jammieTrips(route, stop, day, holiday: holiday))
+            .where((way) => way.destination == destination)
+            .firstOrNull
+            ?.trips
+            .first;
+
   Widget _column(List<Widget> children) => Column(
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: children,
@@ -565,12 +584,8 @@ PreferredSizeWidget routeAnswer(
   final way = trip.destination == null
       ? 'From $from. UCT gives no times after it'
       : 'From $from to ${trip.destination}';
-  final detail = [
-    ?when,
-    jammieBeThere(trip.at, now, early: JammieAdviceScope.early(context)),
-  ].join(' · ');
-  final lead = context.type.lead.copyWith(color: paint.onSolid);
   final meta = context.type.meta.copyWith(color: paint.onSolid2);
+  final lead = context.type.lead.copyWith(color: paint.onSolid);
   double measure(String text, TextStyle style, double width) {
     final painter = TextPainter(
       text: TextSpan(text: text, style: style),
@@ -585,7 +600,14 @@ PreferredSizeWidget routeAnswer(
 
   // With little height the words go beside the time instead of under it.
   final beside = context.window.short && width >= 560;
-  final size = beside ? 44.0 : 62.0;
+  // On a small phone the first times still have to be in view.
+  final low = MediaQuery.sizeOf(context).height < 700;
+  final size = beside
+      ? 44.0
+      : low
+      ? 50.0
+      : 62.0;
+  final above = low ? 8.0 : 16.0;
   // The countdown stays by the time instead of drifting to the far edge.
   final figureWidth = beside
       ? 250.0
@@ -593,6 +615,16 @@ PreferredSizeWidget routeAnswer(
       ? math.min(width, scaler.scale(290))
       : width;
   final wordsWidth = beside ? width - figureWidth - RidgeSpace.xl : width;
+  final detail = [
+    ?when,
+    joinToFit(
+      context,
+      _answerTimes(trip, now, JammieAdviceScope.early(context)),
+      meta,
+      wordsWidth,
+      scaler: scaler,
+    ),
+  ].join('\n');
   final figureHeight = scaler.scale(size) * 1.05;
   final wordsHeight =
       measure(way, lead, wordsWidth) + 2 + measure(detail, meta, wordsWidth);
@@ -614,7 +646,7 @@ PreferredSizeWidget routeAnswer(
     preferredSize: Size.fromHeight(
       beside
           ? (8 + math.max(figureHeight, wordsHeight) + 8).ceilToDouble()
-          : (16 + figureHeight + 8 + wordsHeight + 14).ceilToDouble(),
+          : (above + figureHeight + 8 + wordsHeight + above - 2).ceilToDouble(),
     ),
     child: MediaQuery.withClampedTextScaling(
       maxScaleFactor: 1.5,
@@ -627,7 +659,7 @@ PreferredSizeWidget routeAnswer(
               ],
             )
           : Padding(
-              padding: const EdgeInsets.only(top: 16),
+              padding: EdgeInsets.only(top: above),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [figure, const SizedBox(height: 8), words],
@@ -635,6 +667,21 @@ PreferredSizeWidget routeAnswer(
             ),
     ),
   );
+}
+
+/// When to be at the stop, if UCT says, and when the bus arrives. The time it
+/// leaves and how long that is stand above it already.
+List<String> _answerTimes(JammieTrip trip, DateTime now, Duration? early) {
+  final be = jammieBeThere(trip.at, now, early: early);
+  final arrival = trip.arrival;
+  if (arrival == null) return [be];
+
+  final minutes = shuttleMinute(trip.at)
+      .difference(shuttleMinute(now))
+      .inMinutes;
+  return minutes < 1 || early != null && minutes >= early.inMinutes
+      ? [be, 'Arrives ${arrival.time}']
+      : ['Arrives ${arrival.time} by UCT’s timetable'];
 }
 
 /// Which way the bus is going. Two short names share a segmented control;
@@ -688,88 +735,6 @@ class _Directions extends StatelessWidget {
   }
 }
 
-/// The chosen trip, stop by stop. Touching a stop moves the student there.
-class _TripLine extends StatelessWidget {
-  const _TripLine({
-    required this.trip,
-    required this.paint,
-    required this.onStop,
-    required this.onCopy,
-  });
-
-  final JammieTrip trip;
-  final RidgePaint paint;
-  final void Function(String stop, {DateTime? at}) onStop;
-  final VoidCallback onCopy;
-
-  @override
-  Widget build(BuildContext context) {
-    final calls = trip.calls;
-    final board = trip.boardIndex;
-    final timed = {for (final call in calls) call.stopId};
-    final section = trip.departure.section;
-    final column = trip.departure.column;
-    final row = section.rows.firstWhere(
-      (row) => row.length > column && row[column].padLeft(5, '0') == trip.time,
-    );
-    final untimed = {
-      for (final index in section.stopColumns)
-        if (index >= row.length || !isDeparture(row[index]))
-          shuttleStopId(section.headers[index]),
-    }.difference(timed).difference(trip.goesOnTo);
-    return RidgeCard(
-      padding: const EdgeInsets.fromLTRB(12, 8, 16, 4),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          TransitLine(
-            key: ValueKey((trip.route.id, trip.stopId)),
-            paint: paint,
-            stops: [
-              for (final (index, call) in calls.indexed)
-                LineStop(
-                  name: call.name,
-                  time: call.time,
-                  mark: index == board,
-                  end: index == calls.length - 1 && trip.goesOnTo.isEmpty,
-                  ahead: index >= board,
-                  note: index == board ? 'Your stop' : null,
-                  tapLabel: '${call.time}, ${call.name}. Board here instead',
-                  onTap: index == board
-                      ? null
-                      : () => onStop(call.stopId, at: call.at),
-                ),
-              if (shuttlePlaceName(trip.goesOnTo) case final name?)
-                LineStop(
-                  name: name,
-                  end: true,
-                  note: jammieUntimed(trip.goesOnTo, trip.nextRound),
-                ),
-            ],
-          ),
-          if (untimed.isNotEmpty)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(4, 6, 4, 4),
-              child: Text(
-                'UCT lists no time for '
-                '${untimed.map(shuttleStopName).join(', ')} on this trip.',
-                style: context.type.meta,
-              ),
-            ),
-          Divider(height: 9, color: context.rc.line.withValues(alpha: .7)),
-          RidgeButton(
-            label: 'Copy trip',
-            icon: PhosphorIconsRegular.copy,
-            variant: RidgeButtonStyle.quiet,
-            small: true,
-            onPressed: onCopy,
-          ),
-        ],
-      ),
-    );
-  }
-}
-
 enum _Nothing { service, unsaid, stop, left }
 
 class _NoDepartures extends StatelessWidget {
@@ -779,6 +744,9 @@ class _NoDepartures extends StatelessWidget {
     required this.tables,
     required this.state,
     required this.onTomorrow,
+    this.to,
+    this.last,
+    this.first,
   });
 
   final String stop;
@@ -789,6 +757,12 @@ class _NoDepartures extends StatelessWidget {
   final _Nothing state;
   final VoidCallback? onTomorrow;
 
+  /// Where the buses go that have gone, when others go somewhere else.
+  final String? to;
+
+  /// The last one today, and the first one tomorrow if there is one.
+  final JammieTrip? last, first;
+
   @override
   Widget build(BuildContext context) => RidgeCard(
     child: RidgeEmpty(
@@ -797,7 +771,8 @@ class _NoDepartures extends StatelessWidget {
         _Nothing.service => 'No times for this day',
         _Nothing.unsaid => 'UCT doesn’t say if it runs',
         _Nothing.stop => 'No times from this stop',
-        _Nothing.left => 'Today’s last bus has gone',
+        _Nothing.left =>
+          'Today’s last bus ${to == null ? '' : 'to $to '}has gone',
       },
       message: switch (state) {
         _Nothing.service =>
@@ -806,7 +781,10 @@ class _NoDepartures extends StatelessWidget {
           'UCT’s timetable is for $tables. It doesn’t mention public holidays.',
         _Nothing.stop =>
           'UCT has no times from $stop $day. Try another stop or date.',
-        _Nothing.left => 'Today’s times are below.',
+        _Nothing.left => [
+          'It was at ${last!.time}.',
+          if (first case final first?) 'Tomorrow’s first is at ${first.time}.',
+        ].join('\n'),
       },
       action: onTomorrow == null
           ? null

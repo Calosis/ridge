@@ -44,9 +44,7 @@ class EntryCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = context.rc;
     final paint = personalPaintOf(context, draft.preview);
-    final duration = context.reduceMotion
-        ? Duration.zero
-        : RidgeMotion.standard;
+    final duration = context.motion(RidgeMotion.standard);
     return LayoutBuilder(
       builder: (context, box) {
         final scale = MediaQuery.textScalerOf(context).scale(16) / 16;

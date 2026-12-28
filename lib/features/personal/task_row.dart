@@ -282,9 +282,7 @@ class _Line extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   AnimatedDefaultTextStyle(
-                    duration: context.reduceMotion
-                        ? Duration.zero
-                        : RidgeMotion.standard,
+                    duration: context.motion(RidgeMotion.standard),
                     style: context.type.lead.copyWith(
                       color: struck ? c.ink2 : null,
                       decoration: struck

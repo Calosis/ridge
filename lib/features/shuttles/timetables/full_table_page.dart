@@ -355,6 +355,14 @@ class _FullTablePageState extends State<FullTablePage> {
         if (index < row.length && row[index].isNotEmpty)
           '${_name(section, index)} ${row[index]}',
     ].join(', ');
+    bool timed(int index) => index < row.length && isDeparture(row[index]);
+    // Says what the sun means, where the student looks.
+    final said = !next
+        ? null
+        : section.stopColumns
+                  .where((index) => _mine(section, index) && timed(index))
+                  .firstOrNull ??
+              section.stopColumns.where(timed).firstOrNull;
     return Semantics(
       label: label,
       excludeSemantics: true,
@@ -380,6 +388,7 @@ class _FullTablePageState extends State<FullTablePage> {
           child: _cell(
             context,
             index < row.length ? row[index] : '',
+            word: index == said ? 'Next' : null,
             scaler: scaler,
             color: next
                 ? c.onSun
@@ -395,11 +404,12 @@ class _FullTablePageState extends State<FullTablePage> {
   Widget _cell(
     BuildContext context,
     String value, {
+    required String? word,
     required TextScaler scaler,
     required Color color,
   }) {
     final timed = isDeparture(value);
-    return Text(
+    final text = Text(
       timed
           ? value.padLeft(5, '0')
           : value.isEmpty
@@ -412,6 +422,20 @@ class _FullTablePageState extends State<FullTablePage> {
       style: timed
           ? RidgeType.figure(17, color: color, tabular: true)
           : context.type.micro.copyWith(color: color),
+    );
+    if (word == null) return text;
+    return FittedBox(
+      fit: BoxFit.scaleDown,
+      child: Column(
+        children: [
+          text,
+          Text(
+            word,
+            textScaler: scaler,
+            style: context.type.micro.copyWith(color: color, height: 1.1),
+          ),
+        ],
+      ),
     );
   }
 }

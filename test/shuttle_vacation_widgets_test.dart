@@ -470,7 +470,8 @@ void main() {
         find.text('No arrival time from UCT. It leaves there again at 12:45.'),
         findsOneWidget,
       );
-      expect(find.text('No time listed'), findsNothing);
+      // The words say it, so nothing stands in the place of a time.
+      expect(find.text('–'), findsNothing);
     });
 
     testWidgets('and offers it before a destination is chosen', (tester) async {
@@ -538,7 +539,11 @@ void main() {
       );
 
       await phone(TimetablePage(route: store.routes[1], store: store));
-      expectApart(tester, buttons: ['12:20, next bus', '13:25', '14:05']);
+      expectApart(
+        tester,
+        headings: ['Afternoon'],
+        buttons: ['12:20, next bus, in 15 minutes', '13:25', '14:05'],
+      );
 
       await phone(planner(store, 'TUGWELL', 'UC NORTH'));
       expectApart(tester, buttons: ['From\nTugwell', 'To\nUpper Campus North']);
@@ -560,7 +565,7 @@ void main() {
         text: [
           '6 ways there, the next one first',
           '12:20\nBoard at Tugwell\nRoute 5, Forest Hill via Mowbray',
-          'No time listed\nGet off at Upper Campus North\n'
+          'Get off at Upper Campus North\n'
               'No arrival time from UCT. It leaves there again at 12:45.',
           'Not checked with UCT yet · Monday – Friday',
         ],

@@ -42,13 +42,22 @@ class ScheduleWeekStrip extends StatefulWidget {
   /// One line of days where height is scarce, such as on a phone on its side.
   static double heightOf(BuildContext context, {bool marked = true}) {
     final scaler = _scaler(context);
-    if (context.window.short) return 16 + scaler.scale(30);
-    return (marked ? 43 : 40) + scaler.scale(marked ? 39 : 36);
+    if (context.window.short) return _below + 16 + scaler.scale(30);
+    return _below + (marked ? 45 : 42) + scaler.scale(marked ? 39 : 36);
   }
+
+  /// How far the card of the week stands in the landscape above it.
+  static double riseOf(BuildContext context) => context.window.short ? 10 : 16;
 
   @override
   State<ScheduleWeekStrip> createState() => _ScheduleWeekStripState();
 }
+
+/// Between the card of the week and what scrolls away under it.
+const _below = RidgeSpace.s;
+
+/// Between the edge of the card and the chosen day.
+const _inside = 4.0;
 
 class _ScheduleWeekStripState extends State<ScheduleWeekStrip> {
   static const _origin = 100000;
@@ -124,25 +133,22 @@ class _ScheduleWeekStripState extends State<ScheduleWeekStrip> {
         const CustomSemanticsAction(label: 'Previous week'): () => _step(-1),
         const CustomSemanticsAction(label: 'Next week'): () => _step(1),
       },
-      child: widget.axis == null
-          ? RidgeBleed(child: _weeks(RidgeSpace.gutter - 6))
-          : Padding(
-              padding: EdgeInsets.only(left: widget.axis!),
-              child: _weeks(0),
+      child: Padding(
+        // Over the columns of the week, when there are any.
+        padding: EdgeInsets.only(left: widget.axis ?? 0, bottom: _below),
+        child: RidgeCard(
+          padding: EdgeInsets.zero,
+          child: RepaintBoundary(
+            child: PageView.builder(
+              key: const ValueKey('schedule-weeks'),
+              controller: pages,
+              onPageChanged: _turned,
+              itemBuilder: (context, index) => _Week(
+                monday: anchor.add(Duration(days: (index - _origin) * 7)),
+                strip: widget,
+              ),
             ),
-    ),
-  );
-
-  Widget _weeks(double side) => RepaintBoundary(
-    child: PageView.builder(
-      key: const ValueKey('schedule-weeks'),
-      controller: pages,
-      onPageChanged: _turned,
-      itemBuilder: (context, index) => Padding(
-        padding: EdgeInsets.symmetric(horizontal: side),
-        child: _Week(
-          monday: anchor.add(Duration(days: (index - _origin) * 7)),
-          strip: widget,
+          ),
         ),
       ),
     ),
@@ -195,10 +201,10 @@ class _Week extends StatelessWidget {
             inked = row(chosen!, selected: true);
           }
           final pill = Rect.fromLTRB(
-            width * at + 3,
-            line ? 3 : 0,
-            width * (at + 1) - 3,
-            box.maxHeight - (line ? 3 : 6),
+            width * at + _inside,
+            _inside,
+            width * (at + 1) - _inside,
+            box.maxHeight - _inside,
           );
           return Stack(
             fit: StackFit.expand,
@@ -337,10 +343,10 @@ class _Day extends StatelessWidget {
 
   Widget _stack(BuildContext context) => Column(
     children: [
-      const SizedBox(height: 7),
-      _weekday(context, 3),
+      const SizedBox(height: _inside + 7),
+      _within(_weekday(context, 3)),
       const SizedBox(height: 2),
-      _number(context, 30),
+      _within(_number(context, 30)),
       if (marked && marks.word != null)
         Padding(
           // Clear of the edges of the selection.
@@ -372,6 +378,12 @@ class _Day extends StatelessWidget {
           ),
         ),
     ],
+  );
+
+  /// Large text stays inside the selection.
+  Widget _within(Widget child) => Padding(
+    padding: const EdgeInsets.symmetric(horizontal: _inside + 3),
+    child: FittedBox(fit: BoxFit.scaleDown, child: child),
   );
 
   Widget _line(BuildContext context) => Column(

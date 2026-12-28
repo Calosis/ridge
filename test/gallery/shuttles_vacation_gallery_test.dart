@@ -295,6 +295,32 @@ void main() {
     await shoot(tester, 'vacation-route-source-$look');
   });
 
+  galleryTest('jammie route once an hour', (tester, brightness, look) async {
+    await _open(
+      tester,
+      (store) => TimetablePage(route: store.routes.first, store: store),
+      at: DateTime.utc(2026, 12, 28, 17, 26),
+      brightness: brightness,
+      stop: 'CLAREMONT',
+      uct: VacationUct()..page = vacationPage(const {}),
+      sheets: uctVacation,
+      size: const Size(384, 832),
+    );
+    await shoot(tester, 'vacation-times-gone-$look');
+    await tester.tap(find.text('See tomorrow'));
+    await tester.pumpAndSettle();
+    await shoot(tester, 'vacation-times-tomorrow-$look');
+    await tester.scrollUntilVisible(
+      find.text('17:00'),
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('14:05'));
+    await tester.pumpAndSettle();
+    await shoot(tester, 'vacation-times-touched-$look');
+  });
+
   galleryTest('jammie with a PDF that was refused', (
     tester,
     brightness,

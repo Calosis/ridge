@@ -8,8 +8,9 @@ import '../../theme/ridge_theme.dart';
 
 /// What UCT publishes is printed: solid pigment. What the student adds is
 /// pencilled in: the same pigment as strokes on paper, inside a drawn line. In
-/// the list of a day the drawn line alone does it, see `RidgeDaySheet.drawn`.
-/// The two stay apart without their colours, by day and by night.
+/// the list of a day both are the same sheet, and an entry has a picture of what
+/// it is, see [personalIcon], where a class has the letters of its course. The
+/// two stay apart without their colours, by day and by night.
 
 RidgeHue _hueOf(PersonalKind kind) => switch (kind) {
   PersonalKind.event => RidgeHue.kelp,
@@ -33,6 +34,7 @@ RidgePaint personalPaintOf(BuildContext context, PersonalEntry entry) =>
 RidgePaint personalPaint(BuildContext context, PersonalOccurrence item) =>
     personalPaintOf(context, item.entry);
 
+/// Ridge has painted all of these.
 IconData personalIcon(PersonalKind kind) => switch (kind) {
   PersonalKind.event => PhosphorIconsRegular.pencilSimpleLine,
   PersonalKind.tutorial => PhosphorIconsRegular.chalkboardTeacher,

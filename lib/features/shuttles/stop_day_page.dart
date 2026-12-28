@@ -103,7 +103,7 @@ class _StopDayPageState extends State<StopDayPage> {
               child: Align(
                 alignment: AlignmentDirectional.centerStart,
                 child: JammieLink(
-                  earlier ? 'Hide earlier times' : 'Show earlier times',
+                  earlier ? 'Hide earlier times' : 'Earlier times',
                   icon: earlier
                       ? PhosphorIconsRegular.caretUp
                       : PhosphorIconsRegular.clockCounterClockwise,

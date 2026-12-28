@@ -13,6 +13,7 @@ import 'package:ridge/features/shuttles/next_jammie.dart';
 import 'package:ridge/features/shuttles/shuttle_components.dart';
 import 'package:ridge/features/shuttles/shuttles_page.dart';
 import 'package:ridge/features/shuttles/timetables/timetable_departures.dart';
+import 'package:ridge/features/shuttles/timetables/timetable_trip.dart';
 import 'package:ridge/theme/ridge_theme.dart';
 import 'package:ridge/ui/campus_landscape.dart';
 import 'package:ridge/ui/ridge_select.dart';
@@ -121,6 +122,12 @@ class ShuttleTestStore extends CampusStore {
   }
 }
 
+/// "06:39", so many minutes after midnight.
+String _clock(int minutes) => [
+  minutes ~/ 60,
+  minutes % 60,
+].map((part) => '$part'.padLeft(2, '0')).join(':');
+
 /// Scrolls [finder] to the middle, clear of a page's pinned header.
 Future<void> reveal(WidgetTester tester, Finder finder) async {
   await Scrollable.ensureVisible(tester.element(finder), alignment: .5);
@@ -141,6 +148,7 @@ Future<({ShuttleTestStore store, CampusClock clock})> openBoard(
   String? initialStop,
   String? notes = shuttleNotes,
   DateTime? notesReadAt,
+  bool still = true,
 }) async {
   tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1;
@@ -173,7 +181,7 @@ Future<({ShuttleTestStore store, CampusClock clock})> openBoard(
         builder: (context, child) => MediaQuery(
           data: MediaQuery.of(context).copyWith(
             textScaler: TextScaler.linear(scale),
-            disableAnimations: true,
+            disableAnimations: still,
           ),
           child: child!,
         ),
@@ -432,7 +440,7 @@ void main() {
         expect(find.text('The times are in UCT’s PDF'), findsOneWidget);
         // The old ones would only be in the way.
         expect(find.byType(JammieWaitTile), findsNothing);
-        expect(find.byType(HourPoster), findsNothing);
+        expect(find.byType(DayTimes), findsNothing);
 
         await tester.tap(find.text('Open the PDF'));
         await tester.pumpAndSettle();
@@ -692,7 +700,7 @@ void main() {
     await tester.pumpAndSettle();
   });
 
-  testWidgets('evening buses on a longer route stay on the poster', (
+  testWidgets('evening buses on a longer route stay with the others', (
     tester,
   ) async {
     await openBoard(
@@ -725,9 +733,315 @@ void main() {
         'jammieStops': ['KRAMER'],
       },
     );
-    expect(find.bySemanticsLabel('16:56, next bus'), findsOneWidget);
+    expect(
+      find.bySemanticsLabel('16:56, next bus, in 22 minutes'),
+      findsOneWidget,
+    );
     expect(find.bySemanticsLabel('19:07'), findsOneWidget);
     expect(find.bySemanticsLabel('22:22'), findsOneWidget);
+  });
+
+  testWidgets('a time goes above its stop where large text needs the room', (
+    tester,
+  ) async {
+    Future<void> line(double scale) => tester.pumpWidget(
+      MaterialApp(
+        theme: ridgeTheme(Brightness.light),
+        home: MediaQuery(
+          data: MediaQueryData(
+            textScaler: TextScaler.linear(scale),
+            disableAnimations: true,
+          ),
+          child: Align(
+            alignment: Alignment.topLeft,
+            child: SizedBox(
+              width: 320,
+              child: Builder(
+                builder: (context) => Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    TransitLine(
+                      paint: jammiePaint(context, '1'),
+                      stops: const [
+                        LineStop(name: 'Kramer', time: '09:36', mark: true),
+                        LineStop(name: 'Roscommon House', time: '09:49'),
+                        LineStop(name: 'Campus', note: 'No time', end: true),
+                      ],
+                    ),
+                    const TransitGap(child: Text('Walk')),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    Rect at(String text) => tester.getRect(find.text(text));
+
+    await line(1);
+    expect(at('09:49').right, lessThan(at('Roscommon House').left));
+    expect(at('09:49').center.dy, closeTo(at('Roscommon House').center.dy, 1));
+    expect(at('Walk').left, at('Roscommon House').left);
+
+    await line(1.5);
+    expect(at('09:49').bottom, lessThanOrEqualTo(at('Roscommon House').top));
+    expect(at('09:49').left, at('Roscommon House').left);
+    // What stands between two buses keeps to the same line.
+    expect(at('Walk').left, at('Roscommon House').left);
+    // No word is broken in two.
+    final name = tester.renderObject<RenderBox>(find.text('Roscommon House'));
+    expect(
+      name.getMinIntrinsicWidth(double.infinity),
+      lessThanOrEqualTo(name.size.width),
+    );
+    expect(find.text('–'), findsNothing);
+  });
+
+  group('The times of a day', () {
+    /// Every ten minutes from Kramer until 18:09, and none after that.
+    final often = ShuttleRoute(
+      id: 'often',
+      number: '2',
+      name: 'Bremner and Kramer',
+      notice: '',
+      sourceUrl: 'https://docs.google.com/spreadsheets/d/e/sample/pubhtml',
+      tabs: [
+        Timetable(
+          label: 'Mon - Fri',
+          gid: '0',
+          rows: [
+            ['TUGWELL', 'KRAMER', 'UC SOUTH'],
+            for (var at = 6 * 60 + 30; at <= 18 * 60; at += 10)
+              [
+                for (final after in const [0, 9, 16]) _clock(at + after),
+              ],
+          ],
+        ),
+      ],
+    );
+    const kramer = {
+      'jammieStops': ['KRAMER'],
+    };
+
+    /// The time on the card, not the one in the header or in the trip.
+    Finder time(String label) => find.bySemanticsLabel(label);
+    Finder stops(String time) =>
+        find.descendant(of: find.byType(TripStops), matching: find.text(time));
+
+    testWidgets('are whole, and the next bus says so', (tester) async {
+      await openBoard(
+        tester,
+        routes: [often],
+        saved: kramer,
+        now: DateTime.utc(2026, 11, 16, 9, 13),
+      );
+      expect(find.text('Next'), findsOneWidget);
+      expect(time('09:19, next bus, in 6 minutes'), findsOneWidget);
+      expect(find.text('Arrives 09:26 by UCT’s timetable'), findsOneWidget);
+      expect(find.textContaining('Last bus 18:09'), findsOneWidget);
+      // Its stops are open right away.
+      expect(stops('09:26'), findsOneWidget);
+      expect(find.text('Your stop, in 6 min'), findsOneWidget);
+      // What has gone folds away, and comes back quietly.
+      expect(find.text('09:09'), findsNothing);
+      await tester.tap(find.text('Earlier times'));
+      await tester.pumpAndSettle();
+      expect(time('09:09, earlier today'), findsOneWidget);
+      await tester.tap(find.text('Hide earlier times'));
+      await tester.pumpAndSettle();
+      expect(find.text('09:09'), findsNothing);
+    });
+
+    for (final still in [true, false]) {
+      testWidgets(
+        'a touched one opens under the finger${still ? ' without motion' : ''}',
+        (tester) async {
+          await openBoard(
+            tester,
+            routes: [often],
+            saved: kramer,
+            now: DateTime.utc(2026, 11, 16, 9, 13),
+            still: still,
+          );
+          await reveal(tester, time('13:29'));
+          final before = tester.getTopLeft(time('13:29'));
+          await tester.tap(time('13:29'));
+          // The trip above it closes meanwhile, and the time doesn't move.
+          for (var frame = 0; frame < 8; frame++) {
+            await tester.pump(const Duration(milliseconds: 50));
+            expect(
+              tester.getTopLeft(time('13:29')).dy,
+              moreOrLessEquals(before.dy, epsilon: .5),
+              reason: 'frame $frame',
+            );
+          }
+          await tester.pumpAndSettle();
+          expect(tester.getTopLeft(time('13:29')).dy, closeTo(before.dy, .5));
+          expect(find.byType(TripStops), findsOneWidget);
+          expect(stops('13:36'), findsOneWidget);
+          expect(stops('13:29'), findsOneWidget);
+          expect(find.text('Your stop, in 4 hr 16 min'), findsOneWidget);
+          // The next one still says that it is.
+          expect(find.text('Next'), findsOneWidget);
+          // All of the open trip is in view.
+          expect(
+            tester.getBottomLeft(find.byType(TripStops)).dy,
+            lessThanOrEqualTo(844),
+          );
+        },
+      );
+    }
+
+    testWidgets('the last row opens in view', (tester) async {
+      await openBoard(
+        tester,
+        routes: [often],
+        saved: kramer,
+        now: DateTime.utc(2026, 11, 16, 9, 13),
+        still: false,
+      );
+      final last = time('18:09');
+      await Scrollable.ensureVisible(tester.element(last), alignment: 1);
+      await tester.pumpAndSettle();
+      await tester.tap(last);
+      await tester.pumpAndSettle();
+      expect(
+        tester.getBottomLeft(find.byType(TripStops)).dy,
+        lessThanOrEqualTo(844),
+      );
+      expect(tester.getTopLeft(last).dy, greaterThan(100));
+    });
+
+    testWidgets('show the stops before the student’s own when asked', (
+      tester,
+    ) async {
+      await openBoard(
+        tester,
+        routes: [often],
+        saved: kramer,
+        now: DateTime.utc(2026, 11, 16, 9, 13),
+      );
+      expect(stops('09:10'), findsNothing);
+      await reveal(tester, find.text('All stops'));
+      await tester.tap(find.text('All stops'));
+      await tester.pumpAndSettle();
+      expect(stops('09:10'), findsOneWidget);
+      await tester.tap(find.text('Tugwell'));
+      await tester.pumpAndSettle();
+      // Now that is the stop, at the time of the same bus.
+      expect(find.text('From Tugwell'), findsOneWidget);
+      expect(find.text('09:10'), findsNothing);
+    });
+
+    testWidgets('after the last bus say when the next one is', (tester) async {
+      await openBoard(
+        tester,
+        routes: [often],
+        saved: kramer,
+        now: DateTime.utc(2026, 11, 16, 20),
+      );
+      expect(find.text('Today’s last bus has gone'), findsOneWidget);
+      expect(
+        find.text('It was at 18:09.\nTomorrow’s first is at 06:39.'),
+        findsOneWidget,
+      );
+      expect(find.text('Next'), findsNothing);
+      expect(find.byType(TripStops), findsNothing);
+      // Today's are there without another touch, but none can be chosen.
+      expect(time('18:09, earlier today'), findsOneWidget);
+      expect(find.text('Earlier times'), findsNothing);
+
+      await tester.tap(find.text('See tomorrow'));
+      await tester.pumpAndSettle();
+      // The first one is open, and nothing says that it comes next.
+      expect(find.text('Next'), findsNothing);
+      expect(stops('06:46'), findsOneWidget);
+      expect(find.text('Your stop'), findsOneWidget);
+      expect(find.textContaining('Last bus 18:09'), findsOneWidget);
+    });
+
+    testWidgets('go on to the next bus when one has left', (tester) async {
+      final state = await openBoard(
+        tester,
+        routes: [often],
+        saved: kramer,
+        now: DateTime.utc(2026, 11, 16, 9, 19),
+      );
+      expect(time('09:19, next bus, due now'), findsOneWidget);
+      expect(find.text('Your stop, due now'), findsOneWidget);
+      state.clock.value = DateTime.utc(2026, 11, 16, 9, 20);
+      await tester.pumpAndSettle();
+      expect(time('09:29, next bus, in 9 minutes'), findsOneWidget);
+      expect(stops('09:36'), findsOneWidget);
+      expect(find.text('09:19'), findsNothing);
+    });
+
+    testWidgets('on a Friday evening don’t promise a Saturday', (tester) async {
+      await openBoard(
+        tester,
+        routes: [often],
+        saved: kramer,
+        now: DateTime.utc(2026, 11, 20, 20),
+      );
+      expect(find.text('It was at 18:09.'), findsOneWidget);
+    });
+
+    testWidgets('of other dates are no next bus and no last one', (
+      tester,
+    ) async {
+      await openBoard(
+        tester,
+        routes: [
+          ShuttleRoute(
+            id: 'ended',
+            number: '2',
+            name: 'Bremner and Kramer',
+            notice: 'VACATION TIMETABLE: 2 - 8 NOVEMBER 2026',
+            sourceUrl: often.sourceUrl,
+            tabs: often.tabs,
+          ),
+        ],
+        saved: kramer,
+        notes: null,
+        now: DateTime.utc(2026, 11, 16, 9, 13),
+      );
+      expect(find.text('These times are for other dates'), findsOneWidget);
+      expect(find.text('Next'), findsNothing);
+      expect(find.byType(JammieWaitTile), findsNothing);
+      expect(find.byType(TripStops), findsNothing);
+      expect(find.textContaining('Last bus'), findsNothing);
+    });
+
+    testWidgets('a trip that was tapped elsewhere is in view', (tester) async {
+      final state = await openBoard(
+        tester,
+        routes: [often],
+        saved: kramer,
+        now: DateTime.utc(2026, 11, 16, 9, 13),
+      );
+      final clock = state.clock;
+      await tester.pumpWidget(const SizedBox());
+      await tester.pumpWidget(
+        ClockScope(
+          clock: clock,
+          child: MaterialApp(
+            theme: ridgeTheme(Brightness.light),
+            home: TimetablePage(
+              route: often,
+              store: state.store,
+              at: DateTime.utc(2026, 11, 16, 17, 49),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(stops('17:56'), findsOneWidget);
+      expect(
+        tester.getBottomLeft(find.byType(TripStops)).dy,
+        lessThanOrEqualTo(844),
+      );
+    });
   });
 
   final vertical = find.byWidgetPredicate(
@@ -951,7 +1265,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Monday 16 November'), findsOneWidget);
     final rows = tester.widgetList(find.byType(DepartureRow)).length;
-    await tester.tap(find.text('Show earlier times'));
+    await tester.tap(find.text('Earlier times'));
     await tester.pumpAndSettle();
     expect(find.text('Gone'), findsWidgets);
     expect(

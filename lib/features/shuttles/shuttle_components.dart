@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:material_ui/material_ui.dart';
 import 'package:phosphor_icons/phosphor_icons.dart';
 
@@ -472,6 +474,23 @@ class _CoverLinePainter extends CustomPainter {
       old.hole != hole;
 }
 
+/// How wide [text] is on one line.
+double textWidth(
+  BuildContext context,
+  String text,
+  TextStyle style, {
+  TextScaler? scaler,
+}) {
+  final painter = TextPainter(
+    text: TextSpan(text: text, style: style),
+    textDirection: Directionality.of(context),
+    textScaler: scaler ?? MediaQuery.textScalerOf(context),
+  )..layout();
+  final width = painter.width;
+  painter.dispose();
+  return width;
+}
+
 /// One stop on a [TransitLine].
 class LineStop {
   const LineStop({
@@ -483,11 +502,12 @@ class LineStop {
     this.ahead = true,
     this.onTap,
     this.tapLabel,
-  });
+  }) : assert(time != null || note != null, 'A stop without a time says why');
 
   final String name;
 
-  /// Null when the timetable gives none for this trip.
+  /// Null when the timetable gives none for this trip. Its place stays empty,
+  /// and the [note] says so.
   final String? time;
   final String? note;
 
@@ -513,17 +533,21 @@ class TransitLine extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = context.rc;
-    final timeWidth = MediaQuery.textScalerOf(context).scale(56);
-    return TweenAnimationBuilder<double>(
-      tween: Tween(begin: context.reduceMotion ? 1 : 0, end: 1),
-      duration: const Duration(milliseconds: 700),
-      curve: RidgeMotion.curve,
-      builder: (context, progress, _) => Column(
-        children: [
-          for (final (index, stop) in stops.indexed)
-            _row(context, c, index, stop, timeWidth, progress),
-        ],
-      ),
+    return LayoutBuilder(
+      builder: (context, box) {
+        final timeWidth = _timeWidth(context, box.maxWidth);
+        return TweenAnimationBuilder<double>(
+          tween: Tween(begin: context.reduceMotion ? 1 : 0, end: 1),
+          duration: const Duration(milliseconds: 700),
+          curve: RidgeMotion.curve,
+          builder: (context, progress, _) => Column(
+            children: [
+              for (final (index, stop) in stops.indexed)
+                _row(context, c, index, stop, timeWidth, progress),
+            ],
+          ),
+        );
+      },
     );
   }
 
@@ -532,32 +556,33 @@ class TransitLine extends StatelessWidget {
     RidgeColors c,
     int index,
     LineStop stop,
-    double timeWidth,
+    double? timeWidth,
     double progress,
   ) {
     final quiet = !stop.ahead;
+    final time = stop.time == null
+        ? null
+        : Text(
+            stop.time!,
+            softWrap: false,
+            style: stop.mark
+                ? RidgeType.figure(19, color: c.ink, tabular: true)
+                : context.type.code.copyWith(color: quiet ? c.ink3 : c.ink),
+          );
     final row = ConstrainedBox(
       constraints: BoxConstraints(minHeight: stop.mark ? 58 : 46),
       child: IntrinsicHeight(
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            SizedBox(
-              width: timeWidth,
-              child: Align(
-                alignment: AlignmentDirectional.centerEnd,
-                child: Text(
-                  stop.time ?? '–',
-                  semanticsLabel: stop.time ?? 'No time listed',
-                  softWrap: false,
-                  style: stop.mark
-                      ? RidgeType.figure(19, color: c.ink, tabular: true)
-                      : context.type.code.copyWith(
-                          color: quiet ? c.ink3 : c.ink,
-                        ),
+            if (timeWidth != null)
+              SizedBox(
+                width: timeWidth,
+                child: Align(
+                  alignment: AlignmentDirectional.centerEnd,
+                  child: time,
                 ),
               ),
-            ),
             SizedBox(
               width: _railWidth(context),
               child: CustomPaint(
@@ -585,6 +610,7 @@ class TransitLine extends StatelessWidget {
                     mainAxisSize: MainAxisSize.min,
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
+                      if (timeWidth == null) ?time,
                       Text(
                         stop.name,
                         style: stop.mark || stop.end
@@ -625,6 +651,21 @@ class TransitLine extends StatelessWidget {
 double _railWidth(BuildContext context) =>
     MediaQuery.textScalerOf(context).scale(16) > 20 ? 32 : 40;
 
+/// The column of times beside the line. Null where large text leaves too little
+/// room for the longest words in the names of stops: then each time stands
+/// above its stop.
+double? _timeWidth(BuildContext context, double width) {
+  final time = math.max(
+    56.0,
+    // fact: only its width is measured, which is that of every time
+    textWidth(context, '00:00', RidgeType.figure(19, tabular: true)),
+  );
+  // About as long as they get. The same for a [TransitGap], so that both keep
+  // to one rail.
+  final word = textWidth(context, 'Observatory', context.type.lead);
+  return width - time - _railWidth(context) < word ? null : time;
+}
+
 /// What happens between two buses, on the same rail as [TransitLine] but
 /// dotted: a walk or a change.
 class TransitGap extends StatelessWidget {
@@ -633,25 +674,27 @@ class TransitGap extends StatelessWidget {
   final Widget child;
 
   @override
-  Widget build(BuildContext context) => IntrinsicHeight(
-    child: Row(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        SizedBox(width: MediaQuery.textScalerOf(context).scale(56)),
-        SizedBox(
-          width: _railWidth(context),
-          child: CustomPaint(
-            painter: DottedPainter(context.rc.ink3, vertical: true),
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, box) => IntrinsicHeight(
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          SizedBox(width: _timeWidth(context, box.maxWidth) ?? 0),
+          SizedBox(
+            width: _railWidth(context),
+            child: CustomPaint(
+              painter: DottedPainter(context.rc.ink3, vertical: true),
+            ),
           ),
-        ),
-        Expanded(
-          child: Padding(
-            padding: const EdgeInsets.symmetric(vertical: 9),
-            // Read between the two buses, where it stands.
-            child: Semantics(container: true, child: child),
+          Expanded(
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 9),
+              // Read between the two buses, where it stands.
+              child: Semantics(container: true, child: child),
+            ),
           ),
-        ),
-      ],
+        ],
+      ),
     ),
   );
 }

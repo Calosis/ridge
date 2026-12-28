@@ -1,5 +1,7 @@
 import 'dart:async';
 
+import 'package:flutter/rendering.dart' show RenderParagraph;
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -14,6 +16,7 @@ import 'package:ridge/data/shuttles/shuttle_timetable.dart';
 import 'package:ridge/features/shuttles/journeys/shuttle_journey_page.dart';
 import 'package:ridge/features/shuttles/next_jammie.dart';
 import 'package:ridge/features/shuttles/jammie_maps_page.dart';
+import 'package:ridge/features/shuttles/shuttle_components.dart';
 import 'package:ridge/features/shuttles/shuttles_page.dart';
 import 'package:ridge/features/shuttles/stop_day_page.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -507,6 +510,48 @@ void main() {
     await shoot(tester, 'jammie-route-both-ways-$look');
   });
 
+  galleryTest('jammie route every ten minutes', (
+    tester,
+    brightness,
+    look,
+  ) async {
+    final often = sheet('often', '2', 'Bremner and Kramer', [
+      ...trips(
+        ['TUGWELL', 'BREMNER', 'KRAMER', 'UC SOUTH'],
+        [0, 5, 9, 16],
+        every(10, to: 18 * 60),
+      ),
+      ...trips(
+        ['TUGWELL', 'BREMNER', 'KRAMER', 'UC SOUTH'],
+        [0, 5, 9, 16],
+        every(45, from: 18 * 60 + 30),
+      ).skip(1),
+    ]);
+    for (final (name, now) in [
+      ('often', DateTime.utc(2026, 11, 16, 9, 13)),
+      ('often-gone', DateTime.utc(2026, 11, 16, 23, 5)),
+    ]) {
+      await open(
+        tester,
+        (store) => TimetablePage(route: often, store: store),
+        brightness: brightness,
+        published: [often],
+        now: now,
+        size: const Size(384, 832),
+        saved: const {
+          'jammieStops': ['KRAMER'],
+        },
+      );
+      await shoot(tester, 'jammie-route-$name-$look');
+    }
+    await tester.tap(find.text('See tomorrow'));
+    await tester.pumpAndSettle();
+    await scrollBy(tester, 330);
+    await tester.tap(find.bySemanticsLabel('14:29'));
+    await tester.pumpAndSettle();
+    await shoot(tester, 'jammie-route-often-touched-$look');
+  });
+
   galleryTest('jammie route small', (tester, brightness, look) async {
     await open(
       tester,
@@ -521,6 +566,61 @@ void main() {
     await shoot(tester, 'jammie-route-small-$look');
     await scrollBy(tester, 420);
     await shoot(tester, 'jammie-route-small-line-$look');
+  });
+
+  galleryTest('jammie trip in very large text', (
+    tester,
+    brightness,
+    look,
+  ) async {
+    const size = Size(360, 780);
+
+    /// The names of the stops, each with its words whole.
+    void whole(String shot) {
+      final names = find.descendant(
+        of: find.byType(TransitLine),
+        matching: find.byType(RichText),
+      );
+      expect(names, findsWidgets);
+      for (final box in tester.renderObjectList<RenderBox>(names)) {
+        expect(
+          box.getMinIntrinsicWidth(double.infinity),
+          lessThanOrEqualTo(box.size.width + .01),
+          reason: '$shot: ${(box as RenderParagraph).text.toPlainText()}',
+        );
+      }
+    }
+
+    await open(
+      tester,
+      (store) => TimetablePage(route: routes.first, store: store),
+      brightness: brightness,
+      now: DateTime.utc(2026, 11, 16, 9, 13),
+      size: size,
+      textScale: 2,
+      saved: const {
+        'jammieStops': ['UC SOUTH'],
+      },
+    );
+    whole('route');
+    await scrollBy(tester, 820);
+    await shoot(tester, 'jammie-trip-large-text-$look');
+
+    await open(
+      tester,
+      (store) => planner(store, to: shops),
+      brightness: brightness,
+      size: size,
+      textScale: 2,
+    );
+    final way = find.textContaining('→').first;
+    await tester.ensureVisible(way);
+    await tester.pumpAndSettle();
+    await tester.tap(way);
+    await tester.pumpAndSettle();
+    await scrollBy(tester, 300);
+    whole('plan');
+    await shoot(tester, 'jammie-plan-large-text-$look');
   });
 
   galleryTest('jammie full table', (tester, brightness, look) async {
