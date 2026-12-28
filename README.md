@@ -15,9 +15,9 @@ Ridge isn't made or run by UCT, and it is still being worked on. [What isn't fin
 
 **See what comes next.** Home starts with the class you are in or the next one, an exam that is close, or the days until term starts. Further down are the rest of your day, what is due, the next Jammie, the weather and what is coming up on campus. You decide what stays there.
 
-**Plan your week.** Schedule has your classes and exams, and you can add your own things between them. If you like, Ridge reminds you before they start.
+**Plan your week.** Schedule has your classes and exams, and you can add your own things between them. If you like, Ridge reminds you before they start. On Sunday it shows you the week ahead, and the evening before an exam it shows the way there and what to bring.
 
-**Keep up with your courses.** Ridge shows what is due on Amathuba, what your lecturers posted and the marks they released. You can read and answer your UCT mail as well. To hand something in, Ridge takes you to Amathuba.
+**Keep up with your courses.** Ridge shows what is due on Amathuba, what your lecturers posted and the marks they released. You can read and answer your UCT mail as well. To hand something in, Ridge takes you to Amathuba. When something doesn't open, "Is it down?" tells you whether it's UCT or you.
 
 <table>
 <tr>
@@ -30,7 +30,7 @@ Ridge isn't made or run by UCT, and it is still being worked on. [What isn't fin
 
 **Get around.** Choose the stop where you catch the Jammie and see when the next ones leave, or let Ridge plan the trip. The map finds buildings, computer labs and parking, and shows you the way.
 
-**Find out how things work.** Which library is open now, and until when? How do I get onto the Wi-Fi, print something or pay my fees? Ridge reads the answers from UCT's own pages and says where they come from. There are also events, term dates, and a list of clubs and societies with what they cost to join.
+**Find out how things work.** Which library is open now, and until when? How do I get onto the Wi-Fi, print something or pay my fees? Ridge reads the answers from UCT's own pages and says where they come from. There is a list for the start of the year, and there are events, term dates, and a list of clubs and societies with what they cost to join.
 
 <table>
 <tr>

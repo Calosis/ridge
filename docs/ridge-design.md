@@ -4,7 +4,7 @@ Ridge should feel like one place: the campus under Table Mountain, at the time o
 
 ## The idea
 
-1. **One mountain.** Table Mountain's skyline is traced from elevation data and lit by the real Cape Town sun. Home shows the whole panorama; the other tabs look at a different part of it. It appears on tab headers, the welcome screen, loading and empty states, and in the painted scenes: on Home, in the academic year, and in the window of the desk that asks for a sign-in. Nowhere else.
+1. **One mountain.** Table Mountain's skyline is traced from elevation data and lit by the real Cape Town sun. Home shows the whole panorama; the other tabs look at a different part of it. It appears on tab headers, the welcome screen, loading and empty states, and in the painted scenes: on Home, in the academic year, behind the notice board of “Is it down?”, and in the window of the desk that asks for a sign-in. Nowhere else.
 2. **Paper and ink, with pigment.** Cream paper, peak-navy ink, soft cards. Colour comes in muted pigments and belongs to the student's own things: a course, a Jammie route, a pinned service. The same course has the same pigment on every screen.
 3. **Day is paper, night is the blue hour.** Day is navy ink on cream. Night is cream ink on the indigo of the sky behind the mountain just after sunset, never grey and never black. Every screen is designed in both, and neither is worked out from the other.
 4. **The answer first.** A student opens a screen with a question ("where is my next class?"). The answer is the biggest thing on it. Everything else is one step quieter, and settings or metadata are one tap away.
@@ -32,9 +32,11 @@ The skies follow the theme as well. In the dark theme the daytime is painted as 
 
 A large area of pigment is never flat. It is a `RidgeCover`, the countdown on Home, or the one class that is on now (`RidgeClassCard`, `RidgeDaySheet`), and layers of cut paper on it show the stretch of the ridge that belongs to that course. Everything else is paper with small marks that say something, such as `RidgeCourseMark`.
 
-Three things look cheap and are not used:
+Five things look cheap and are not used:
 
+- **Wavy edges.** A landscape ends in a straight line, with pines, cypresses and shrubs standing on it.
 - **Coloured strips** at the edge of a card or row.
+- **Dashed frames and thin outlines** around what students added themselves. It gets the same paper as everything else, and a painted picture.
 - **Tinted cards.** A card is paper, or it is the one painted thing on the page. A `wash` is for icon tiles, date leaves, tags, notes and the selected choice.
 - **Marks that need a legend.** A dot or a line has its word right beside it, or it goes.
 
@@ -58,13 +60,17 @@ Change a role's colour with `copyWith(color:)`; do not change its size or weight
 
 ## Space and shape
 
-`RidgeSpace` for distances, `RidgeRadius` for corners. The page margin is 20 everywhere. Cards sit 12 apart, sections about 32. Inside a card, 16.
+`RidgeSpace` for distances, `RidgeRadius` for corners. The page margin is 20 everywhere. Cards sit 12 apart, sections about 32. Inside a card, 16. Home has more air, because each of its cards is about something else: 16 between cards, 20 inside, 32 or more between groups, all from `TileFrame`.
 
 Cards get their hairline and soft shadow from `RidgeCard`; never add another, and never nest cards. Reach for a plain list or white space before a card: a card means "one object".
 
 ## Icons
 
 Phosphor only. `Regular` for controls and navigation, `Duotone` in glyph tiles, `Fill` for selected states and status, `Bold` below 16 px. No emoji. Do not put an icon next to a label that is already clear.
+
+A glyph tile shows Ridge's own painted picture of its icon: a small thing cut from paper, in two to four colours, lit from the upper left. `RidgeGlyph` finds it by the Phosphor name in `paintedIcons` (`lib/ui/landscape/icons/icon_painter.dart`), so a page still names the icon as before. What isn't painted keeps the Phosphor icon, and the logos of other companies always do. A new picture is drawn in the pigment that the page gives, with yellow as a small accent in some of them, and has to be clear at 38 px, day and night: `test/ridge_icons_test.dart` checks that.
+
+A course's marks stand beside a larger picture of its subject, `SubjectPiece` (`lib/ui/landscape/subjects/`). `subjects.dart` finds the subject by the course code. A code nobody knows gets its letters, never a guessed picture.
 
 ## Components
 
@@ -76,6 +82,8 @@ All exported from `lib/ui/ridge_components.dart` unless noted. Read the doc comm
 | A dock tab | `RidgePage.tab` with a `LandscapeView` |
 | The first page | `WelcomeScene`, there only: the name behind the mountain, with the sun or the moon of the hour as the dot of its i |
 | The mountain in a header of your own | `CampusLandscape(words:)` with the rectangles of all text and buttons over it, so that the sun, moon and stars keep clear of them |
+| A header with land of its own, such as a beach | `CampusLandscape(trees: false)`, because the pines and shrubs belong to the slopes of the campus |
+| Controls that stay under a tab's landscape | `RidgePage.tab(pinned:, pinnedRise:)`: a card that stands a little in the picture, like the week in Schedule |
 | Something that folds along with the header | `RidgeHeader.foldOf(context)` |
 | Margins for custom slivers | `ridgeGutters(context)` |
 | Section heading | `RidgeSection` |
@@ -144,14 +152,17 @@ The page background carries titles, section headings, filters and one short line
 
 Home answers "what now?" and is a pleasure to open. It is not a second menu. The page is called Home everywhere a student can read or hear it; "today" only ever means the day. In the code it is called `today`.
 
-- **One thing leads.** Under the mountain stands the class that is on or comes next, an exam that is close, or the days until the next big date. Only the class that is on now and the countdown are painted. In the vacation the lead, the student card and the pins stand on the first screen of a phone of 384 by 832, where the dock may cover the names of the pins; on a smaller one the page scrolls, and nothing above is squeezed for it.
-- **A fixed frame.** After the lead come the student card, the pins and the rest of the day. The tiles follow in groups that keep their order: the student's own things, On campus, Coming up, notices. `today_moment.dart` decides the order in plain Dart, with tests.
-- **A tile has something to say, or it isn't there.** No tile for a feature, no empty tile, never money or marks. What the student has pinned with its answer has no tile as well.
+- **One thing leads.** Under the mountain stands the class that is on or comes next, an exam that is close, or the days until the next big date. Only the class that is on now and the countdown are painted. In the vacation the lead and the pins with their names stand on the first screen of a phone of 384 by 832; on a smaller one the page scrolls, and nothing above is squeezed for it.
+- **An exam takes the lead.** From 17:00 on the evening before until it ends, its card opens Home: time, venue, seat, and when to leave. The hall is painted only for a venue that is a hall, and the desk has a number only when UCT gave one. The page behind it quotes UCT's rules word for word, and says which half hour is Ridge's own.
+- **A fixed frame.** After the lead come the pins and the rest of the day. The tiles follow in groups that keep their order: the student's own things, On campus, Coming up, notices. `today_moment.dart` decides the order in plain Dart, with tests.
+- **A tile has something to say, or it isn't there.** No tile for a feature, no empty tile, never money or marks. The student card is a pin, because a tile could only tell students their own name. What the student has pinned with its answer has no tile as well.
 - **Nothing moves while somebody looks.** Tiles find their place in the first seconds. After that, or after a touch, the order stays until the page is opened again or pulled down.
 - **The countdown is a walk over the mountain.** Words, mountain and names are three zones that never touch. The sun stands at today, and the ridge behind it has had the light. Where two names would meet, the less important one goes, and its mark with it.
 - **A button says what one gets.** "Add an event or task" is the last row of the card that shows the day, or stands alone when there is no such card. "Edit Home" ends the page, and its sheet has the pins and what is on Home. Both stay on the phone.
 - **Dates come from UCT.** Exams, holidays and events are read from UCT's pages, never typed in. A series shows its next time, an exhibition how long it is on. In a list a date stands on a `DateLeaf`, in the long lists of the academic year and of events on a `plain` one, and only today's is on the sun.
-- **On campus is painted.** Weather, libraries and the Jammie are three scenes by one hand, all under the sky of the same minute, and the answer stands on paper below. In the reading room the lamps are lit while a library is open. One library leads, on the campus chosen for the weather if one is open there, and the others follow by closing time.
+- **On campus is painted.** Weather, libraries and the Jammie are three scenes by one hand, all under the sky of the same minute, and the answer stands on paper below. In the reading room the lamps are lit while a library is open. One library leads, on the campus chosen for the weather if one is open there, and the two latest closing hours of the others follow.
+- **One answer for each tile.** On a painted tile it is the serif heading, with one quiet line under it. What needs more than about four facts is on the page behind the tile.
+- **What moves says something.** The lamps go on and off with the libraries, a bus drives off when its time is over, and a finished task gets its tick before its row closes. A picture comes closer while a finger is on its tile.
 - **The bus is a picture of the published time.** It is the closer to the stop the sooner it leaves, and never says where a bus is. Without a published time it stands in the bay without lights, or the road is empty. `jammie_bus.dart` is one of UCT's own buses, measured from photographs: change it against a photograph, not from memory.
 - **A scene moves once,** when it comes into view, and then stands still. Without motion it is there at once. For a screen reader each tile is one button with the whole answer.
 - **Coming up is a row of posters.** Each is painted in Ridge's own hand, with the date in its calm upper left corner. They are in `lib/ui/landscape/posters/`. The row rests where a poster begins, the next one looks in at the edge, and on a wide screen they hang side by side. Nothing on them moves, and no title is cut. From 105 % text on, the date stands on paper under the picture.
@@ -166,17 +177,34 @@ Home answers "what now?" and is a pleasure to open. It is not a second menu. The
 - **Each quarter and vacation is a chapter** with a picture of its season. Its light belongs to the season, not to the hour. One without dates is only its picture, and the one that is on has the top of the page as its picture. So a missing month is said in the chapter itself, and what couldn't be loaded stands before all of them.
 - **Words need sky.** Name and length stand in the upper left of a banner, one line each. No tree, roof, cloud or mountain comes near them. From 105 % text on, or when a line would break, they stand on paper under the picture. `academic_dates_look_test.dart` measures them against every pixel, at every hour and in every weather.
 - **A row is recognised before it is read.** It shows a piece of the poster that the same date has on Home (`PosterPiece`), and so does the list of events. A public holiday gets its own picture only if that is true for the day and respectful. Days of remembrance have the protea.
+- **An empty day in Schedule stands on the same land.** In a vacation it is the place of the season, in a term a pale meadow with a bench and what flowers in Cape Town at that time. The land stays while one free day follows another, and only the sun moves, to stand under its day in the week. What the day has to say stands on a card above. There is no land where something may be missing. `FreeDayLand` draws it once.
+- **Schedule has no loose numbers.** The days of the week stand on a card that reaches a little into the landscape. Free time between two classes is a quiet row with a picture and the button to fill it. A day with one or two things keeps the land below them.
 - The pictures are in `lib/ui/landscape/year/`, and what is shown when in `academic_pictures.dart`. A new one is recorded once, like the posters.
+- **Clouds, mist and other soft things** are made with `SoftTufts`, never with many gradients on top of each other. Flutter lays a fine pattern of dots over every gradient, and in a pile of them it shows on the phone. `flutter test --enable-impeller` draws a picture the way a phone does.
+
+## Amathuba
+
+- **Every course is a place.** `CourseScene` (`lib/ui/landscape/subjects/`) paints the room or the land of its subject in the colour of the course: a lab, a stage, a gorge with a bridge. It is on the cover and in the header of the course, so opening one is a single movement. Where courses stand in rows, `SubjectPiece` is their picture. A course whose subject nobody knows gets the ridge, never a guess.
+- **All work lies on one desk.** `WorkDeskPainter` shows where a piece of work stands without a legend: paper and pencil beside an empty tray, the paper in the tray with a tick, a closed folder for what isn't open yet, a clear desk when nothing is due. The window has the light of the hour when it is due. The paper only goes into the tray when Amathuba has said so.
+- **The big words are the answer of today.** "Due tomorrow", then "Handed in", then "Marked". The rest are details on paper.
+- **Marks are a climb only when the weights are known,** and those come from the student. Otherwise each of the newest marks is a peak with its number and name, and the average says that it isn't the course mark. No praise, no pity, no red.
+- **News is post.** An announcement is a letter, a mark is a sheet in a folder, and an envelope stays sealed until it is opened.
+- **A number says what it is of.** "64" alone means nothing: it has a % or a total, and what it is for. Where Amathuba sends neither, a short text leaves the number out, and a large one says that Amathuba doesn't say it. A shorter text may drop words, never the meaning.
+- **What people wrote is a page, not a screen.** Letters, posts and instructions stand on plain paper in lines of at most about 75 letters. The picture is above them, never behind.
+- **An empty page is a place too:** `LearningBlank(place:)`. A wall socket with its plug pulled out means that something didn't load, and nothing else does.
+- One picture at a time. Under a header with a scene, a card with another one is too much.
 
 ## Motion
 
 Motion explains where something came from or that something changed. It is quick, and it stops.
 
 - Content arrives with `RidgeEntrance` or `ridgeCascade`. Rows inside a list share one cascade.
+- What loads later fades in where its placeholder stood, and everything below glides along: `RidgeArrival`, with a stamp that is null while loading. In the list of a page this happens by itself for every placeholder that is a `RidgeStandIn`; put a column of placeholders into `RidgeWaiting`.
 - State changes animate in place: `AnimatedSwitcher`, `RidgeResize`, `AnimatedContainer`, `TweenAnimationBuilder` with `RidgeMotion` durations and curves. Nothing pops in or jumps. `AnimatedSize` fails when motion is reduced, so use `RidgeResize`.
 - An object that opens into a page may carry its colour with it (`ZoomSource`, painted headers).
 - `RidgePress` gives every touchable thing the same response. Add `haptic: true` for selection.
 - Animate transforms and opacity, not layout, on anything that scrolls. Put continuous motion behind a `RepaintBoundary`, stop it when `TickerMode` is off, and prefer finite pulses started by a timer over endless controllers.
+- Take the duration of a colour or size that changes in place from `context.motion(...)`. It is zero with reduced motion, and on a page that is hidden, so that nobody sees yesterday's colours when they come back to it.
 - Honour `context.reduceMotion`: keep the state change, drop the travel.
 
 ## Words

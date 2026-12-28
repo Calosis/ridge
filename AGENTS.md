@@ -72,8 +72,8 @@ Ridge writes the coming days into a file on the phone (`lib/core/home_widgets/`)
 
 Both carry copies of Ridge's colours and landscape, and tests notice when a copy is old.
 
-- iPhone: `flutter test test/ios_widgets_test.dart --dart-define=RIDGE_WRITE=true` writes the copies again.
-- Android: `test/gallery/home_widget_scenes_test.dart` says how to draw the skies again.
+- The pictures on both: `test/gallery/home_widget_scenes_test.dart` says how to draw them again.
+- The colours and sky of the iPhone: `flutter test test/ios_widgets_test.dart --dart-define=RIDGE_WRITE=true` writes them again.
 
 ## Accounts and privacy
 
