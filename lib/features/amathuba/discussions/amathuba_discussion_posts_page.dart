@@ -17,12 +17,12 @@ import '../learning_course_components.dart';
 import '../learning_web_button.dart';
 import '../reading/folded_prose.dart';
 import '../reading/lecturer_html.dart';
-import 'discussion_byline.dart';
 import 'discussion_conversation.dart';
 import 'discussion_feed.dart';
 import 'discussion_feed_page.dart';
-import 'discussion_reply.dart';
 import 'discussion_thread.dart';
+import 'thread_row.dart';
+import 'topics_seen.dart';
 
 /// A topic: its threads, with the open one beside them where there is room.
 /// With [thread], only the conversation inside that one.
@@ -56,6 +56,11 @@ class _DiscussionPostsState extends State<AmathubaDiscussionPostsPage> {
   /// Threads opened from here, with whatever was typed in them.
   final conversations = <String, DiscussionFeed>{};
 
+  /// Up to when the student had seen this topic before they opened it now.
+  /// The marks stay as long as the page does.
+  DateTime? since;
+  bool compared = false;
+
   Iterable<DiscussionFeed> get all => [feed, ...conversations.values];
 
   DiscussionFeed _feed(AmathubaDiscussionPost? thread) => DiscussionFeed(
@@ -72,10 +77,42 @@ class _DiscussionPostsState extends State<AmathubaDiscussionPostsPage> {
     feed = _feed(widget.thread);
     unawaited(feed.load(reset: true, preferCached: true));
     feed.addListener(_changed);
+    unawaited(_compare());
   }
+
+  Future<void> _compare() async {
+    final seen = TopicsSeen.instance;
+    await seen.load();
+    if (!mounted) return;
+    if (widget.thread case final thread?) {
+      await seen.open(thread);
+      return;
+    }
+    setState(() {
+      since = seen.since(widget.orgUnitId, widget.topic);
+      compared = true;
+    });
+    _look();
+  }
+
+  /// The newest threads are on the page now.
+  void _look() {
+    if (!compared || feed.busy || feed.thread != null || feed.items.isEmpty) {
+      return;
+    }
+    final newest = feed.items.values
+        .map((post) => post.date)
+        .nonNulls
+        .fold<DateTime?>(null, (a, b) => a == null || b.isAfter(a) ? b : a);
+    unawaited(TopicsSeen.instance.look(widget.orgUnitId, widget.topic, newest));
+  }
+
+  bool _isNew(AmathubaDiscussionPost post) =>
+      TopicsSeen.instance.isNew(post, since);
 
   void _changed() {
     if (!mounted) return;
+    _look();
     assert(
       SchedulerBinding.instance.schedulerPhase !=
           SchedulerPhase.persistentCallbacks,
@@ -97,6 +134,7 @@ class _DiscussionPostsState extends State<AmathubaDiscussionPostsPage> {
       () => _feed(post)..addListener(_changed),
     );
     unawaited(conversation.load(reset: true));
+    if (_isNew(post)) unawaited(TopicsSeen.instance.open(post));
     unawaited(
       RidgeListDetail.open(
         context,
@@ -150,7 +188,7 @@ class _DiscussionPostsState extends State<AmathubaDiscussionPostsPage> {
               builder: (context) => DiscussionFeedPage(
                 feed: feed,
                 courseSeed: widget.courseSeed,
-                slivers: (context, now, canPost, place) =>
+                slivers: (context, now, canPost, place, _) =>
                     _threads(context, now, canPost, place),
               ),
             ),
@@ -179,35 +217,46 @@ class _DiscussionPostsState extends State<AmathubaDiscussionPostsPage> {
     final searchable =
         query.isNotEmpty ||
         (posts.isNotEmpty && (posts.length > 5 || feed.hasMore));
+    final (answer, detail) = _answer(posts, now);
     final gutters = ridgeGutters(context);
     final selected = RidgeListDetail.selected(context);
     Widget padded(double top, Widget child) => SliverPadding(
       padding: gutters.copyWith(top: top),
       sliver: SliverToBoxAdapter(child: child),
     );
+    final waiting = posts.isEmpty && feed.busy;
+    final parts = visible.isEmpty
+        ? const <({bool quiet, List<AmathubaDiscussionPost> threads})>[]
+        : _parts(visible, now);
     return [
       padded(
         RidgeSpace.l,
         _TopicIntro(client: feed.client, topic: topic, now: now),
       ),
-      if (searchable)
-        padded(
-          0,
-          Padding(
-            padding: const EdgeInsets.only(bottom: RidgeSpace.s),
-            child: RidgeSearchField(
-              hint: 'Search these threads',
-              onChanged: (value) => feed.update(() => feed.query = value),
-            ),
-          ),
-        ),
-      if (posts.isEmpty && feed.busy)
-        padded(RidgeSpace.m, const PostsLoading())
-      else if (visible.isEmpty && !feed.busy && feed.error == null)
-        padded(
-          0,
-          posts.isEmpty
+      padded(
+        0,
+        // The threads below come in while the placeholder goes.
+        RidgeArrival(
+          stamp: waiting ? null : (answer, detail, feed.error == null),
+          resize: false,
+          child: waiting
+              ? const Padding(
+                  padding: EdgeInsets.only(top: RidgeSpace.m),
+                  child: PostsLoading(),
+                )
+              : posts.isNotEmpty
+              ? SearchableAnswer(
+                  answer,
+                  detail: detail,
+                  searchHint: 'Search these threads',
+                  query: query,
+                  onSearch: searchable
+                      ? (value) => feed.update(() => feed.query = value)
+                      : null,
+                )
+              : feed.error == null
               ? LearningBlank(
+                  place: canPost ? LearningPlace.talk : LearningPlace.closed,
                   title: 'No threads yet',
                   message: topic.mustPost
                       ? 'Threads may stay hidden until you post one yourself.'
@@ -222,38 +271,100 @@ class _DiscussionPostsState extends State<AmathubaDiscussionPostsPage> {
                     ),
                   ],
                 )
-              : LearningBlank(
-                  icon: PhosphorIconsRegular.magnifyingGlass,
-                  title: 'No matching threads',
-                  message: feed.hasMore
-                      ? 'Load older threads or change your search.'
-                      : 'Try a different subject, name or keyword.',
-                ),
-        )
-      else if (visible.isNotEmpty)
+              : const SizedBox(width: double.infinity),
+        ),
+      ),
+      if (posts.isNotEmpty && visible.isEmpty && !feed.busy)
+        padded(
+          0,
+          RidgeEntrance(
+            child: LearningBlank(
+              place: LearningPlace.search,
+              title: 'No matching threads',
+              message: feed.hasMore
+                  ? 'Load older threads or change your search.'
+                  : 'Try a different subject, name or keyword.',
+            ),
+          ),
+        ),
+      for (final part in parts) ...[
+        if (part.quiet)
+          SliverArrival(
+            key: const ValueKey('earlier'),
+            sliver: padded(0, const RidgeSection('Earlier')),
+          ),
         SliverPadding(
+          key: ValueKey(part.quiet),
           padding: gutters,
           sliver: RidgeSliverGroup(
-            inset: RidgeSpace.l,
-            itemCount: visible.length,
+            inset: ThreadRow.inset,
+            itemCount: part.threads.length,
+            findChildIndex: (key) {
+              final index = part.threads.indexWhere(
+                (post) => key == ValueKey(post.id),
+              );
+              return index < 0 ? null : index;
+            },
             itemBuilder: (context, index) {
-              final post = visible[index];
-              final row = _ThreadRow(
+              final post = part.threads[index];
+              final row = ThreadRow(
                 post: post,
-                feed: feed,
+                client: feed.client,
                 now: now,
+                isNew: _isNew(post),
+                quiet: part.quiet,
                 selected: selected == post.id,
                 drafted: conversations[post.id]?.drafted ?? false,
                 onTap: () => _open(context, post),
               );
-              // The group brings its rows in. Only one that was just sent
-              // needs an entrance of its own.
-              return post.id == feed.lastSent
-                  ? place(post, index, row)
-                  : KeyedSubtree(key: ValueKey(post.id), child: row);
+              // The page looks for the one that was just sent.
+              return place(
+                post,
+                index,
+                post.id == feed.lastSent ? place(post, null, row) : row,
+              );
             },
           ),
         ),
+      ],
+    ];
+  }
+
+  /// What is new to the student, or else how much was said this week.
+  (String, String?) _answer(List<AmathubaDiscussionPost> posts, DateTime now) {
+    final week = posts.where((post) => isThisWeek(post, now)).length;
+    final fresh = posts.where(_isNew).length;
+    final thisWeek = threadsThisWeek(
+      week,
+      open: feed.hasMore && week == posts.length,
+    );
+    return fresh == 0
+        ? (thisWeek, null)
+        : (newThreads(fresh), 'Since you last looked here · $thisWeek');
+  }
+
+  /// This week first, and what is older a step back. Without both there is
+  /// nothing to tell apart.
+  List<({bool quiet, List<AmathubaDiscussionPost> threads})> _parts(
+    List<AmathubaDiscussionPost> threads,
+    DateTime now,
+  ) {
+    bool recent(AmathubaDiscussionPost post) =>
+        post.id == feed.lastSent || isThisWeek(post, now);
+    if (feed.query.trim().isNotEmpty ||
+        threads.every(recent) ||
+        !threads.any(recent)) {
+      return [(quiet: false, threads: threads)];
+    }
+    return [
+      (quiet: false, threads: threads.where(recent).toList()),
+      (
+        quiet: true,
+        threads: [
+          for (final post in threads)
+            if (!recent(post)) post,
+        ],
+      ),
     ];
   }
 }
@@ -305,90 +416,6 @@ class _TopicIntro extends StatelessWidget {
             for (final fact in facts)
               ActivityFact(fact, icon: PhosphorIconsFill.info),
             if (described) FoldedProse(topic.description, client: client),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-/// A thread in its topic: who started it and when, then what it is about.
-class _ThreadRow extends StatelessWidget {
-  const _ThreadRow({
-    required this.post,
-    required this.feed,
-    required this.now,
-    required this.selected,
-    required this.drafted,
-    required this.onTap,
-  });
-
-  final AmathubaDiscussionPost post;
-  final DiscussionFeed feed;
-  final DateTime now;
-  final bool selected;
-
-  /// The student has started a reply in it and not posted it.
-  final bool drafted;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final preview = post.deleted ? '' : discussionPreview(post.message);
-    return SelectableRow(
-      selected: selected,
-      onTap: onTap,
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(RidgeSpace.l, 14, RidgeSpace.l, 15),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            DiscussionByline(
-              post: post,
-              client: feed.client,
-              detail: postAge(post.date, now),
-            ),
-            Padding(
-              padding: const EdgeInsets.only(left: 54, top: 6),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  if (!post.deleted)
-                    Text(
-                      post.subject,
-                      maxLines: 3,
-                      overflow: TextOverflow.ellipsis,
-                      style: context.type.lead,
-                    ),
-                  if (preview.isNotEmpty)
-                    Padding(
-                      padding: const EdgeInsets.only(top: 2),
-                      child: Text(
-                        preview,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: context.type.meta,
-                      ),
-                    ),
-                  if (post.approval || drafted)
-                    Padding(
-                      padding: const EdgeInsets.only(top: RidgeSpace.s),
-                      child: Wrap(
-                        spacing: RidgeSpace.s,
-                        runSpacing: RidgeSpace.xs,
-                        children: [
-                          if (post.approval) const AwaitingApproval(),
-                          if (drafted)
-                            const RidgeTag(
-                              'Your reply isn’t posted yet',
-                              icon: PhosphorIconsBold.pencilSimple,
-                            ),
-                        ],
-                      ),
-                    ),
-                ],
-              ),
-            ),
           ],
         ),
       ),

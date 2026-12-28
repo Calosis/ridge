@@ -1,3 +1,4 @@
+import '../transport/reach.dart';
 import '../transport/request_log.dart';
 
 /// How long one request to Amathuba took, for a build that looks for what is
@@ -29,13 +30,21 @@ class RequestTime {
   /// there was no way through.
   void began() => _began = _clock.elapsedMilliseconds;
 
-  void ended(int status, int bytes) => _say(
-    '$status, began after ${_began}ms, ended after '
-    '${_clock.elapsedMilliseconds}ms, $bytes bytes',
-  );
+  void ended(int status, int bytes) {
+    Reach.instance.answered(_host, status);
+    _say(
+      '$status, began after ${_began}ms, ended after '
+      '${_clock.elapsedMilliseconds}ms, $bytes bytes',
+    );
+  }
 
-  void failed(Object error) =>
-      _say('${error.runtimeType} after ${_clock.elapsedMilliseconds}ms');
+  void failed(Object error) {
+    Reach.instance.failed(_host, error);
+    _say('${error.runtimeType} after ${_clock.elapsedMilliseconds}ms');
+  }
+
+  /// One name for all of Amathuba's hosts.
+  static const _host = 'amathuba.uct.ac.za';
 
   void _say(String what) =>
       logAnswer('request $feed', '$what, attempt $_attempts');

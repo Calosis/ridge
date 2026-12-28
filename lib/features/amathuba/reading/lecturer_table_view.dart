@@ -28,7 +28,7 @@ class LecturerTableView extends StatelessWidget {
   /// Sets a cell that holds more than words.
   final Widget Function(String html, TextStyle style) rich;
 
-  static const _gap = 14.0;
+  static const _gap = 14.0, _wideGap = 36.0;
 
   @override
   Widget build(BuildContext context) {
@@ -42,6 +42,12 @@ class LecturerTableView extends StatelessWidget {
             : _columns(
                 context,
                 columns,
+                // Short columns with room to spare stand further apart.
+                gap: columns.length < 2
+                    ? 0
+                    : ((width - columns.fold(0, (sum, x) => sum + x)) /
+                              (columns.length - 1))
+                          .clamp(_gap, _wideGap),
                 // A name and its value stand at either end of the line.
                 apart: table.pairs && columns.last < width * .4,
               );
@@ -124,6 +130,7 @@ class LecturerTableView extends StatelessWidget {
   Widget _columns(
     BuildContext context,
     List<double> widths, {
+    required double gap,
     required bool apart,
   }) {
     final c = context.rc;
@@ -139,7 +146,7 @@ class LecturerTableView extends StatelessWidget {
             children: [
               for (final (x, name) in table.header.indexed)
                 SizedBox(
-                  width: widths[x] + (x == last ? 0 : _gap),
+                  width: widths[x] + (x == last ? 0 : gap),
                   child: Text(name, style: _headStyle(context)),
                 ),
             ],
@@ -179,7 +186,7 @@ class LecturerTableView extends StatelessWidget {
                           )
                   else
                     Container(
-                      width: widths[x] + (x == last ? 0 : _gap),
+                      width: widths[x] + (x == last ? 0 : gap),
                       decoration: _wash(context, cell),
                       // What a merged cell says is written once.
                       child: cell.repeats ? null : _cell(context, cell, body),

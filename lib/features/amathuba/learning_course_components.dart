@@ -84,7 +84,7 @@ bool fitsTwoColumns(BuildContext context) =>
     2 * MediaQuery.textScalerOf(context).scale(300) + RidgeSpace.xl;
 
 /// Rows with a leading glyph that have not arrived yet.
-class RowsSkeleton extends StatelessWidget {
+class RowsSkeleton extends StatelessWidget implements RidgeStandIn {
   const RowsSkeleton({super.key, this.count = 3});
 
   final int count;
@@ -101,8 +101,8 @@ class RowsSkeleton extends StatelessWidget {
               child: Row(
                 children: [
                   const SkeletonBlock(
-                    width: 44,
-                    height: 44,
+                    width: 52,
+                    height: 52,
                     radius: RidgeRadius.tile,
                   ),
                   const SizedBox(width: 14),

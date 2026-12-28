@@ -5,11 +5,13 @@ import 'package:phosphor_icons/phosphor_icons.dart';
 
 import '../../../api/amathuba/amathuba_client.dart';
 import '../../../api/amathuba/course_tools_api.dart';
+import '../../../core/campus_clock.dart';
 import '../../../data/documents/ridge_document.dart';
 import '../../../data/mail/mail_download.dart';
 import '../../../theme/ridge_theme.dart';
 import '../../../ui/campus_landscape.dart';
 import '../../../ui/ridge_components.dart';
+import '../files_saved.dart';
 import '../reading/open_course_file.dart';
 
 /// "PDF · 1.2 MB". Leaves out what Amathuba did not say.
@@ -52,18 +54,41 @@ String? _extension(String name) =>
   'jpg' ||
   'jpeg' ||
   'gif' ||
+  'webp' ||
   'heic' => (PhosphorIconsDuotone.fileImage, RidgeHue.kelp),
   'java' ||
   'py' ||
   'c' ||
+  'h' ||
   'cpp' ||
+  'cs' ||
   'js' ||
+  'ts' ||
+  'm' ||
   'r' ||
   'sql' ||
+  'json' ||
   'ipynb' ||
   'html' => (PhosphorIconsDuotone.fileCode, RidgeHue.erica),
-  _ => (PhosphorIconsDuotone.fileText, RidgeHue.atlantic),
+  'mp4' ||
+  'mov' ||
+  'm4v' ||
+  'mkv' ||
+  'webm' ||
+  'avi' => (PhosphorIconsDuotone.playCircle, RidgeHue.disa),
+  'mp3' || 'm4a' || 'wav' => (PhosphorIconsDuotone.playCircle, RidgeHue.erica),
+  'txt' || 'md' => (PhosphorIconsDuotone.fileText, RidgeHue.atlantic),
+  _ => (PhosphorIconsDuotone.file, RidgeHue.kelp),
 };
+
+/// "Saved today", "Saved 12 Oct". Nobody knows whether it is still there.
+String _savedWords(DateTime day, DateTime now) {
+  final today =
+      (day.year, day.month, day.day) == (now.year, now.month, now.day);
+  if (today) return 'Saved today';
+  final month = campusMonths[day.month - 1].substring(0, 3);
+  return 'Saved ${day.day} $month${day.year == now.year ? '' : ' ${day.year}'}';
+}
 
 enum _Download { idle, busy, saved, failed }
 
@@ -76,11 +101,13 @@ class LearningFileRow extends StatefulWidget {
     required this.file,
     required this.client,
     required this.path,
+    this.shelf = FileShelf.assignments,
   });
 
   final LearningFile file;
   final AmathubaClient client;
   final Future<String> Function() path;
+  final FileShelf shelf;
 
   @override
   State<LearningFileRow> createState() => _LearningFileRowState();
@@ -90,15 +117,35 @@ class _LearningFileRowState extends State<LearningFileRow> {
   _Download state = _Download.idle;
   String? message;
 
+  /// On campus, when this row was last drawn.
+  late DateTime _now;
+
+  @override
+  void initState() {
+    super.initState();
+    FilesSaved.instance.load();
+  }
+
+  void _remember(String? student) => unawaited(
+    FilesSaved.instance.add(
+      widget.shelf,
+      widget.file.id,
+      _now,
+      student: student,
+    ),
+  );
+
   bool get opens => RidgeDocument.canShow(widget.file.name);
 
   void open() {
     final LearningFileRow(:file, :client, :path) = widget;
+    final student = FilesSaved.instance.student;
     unawaited(
       openCourseFile(
         context,
         client: client,
         title: file.name,
+        onSaved: () => _remember(student),
         load: () async {
           final it = await client.downloadLearningFile(await path());
           return RidgeDocument(
@@ -118,6 +165,7 @@ class _LearningFileRowState extends State<LearningFileRow> {
       state = _Download.busy;
       message = null;
     });
+    final student = FilesSaved.instance.student;
     var next = _Download.idle;
     String? note;
     try {
@@ -132,6 +180,7 @@ class _LearningFileRowState extends State<LearningFileRow> {
       );
       next = saved ? _Download.saved : _Download.idle;
       note = saved ? 'Saved' : 'Download cancelled';
+      if (saved) _remember(student);
     } catch (error) {
       next = _Download.failed;
       note =
@@ -147,9 +196,21 @@ class _LearningFileRowState extends State<LearningFileRow> {
 
   @override
   Widget build(BuildContext context) {
+    _now = ClockScope.now(context);
+    return ListenableBuilder(
+      listenable: FilesSaved.instance,
+      builder: (context, _) =>
+          _row(context, FilesSaved.instance.day(widget.shelf, widget.file.id)),
+    );
+  }
+
+  Widget _row(BuildContext context, DateTime? day) {
     final c = context.rc;
     final (icon, hue) = learningFileLook(widget.file.name);
-    final facts = learningFileFacts(widget.file);
+    final facts = [
+      learningFileFacts(widget.file),
+      if (day != null && state != _Download.busy) _savedWords(day, _now),
+    ].join(' · ');
     return MergeSemantics(
       child: Semantics(
         liveRegion: message != null,
@@ -158,6 +219,7 @@ class _LearningFileRowState extends State<LearningFileRow> {
           subtitle: switch (state) {
             _Download.busy => 'Downloading · $facts',
             _Download.failed => message,
+            _Download.saved when day != null => facts,
             _ => message == null ? facts : '$message · $facts',
           },
           subtitleLines: 5,

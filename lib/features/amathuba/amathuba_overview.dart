@@ -1,12 +1,10 @@
 import 'package:material_ui/material_ui.dart';
-import 'package:phosphor_icons/phosphor_icons.dart';
 
 import '../../api/amathuba/amathuba_client.dart';
 import '../../app/campus_store.dart';
 import '../../api/amathuba/learning_api.dart';
 import '../../core/campus_clock.dart';
 import '../../data/amathuba/amathuba_overview.dart';
-import '../../data/portal/student_models.dart';
 import '../../theme/ridge_theme.dart';
 import '../../ui/ridge_components.dart';
 import '../../ui/ridge_skeleton.dart';
@@ -15,15 +13,15 @@ import 'amathuba_updates_page.dart';
 import 'courses/amathuba_course_page.dart';
 import 'courses/amathuba_courses_page.dart';
 import 'learning_content.dart';
-import 'amathuba_marks_page.dart';
 import 'course_labels.dart';
 import 'course_pins.dart';
 import 'courses/course_cover.dart';
 import 'learning_blank.dart';
 import 'learning_course_components.dart';
 import 'learning_snapshot.dart';
+import 'news/overview_doors.dart';
+import 'news/overview_news.dart';
 import 'open_activity.dart';
-import 'update_row.dart';
 import 'updates_seen.dart';
 
 /// Opens [page]. With [from], it grows out of the cover with that tag.
@@ -61,8 +59,8 @@ class AmathubaOverview extends StatelessWidget {
         _troubles(),
         _due(),
         _Shelf(overview: this),
-        _News(overview: this),
-        _Elsewhere(overview: this),
+        _news(),
+        _elsewhere(),
       ];
     }
     return [
@@ -71,13 +69,10 @@ class AmathubaOverview extends StatelessWidget {
         flow: true,
         maxColumns: 2,
         gap: RidgeSpace.xl,
-        children: [
-          _due(),
-          _News(overview: this, first: true),
-        ],
+        children: [_due(), _news(first: true)],
       ),
       _Shelf(overview: this, grid: true),
-      _Elsewhere(overview: this, columns: true),
+      _elsewhere(),
       const SizedBox.shrink(),
     ];
   }
@@ -89,17 +84,21 @@ class AmathubaOverview extends StatelessWidget {
       controller.work.trouble != null &&
       controller.updates.trouble != null;
 
-  Widget _troubles() {
-    if (!_offline) return const SizedBox.shrink();
-    final retry = controller.refreshing ? null : controller.refresh;
-    return ReadableWidth(
-      child: LearningBlank.failed(
-        learningError(controller.courses.trouble!),
-        title: 'Couldn’t load Amathuba',
-        onRetry: retry,
-      ),
-    );
-  }
+  /// The page has its sign-in at the same place, and fades from one to the
+  /// other.
+  Widget _troubles() => RidgeArrival(
+    stamp: _offline ? 'failed' : 'fine',
+    child: !_offline
+        ? const SizedBox(width: double.infinity)
+        : ReadableWidth(
+            child: LearningBlank.failed(
+              learningError(controller.courses.trouble!),
+              title: 'Couldn’t load Amathuba',
+              trouble: controller.courses.trouble,
+              onRetry: controller.refreshing ? null : controller.refresh,
+            ),
+          ),
+  );
 
   Widget _due() {
     final work = controller.work;
@@ -122,6 +121,26 @@ class AmathubaOverview extends StatelessWidget {
       onWork: openWork,
     );
   }
+
+  Widget _news({bool first = false}) {
+    final section = controller.updates;
+    if (_offline && section.value == null) return const SizedBox.shrink();
+    return OverviewNews(
+      controller: controller,
+      first: first,
+      gradeOf: gradeOf,
+      onOpen: openUpdate,
+      onAll: openUpdates,
+      note: section.missing && !_offline
+          ? _SectionNote(
+              section: section,
+              retry: controller.refreshing ? null : controller.refresh,
+            )
+          : null,
+    );
+  }
+
+  Widget _elsewhere() => OverviewDoors(overview: this);
 
   /// Work that is only remembered knows the code of its course, and no more.
   AmathubaCourse? _courseOf(AmathubaActivity item) => item.courseId.isEmpty
@@ -176,8 +195,13 @@ class AmathubaOverview extends StatelessWidget {
     }
   }
 
-  void openUpdates([String? courseId]) =>
-      open(AmathubaUpdatesPage(courseId: courseId, client: controller.client));
+  void openUpdates([String? courseId]) => open(
+    AmathubaUpdatesPage(
+      courseId: courseId,
+      client: controller.client,
+      gradeOf: gradeOf,
+    ),
+  );
 
   AmathubaGrade? gradeOf(AmathubaUpdate update) => update.gradeId == null
       ? null
@@ -217,8 +241,8 @@ class _Shelf extends StatelessWidget {
     }
 
     final width =
-        96 +
-        MediaQuery.textScalerOf(context).clamp(maxScaleFactor: 1.6).scale(64);
+        104 +
+        MediaQuery.textScalerOf(context).clamp(maxScaleFactor: 1.6).scale(66);
     final height = courseCoverHeight(context);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -233,258 +257,79 @@ class _Shelf extends StatelessWidget {
             section: section,
             retry: controller.refreshing ? null : controller.refresh,
           ),
-        if (section.value?.isEmpty ?? false)
-          const LearningBlank(
-            title: 'No courses yet',
-            message: 'Your courses show up here when they open on Amathuba.',
-            icon: PhosphorIconsDuotone.books,
-          )
-        else if (section.value case final all? when grid)
-          ListenableBuilder(
-            listenable: CoursePins.instance,
-            builder: (context, _) => CourseGrid(
-              children: [
-                for (final course in CoursePins.instance.shelf(
-                  controller.currentCourses,
-                  all,
-                ))
-                  _cover(course),
-              ],
-            ),
-          )
-        else if (section.value case final all?)
-          RidgeBleed(
-            child: SizedBox(
-              height: height,
-              child: ListenableBuilder(
-                listenable: CoursePins.instance,
-                builder: (context, _) {
-                  final courses = CoursePins.instance.shelf(
-                    controller.currentCourses,
-                    all,
-                  );
-                  return ListView.separated(
-                    scrollDirection: Axis.horizontal,
-                    physics: const BouncingScrollPhysics(),
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: RidgeSpace.gutter,
-                    ),
-                    itemCount: courses.length,
-                    separatorBuilder: (_, _) =>
-                        const SizedBox(width: RidgeSpace.m),
-                    itemBuilder: (context, index) => SizedBox(
-                      key: ValueKey(courses[index].id),
-                      width: width,
-                      child: _cover(courses[index]),
-                    ),
-                  );
-                },
+        // Pinning one moves it to the front.
+        ListenableBuilder(
+          listenable: CoursePins.instance,
+          builder: (context, _) {
+            final courses = switch (section.value) {
+              final all? => CoursePins.instance.shelf(
+                controller.currentCourses,
+                all,
               ),
-            ),
-          )
-        else if (section.loading)
-          RidgeBleed(
-            child: RidgeSkeleton(
-              child: SingleChildScrollView(
-                scrollDirection: Axis.horizontal,
-                physics: const NeverScrollableScrollPhysics(),
-                padding: const EdgeInsets.symmetric(
-                  horizontal: RidgeSpace.gutter,
+              null => null,
+            };
+            return RidgeArrival(
+              stamp: courses?.map((course) => course.id).join(' '),
+              child: switch (courses) {
+                null when section.loading => _waiting(width, height),
+                null => const SizedBox(width: double.infinity),
+                [] when section.value!.isEmpty => const LearningBlank(
+                  title: 'No courses yet',
+                  message:
+                      'Your courses show up here when they open on Amathuba.',
+                  place: LearningPlace.courses,
                 ),
-                child: Row(
-                  spacing: RidgeSpace.m,
-                  children: [
-                    for (var i = 0; i < 4; i++)
-                      SkeletonBlock(
-                        width: width,
-                        height: height,
-                        radius: RidgeRadius.card,
-                      ),
-                  ],
+                _ when grid => CourseGrid(
+                  children: [for (final course in courses) _cover(course)],
                 ),
-              ),
-            ),
-          ),
+                _ => _row(courses, width, height),
+              },
+            );
+          },
+        ),
       ],
     );
   }
-}
 
-/// Announcements, course activity and released marks in one feed.
-class _News extends StatelessWidget {
-  const _News({required this.overview, this.first = false});
-
-  static const _shown = 4;
-
-  final AmathubaOverview overview;
-
-  /// At the top of its column.
-  final bool first;
-
-  @override
-  Widget build(BuildContext context) {
-    final controller = overview.controller;
-    final section = controller.updates;
-    if (overview._offline && section.value == null) {
-      return const SizedBox.shrink();
-    }
-
-    return ListenableBuilder(
-      listenable: UpdatesSeen.instance,
-      builder: (context, _) {
-        final seen = UpdatesSeen.instance;
-        final items = distinctUpdates(section.value ?? const []);
-        final fresh = items.where(seen.isNew).length;
-        final now = uctTime(controller.now());
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            RidgeSection(
-              fresh == 0 ? 'What’s new' : '$fresh new',
-              first: first,
-              action: items.isEmpty ? null : 'All updates',
-              onAction: overview.openUpdates,
+  Widget _row(List<AmathubaCourse> courses, double width, double height) =>
+      RidgeBleed(
+        child: SizedBox(
+          height: height,
+          child: ListView.separated(
+            scrollDirection: Axis.horizontal,
+            physics: const BouncingScrollPhysics(),
+            padding: const EdgeInsets.symmetric(horizontal: RidgeSpace.gutter),
+            itemCount: courses.length,
+            separatorBuilder: (_, _) => const SizedBox(width: RidgeSpace.m),
+            itemBuilder: (context, index) => SizedBox(
+              key: ValueKey(courses[index].id),
+              width: width,
+              child: _cover(courses[index]),
             ),
-            if (section.missing && !overview._offline)
-              _SectionNote(
-                section: section,
-                retry: controller.refreshing ? null : controller.refresh,
+          ),
+        ),
+      );
+
+  Widget _waiting(double width, double height) => RidgeBleed(
+    child: RidgeSkeleton(
+      child: SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        physics: const NeverScrollableScrollPhysics(),
+        padding: const EdgeInsets.symmetric(horizontal: RidgeSpace.gutter),
+        child: Row(
+          spacing: RidgeSpace.m,
+          children: [
+            for (var i = 0; i < 4; i++)
+              SkeletonBlock(
+                width: width,
+                height: height,
+                radius: RidgeRadius.card,
               ),
-            if (section.value != null && items.isEmpty)
-              const RidgeGroup(
-                children: [
-                  RidgeRow(
-                    icon: PhosphorIconsDuotone.megaphoneSimple,
-                    title: 'No news yet',
-                    subtitle: 'Announcements and new marks show up here.',
-                    subtitleLines: 4,
-                  ),
-                ],
-              )
-            else if (items.isNotEmpty)
-              RidgeGroup(
-                inset: updateRowInset,
-                children: [
-                  for (final update in items.take(_shown))
-                    UpdateRow(
-                      key: ValueKey(update.id),
-                      update: update,
-                      now: now,
-                      grade: overview.gradeOf(update),
-                      isNew: seen.isNew(update),
-                      onTap: () => overview.openUpdate(update),
-                    ),
-                ],
-              )
-            else if (section.loading)
-              const RowsSkeleton(),
           ],
-        );
-      },
-    );
-  }
-}
-
-/// One row for everything that lives inside a course, with what is known.
-class _Elsewhere extends StatelessWidget {
-  const _Elsewhere({required this.overview, this.columns = false});
-
-  final AmathubaOverview overview;
-  final bool columns;
-
-  @override
-  Widget build(BuildContext context) {
-    final c = context.rc;
-    final controller = overview.controller;
-    if (controller.courses.value?.isEmpty ?? true) {
-      return const SizedBox.shrink();
-    }
-
-    // Side by side, the three cards stay the same height.
-    final lines = columns ? 1 : 2;
-    final rows = [
-      RidgeRow(
-        icon: PhosphorIconsDuotone.chartBar,
-        color: c.erica,
-        title: 'Marks',
-        subtitle: _marks(controller),
-        subtitleLines: lines,
-        onTap: () => overview.open(
-          AmathubaMarksPage(overview: controller, store: overview.store),
         ),
       ),
-      RidgeRow(
-        icon: PhosphorIconsDuotone.chatsCircle,
-        color: c.atlantic,
-        title: 'Discussions',
-        subtitle: _discussions(controller),
-        subtitleLines: lines,
-        onTap: () => overview.openCourses(1),
-      ),
-      RidgeRow(
-        icon: PhosphorIconsDuotone.usersThree,
-        color: c.fynbos,
-        title: 'Groups',
-        subtitle: _groups(controller),
-        subtitleLines: lines,
-        onTap: () => overview.openCourses(2),
-      ),
-    ];
-    return Padding(
-      padding: const EdgeInsets.only(top: RidgeSpace.xxl),
-      child: columns
-          ? RidgeColumns(
-              minWidth: 240,
-              children: [
-                for (final row in rows) RidgeGroup(children: [row]),
-              ],
-            )
-          : RidgeGroup(children: rows),
-    );
-  }
-
-  String _marks(AmathubaOverviewController controller) {
-    final latest = controller.releasedMarks.firstOrNull?.grade.value;
-    return latest == null
-        ? 'Released marks and lecturer feedback'
-        : 'Latest: ${latest.value} for ${latest.name}';
-  }
-
-  String _discussions(AmathubaOverviewController controller) {
-    final busy = controller.currentCourses
-        .where((course) => (course.discussionUpdates ?? 0) > 0)
-        .toList();
-    if (busy.isNotEmpty) {
-      final count = busy.fold(0, (sum, c) => sum + c.discussionUpdates!);
-      final names = busy.take(3).map(_short).join(', ');
-      return '$count new in $names${busy.length > 3 ? ' and more' : ''}';
-    }
-    final course = controller.focusedCourse;
-    final forums = controller.forums.value;
-    if (course == null || forums == null || forums.isEmpty) {
-      return 'Forums in your courses';
-    }
-    final others = forums.length - 1;
-    return '${forums.first.name}'
-        '${others == 0 ? '' : ' and $others more'} in ${_short(course)}';
-  }
-
-  String _groups(AmathubaOverviewController controller) {
-    final course = controller.focusedCourse;
-    final groups = controller.groups.value;
-    if (course == null || groups == null) return 'Your groups in each course';
-    if (groups.mine.isNotEmpty) {
-      return '${groups.mine.take(2).map((g) => g.name).join(', ')} in ${_short(course)}';
-    }
-    return groups.available.isEmpty
-        ? 'Your groups in each course'
-        : '${groups.available.length} open to join in ${_short(course)}';
-  }
-
-  String _short(AmathubaCourse course) {
-    final code = learningCourseCode(course);
-    return code.isEmpty ? learningCourseTitle(course) : code;
-  }
+    ),
+  );
 }
 
 class _SectionNote extends StatelessWidget {
@@ -499,6 +344,7 @@ class _SectionNote extends StatelessWidget {
     child: ReadableWidth(
       child: RidgeNote(
         learningError(section.trouble!),
+        posted: RidgePosted(section.trouble!, who: 'Amathuba'),
         action: 'Try again',
         onAction: retry,
       ),

@@ -10,6 +10,7 @@ import '../../../app/campus_store.dart';
 import '../../../api/amathuba/learning_api.dart';
 import '../../../core/campus_clock.dart';
 import '../../../theme/ridge_theme.dart';
+import '../../../ui/landscape/subjects/subject_piece.dart';
 import '../../../ui/ridge_components.dart';
 import '../../../ui/ridge_select.dart';
 import '../../../ui/ridge_skeleton.dart';
@@ -206,7 +207,7 @@ class _CoursesState extends State<AmathubaCoursesPage> {
               : filter == _all
               ? 'Try another name or code.'
               : 'Try another name or code, or show all years.',
-          icon: PhosphorIconsDuotone.books,
+          place: courses.isEmpty ? LearningPlace.courses : LearningPlace.search,
           action: filter == _all ? null : 'Show all years',
           onAction: () => setFilter(_all),
         ),
@@ -265,7 +266,7 @@ class _CoursesState extends State<AmathubaCoursesPage> {
 }
 
 /// Where the hairline between course rows starts.
-const _rowInset = 74.0;
+const _rowInset = 76.0;
 
 class _CourseRow extends StatelessWidget {
   const _CourseRow({super.key, required this.course, required this.onOpen});
@@ -281,16 +282,7 @@ class _CourseRow extends StatelessWidget {
       leading: ZoomSource(
         tag: ('courses', course.id),
         borderRadius: RidgeRadius.tile,
-        child: SizedBox.square(
-          dimension: 44,
-          child: RidgeCover(
-            paint: coursePaintOf(context, course),
-            seed: courseSeed(course),
-            radius: RidgeRadius.tile,
-            padding: EdgeInsets.zero,
-            child: const SizedBox.expand(),
-          ),
-        ),
+        child: SubjectPiece(courseSeed(course), size: 46),
       ),
       title: learningCourseTitle(course),
       subtitle: [
@@ -307,7 +299,7 @@ class _CourseRow extends StatelessWidget {
   }
 }
 
-class _CoursesSkeleton extends StatelessWidget {
+class _CoursesSkeleton extends StatelessWidget implements RidgeStandIn {
   const _CoursesSkeleton();
 
   @override

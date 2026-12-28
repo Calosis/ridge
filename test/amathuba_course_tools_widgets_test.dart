@@ -1,4 +1,8 @@
+import 'dart:async';
 import 'dart:convert';
+import 'dart:math' as math;
+
+import 'package:flutter/rendering.dart';
 
 import 'package:ridge/api/amathuba/amathuba_client.dart';
 import 'package:ridge/api/amathuba/course_tools_api.dart';
@@ -10,7 +14,10 @@ import 'package:ridge/features/amathuba/assignments/amathuba_assignments_pane.da
 import 'package:ridge/features/amathuba/discussions/amathuba_discussion_posts_page.dart';
 import 'package:ridge/features/amathuba/amathuba_updates_page.dart';
 import 'package:ridge/features/amathuba/courses/amathuba_course_page.dart';
+import 'package:ridge/features/amathuba/learning_blank.dart';
+import 'package:ridge/features/amathuba/marks/mark_row.dart';
 import 'package:ridge/theme/ridge_theme.dart';
+import 'package:ridge/ui/landscape/subjects/course_scene.dart';
 import 'package:ridge/ui/ridge_navigation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -132,12 +139,13 @@ void main() {
         // Campus time, the day before it is due.
         now: DateTime.utc(2026, 11, 14, 12),
       );
-      expect(find.text('Handed in'), findsOneWidget);
-      expect(find.text('Today, 11:00'), findsOneWidget);
-      expect(find.text('Tomorrow, 14:00'), findsOneWidget);
-      expect(find.text('Sunday 15 November, 14:00'), findsOneWidget);
+      expect(find.text('Marked'), findsOneWidget);
+      expect(find.text('Handed in today, 11:00'), findsOneWidget);
+      expect(find.text('Amathuba has 1 file'), findsOneWidget);
       expect(find.text('Opened'), findsOneWidget);
       expect(find.text('1 Nov, 10:00'), findsOneWidget);
+      expect(find.text('Due'), findsOneWidget);
+      expect(find.text('15 Nov, 14:00'), findsOneWidget);
       expect(find.text('Closes'), findsOneWidget);
       expect(find.text('20 Nov, 17:00'), findsOneWidget);
       expect(find.text('report.pdf'), findsOneWidget);
@@ -310,7 +318,7 @@ void main() {
     );
     expect(find.text('Due, and closes'), findsOneWidget);
     expect(find.text('Closes'), findsNothing);
-    expect(find.text('Sunday, 14:00'), findsOneWidget);
+    expect(find.text('Due Sunday,\n14:00'), findsOneWidget);
     expect(find.text('No submission on Amathuba'), findsNothing);
     expect(find.text('Ridge couldn’t check your submission'), findsOneWidget);
     expect(find.text('Try again'), findsOneWidget);
@@ -428,13 +436,15 @@ void main() {
           initialTab: 3,
         ),
       );
-      expect(find.text('Average'), findsOneWidget);
       expect(find.text('78.3%'), findsOneWidget);
-      expect(find.text('2 of 4 marks, all counted equally'), findsOneWidget);
+      expect(find.text('average of 2 of your 4 marks'), findsOneWidget);
+      await tester.ensureVisible(find.text('With feedback'));
+      await settle(tester);
       await tester.tap(find.text('With feedback'));
       await settle(tester);
-      expect(find.text('Quiz'), findsOneWidget);
-      expect(find.text('Project'), findsNothing);
+      // In the list. The picture above it names its mountains as well.
+      expect(find.widgetWithText(MarkRow, 'Quiz'), findsOneWidget);
+      expect(find.widgetWithText(MarkRow, 'Project'), findsNothing);
       expect(find.text('78.3%'), findsOneWidget);
       final dock = find.byType(RidgeDock);
       expect(
@@ -462,7 +472,7 @@ void main() {
       await tester.tap(find.descendant(of: dock, matching: find.text('Marks')));
       await settle(tester);
       expect(find.text('78.3%'), findsOneWidget);
-      expect(find.text('Project'), findsNothing);
+      expect(find.widgetWithText(MarkRow, 'Project'), findsNothing);
       expect(tester.takeException(), isNull);
     },
   );
@@ -533,6 +543,163 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+  testWidgets('checked work settles without a jump', (tester) async {
+    final checks = Completer<void>();
+    final api = await widgetClient(tester, (request) async {
+      if (!request.url.path.contains('/submissions/')) {
+        return learningResponse([
+          for (var i = 0; i < 4; i++)
+            {
+              'Id': i,
+              'Name': 'Practical $i',
+              'DueDate': '2026-11-0${i + 1}T10:00:00Z',
+            },
+        ]);
+      }
+      await checks.future;
+      return http.Response('', 403);
+    });
+    await show(
+      tester,
+      AmathubaAssignmentsPane(orgUnitId: orgUnit(123), client: api),
+      now: DateTime.utc(2026, 11, 20, 10),
+    );
+    expect(find.text('Checking what you have handed in'), findsOneWidget);
+    expect(find.text('Checking submission'), findsNWidgets(4));
+
+    final last = find.text('Practical 0');
+    final before = tester.getTopLeft(last).dy;
+    checks.complete();
+    var at = before, step = 0.0, frames = 0;
+    for (var i = 0; i < 120; i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 1)),
+      );
+      await tester.pump(const Duration(milliseconds: 8));
+      final now = tester.getTopLeft(last).dy;
+      step = math.max(step, (now - at).abs());
+      if (now != at) frames++;
+      at = now;
+    }
+    expect(find.text('Nothing to hand in'), findsOneWidget);
+    expect(find.text('Checking submission'), findsNothing);
+    // Four lines have gone above it, a little with every frame.
+    expect(before - at, greaterThan(50));
+    expect(step, lessThan((before - at) / 5));
+    expect(frames, greaterThan(12));
+  });
+  for (final reduced in [false, true]) {
+    testWidgets(
+      'the header stays folded in the next section${reduced ? ', with less motion' : ''}',
+      (tester) async {
+        final api = await widgetClient(
+          tester,
+          (r) async => r.url.path == '/graphql'
+              ? learningResponse({
+                  'data': {
+                    'userGrades': [
+                      for (var i = 0; i < 18; i++)
+                        {'id': '$i', 'name': 'Assessment $i', 'value': '80%'},
+                    ],
+                  },
+                })
+              : learningResponse([]),
+        );
+        await show(
+          tester,
+          Builder(
+            builder: (context) => MediaQuery(
+              data: MediaQuery.of(context).copyWith(disableAnimations: reduced),
+              child: AmathubaCoursePage(
+                client: api,
+                course: AmathubaCourse.fromJson({
+                  'organization': {
+                    'id': graphId(123),
+                    'homeUrl': courseHome(123),
+                    'name': 'CSC2002S 2026 | Computer Science',
+                    'hasGradesEnabled': true,
+                    'isActive': true,
+                  },
+                }),
+                initialTab: 3,
+              ),
+            ),
+          ),
+          topInset: 24,
+        );
+        final scene = find.byType(CourseScene).first;
+        double top() => tester.getTopLeft(scene).dy;
+        Future<void> choose(String section) async {
+          // The dock is small while one reads, and opens with a touch.
+          final item = find.descendant(
+            of: find.byType(RidgeDock),
+            matching: find.text(section),
+          );
+          if (item.hitTestable().evaluate().isEmpty) {
+            await tester.tap(find.byType(RidgeDock));
+            await tester.pumpAndSettle();
+          }
+          await tester.tap(item.hitTestable());
+          await settle(tester);
+        }
+
+        final open = top();
+        expect(open, 0);
+
+        // While it folds, the picture is only moved.
+        final painted = <RenderObject>[];
+        debugOnProfilePaint = painted.add;
+        try {
+          final drag = await tester.startGesture(
+            tester.getCenter(find.byType(ListView)) + const Offset(0, 80),
+          );
+          for (var i = 0; i < 40; i++) {
+            await drag.moveBy(const Offset(0, -10));
+            await tester.pump(const Duration(milliseconds: 16));
+          }
+          await drag.up();
+          await tester.pumpAndSettle();
+        } finally {
+          debugOnProfilePaint = null;
+        }
+        expect(painted, isNotEmpty);
+        expect(
+          painted.whereType<RenderCustomPaint>().where(
+            (o) => o.painter is CourseScenePainter,
+          ),
+          isEmpty,
+        );
+        final folded = top();
+        expect(folded, lessThan(open - 150));
+
+        // A section that is too short to be scrolled stays below the bar too.
+        await choose('Assignments');
+        expect(find.text('No assignments').hitTestable(), findsOneWidget);
+        expect(top(), folded);
+        // Right below it, without a gap where the open header was.
+        double gap(Finder first) =>
+            tester.getTopLeft(first).dy -
+            tester.getBottomLeft(find.byTooltip('Course updates')).dy;
+        expect(gap(find.text('No assignments')), inInclusiveRange(0, 60));
+        await choose('Discussions');
+        expect(top(), folded);
+        expect(
+          gap(find.byType(LearningBlank).hitTestable()),
+          inInclusiveRange(0, 60),
+        );
+        await choose('Assignments');
+        expect(top(), folded);
+
+        // Only its own section opens it again, and the next one goes by that.
+        await tester.drag(find.text('No assignments'), const Offset(0, 300));
+        await settle(tester);
+        expect(top(), open);
+        await choose('Discussions');
+        expect(top(), open);
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
   testWidgets(
     'reply keeps draft on rejected post and sends the selected parent once on success',
     (tester) async {

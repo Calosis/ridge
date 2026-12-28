@@ -3,15 +3,18 @@ import 'dart:math' as math;
 import 'package:material_ui/material_ui.dart';
 import 'package:phosphor_icons/phosphor_icons.dart';
 
+import '../../../api/amathuba/course_tools_api.dart';
 import '../../../theme/ridge_theme.dart';
-import '../../../ui/campus_landscape.dart';
 import '../../../ui/ridge_components.dart';
 import '../assignments/activity_parts.dart';
+import '../learning_course_components.dart';
+import 'discussion_byline.dart';
 import 'discussion_feed.dart';
-import 'discussion_thread.dart';
 
-/// Writes a thread or a reply at the bottom of the page. Sending, a failure
-/// and waiting for approval are all shown here, next to the words themselves.
+/// Writes a thread or a reply at the bottom of the page. A reply is one line
+/// until somebody writes in it, and then gets room and a button that says what
+/// it does. Sending, a failure and waiting for approval are all shown here,
+/// next to the words themselves.
 class DiscussionComposer extends StatefulWidget {
   const DiscussionComposer({super.key, required this.feed});
 
@@ -32,7 +35,10 @@ class _DiscussionComposerState extends State<DiscussionComposer> {
   void initState() {
     super.initState();
     feed.addListener(_changed);
+    messageFocus.addListener(_focused);
   }
+
+  void _focused() => setState(() {});
 
   @override
   void didUpdateWidget(covariant DiscussionComposer old) {
@@ -88,46 +94,110 @@ class _DiscussionComposerState extends State<DiscussionComposer> {
               ),
             ),
           ),
-          ActivityReveal(
-            visible: feed.target != null,
-            child: _Target(
-              name: feed.target?.author ?? '',
-              onClear: feed.sending
-                  ? null
-                  : () => feed.update(() => feed.target = null),
+          if (replying)
+            _writing(context, replying)
+          else
+            ActivitySwitch(
+              value: feed.writing,
+              child: feed.writing
+                  ? _writing(context, replying)
+                  : RidgeButton(
+                      label: feed.drafted
+                          ? 'Keep writing'
+                          : 'Start a discussion',
+                      expand: true,
+                      onPressed: () => feed.update(() {
+                        feed
+                          ..writing = true
+                          ..sendResult = null;
+                      }),
+                    ),
             ),
-          ),
-          ActivitySwitch(
-            value: replying || feed.writing,
-            child: replying || feed.writing
-                ? Row(
-                    crossAxisAlignment: CrossAxisAlignment.end,
-                    children: [
-                      Expanded(child: _fields(context, replying)),
-                      const SizedBox(width: RidgeSpace.s),
-                      _SendButton(
-                        label: replying ? 'Post reply' : 'Post thread',
-                        busy: feed.sending,
-                        onTap: feed.ready ? feed.send : null,
-                      ),
-                    ],
-                  )
-                : RidgeButton(
-                    label: 'Start a discussion',
-                    expand: true,
-                    onPressed: () => feed.update(() {
-                      feed
-                        ..writing = true
-                        ..sendResult = null;
-                    }),
-                  ),
-          ),
         ],
       ),
     );
   }
 
-  Widget _fields(BuildContext context, bool replying) {
+  Widget _writing(BuildContext context, bool replying) {
+    final target = feed.target;
+    final active =
+        !replying ||
+        messageFocus.hasFocus ||
+        feed.drafted ||
+        feed.sending ||
+        target != null;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        ActivityReveal(
+          visible: !replying || target != null,
+          child: _Heading(
+            replying ? 'Reply to ${_whom(target)}' : 'New thread',
+            icon: replying
+                ? PhosphorIconsBold.x
+                : PhosphorIconsRegular.caretDown,
+            label: replying
+                ? 'Reply to the thread instead'
+                : 'Close. Your text stays here',
+            onTap: feed.sending
+                ? null
+                : () {
+                    if (!replying) FocusScope.of(context).unfocus();
+                    feed.update(
+                      () =>
+                          replying ? feed.target = null : feed.writing = false,
+                    );
+                  },
+          ),
+        ),
+        _fields(context, replying, active),
+        // It comes up with the keyboard, so it is there at once.
+        if (active)
+          Padding(
+            padding: const EdgeInsets.only(top: RidgeSpace.m),
+            child: _send(context, replying),
+          ),
+      ],
+    );
+  }
+
+  String _whom(AmathubaDiscussionPost? target) =>
+      target == null ? '' : inSentenceWriter(target);
+
+  Widget _send(BuildContext context, bool replying) {
+    final words = Semantics(
+      liveRegion: feed.sending,
+      child: Text(
+        feed.sending ? 'Sending to Amathuba' : 'People will see your name.',
+        style: context.type.meta,
+      ),
+    );
+    final button = RidgeButton(
+      label: replying ? 'Post reply' : 'Post thread',
+      loading: feed.sending,
+      expand: largeText(context),
+      onPressed: feed.ready ? feed.send : null,
+    );
+    return largeText(context)
+        ? Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              words,
+              const SizedBox(height: RidgeSpace.s),
+              button,
+            ],
+          )
+        : Row(
+            children: [
+              Expanded(child: words),
+              const SizedBox(width: RidgeSpace.m),
+              button,
+            ],
+          );
+  }
+
+  Widget _fields(BuildContext context, bool replying, bool active) {
     final c = context.rc;
     final short = context.window.short;
     return DecoratedBox(
@@ -159,11 +229,15 @@ class _DiscussionComposerState extends State<DiscussionComposer> {
             focusNode: messageFocus,
             label: 'Message',
             hint: replying
-                ? 'Reply to ${shortName((feed.target ?? feed.root!).author)}'
+                ? 'Reply to ${_whom(feed.target ?? feed.root)}'
                 : 'What do you want to ask or say?',
             enabled: !feed.sending,
-            minLines: replying || short ? 1 : 3,
-            maxLines: short ? 3 : 6,
+            minLines: short || !active
+                ? 1
+                : replying
+                ? 3
+                : 5,
+            maxLines: short ? 3 : 8,
             style: context.type.body,
           ),
         ],
@@ -198,68 +272,42 @@ class ComposerSpace extends StatelessWidget {
   );
 }
 
-class _SendButton extends StatelessWidget {
-  const _SendButton({
+/// What is being written, and the way out of it.
+class _Heading extends StatelessWidget {
+  const _Heading(
+    this.title, {
+    required this.icon,
     required this.label,
-    required this.busy,
     required this.onTap,
   });
 
+  final String title;
+  final IconData icon;
   final String label;
-  final bool busy;
   final VoidCallback? onTap;
 
   @override
-  Widget build(BuildContext context) {
-    final c = context.rc;
-    if (busy) {
-      return Semantics(
-        label: 'Sending',
-        child: Container(
-          width: 50,
-          height: 50,
-          alignment: Alignment.center,
-          decoration: BoxDecoration(shape: BoxShape.circle, color: c.primary),
-          child: RidgeLoader(width: 30, height: 12, color: c.onPrimary),
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.only(bottom: RidgeSpace.xs),
+    child: Row(
+      children: [
+        Expanded(
+          child: Text(
+            title,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: context.type.heading,
+          ),
         ),
-      );
-    }
-    return RidgeRoundButton(
-      size: 50,
-      icon: PhosphorIconsFill.paperPlaneRight,
-      label: label,
-      color: onTap == null ? c.ink3 : c.onPrimary,
-      background: onTap == null ? c.neutralFill : c.primary,
-      onTap: onTap,
-    );
-  }
-}
-
-class _Target extends StatelessWidget {
-  const _Target({required this.name, required this.onClear});
-
-  final String name;
-  final VoidCallback? onClear;
-
-  @override
-  Widget build(BuildContext context) => Row(
-    children: [
-      Expanded(
-        child: Text(
-          'Replying to $name',
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: context.type.label,
+        RidgeRoundButton(
+          icon: icon,
+          label: label,
+          color: context.rc.ink2,
+          background: Colors.transparent,
+          onTap: onTap,
         ),
-      ),
-      RidgeRoundButton(
-        icon: PhosphorIconsBold.x,
-        label: 'Reply to the thread instead',
-        color: context.rc.ink2,
-        background: Colors.transparent,
-        onTap: onClear,
-      ),
-    ],
+      ],
+    ),
   );
 }
 

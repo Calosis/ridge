@@ -5,12 +5,16 @@ import '../../api/amathuba/learning_api.dart';
 import '../../core/campus_clock.dart';
 import '../../data/amathuba/assignment_deadline.dart';
 import '../../theme/ridge_theme.dart';
+import '../../ui/landscape/subjects/subject_piece.dart';
 import '../../ui/ridge_components.dart';
 import 'course_labels.dart';
 import 'learning_course_components.dart';
+import 'marks/mark_book.dart' show percentText;
+import 'news/news_plan.dart' show isBareNumber;
+import 'news/whole_words.dart';
 
 /// Where the hairline of a group of [UpdateRow]s starts.
-const updateRowInset = 74.0;
+const updateRowInset = 82.0;
 
 /// "Saturday 7 November". [local] is campus time.
 String dayName(DateTime local, {bool short = false}) {
@@ -34,15 +38,35 @@ List<AmathubaUpdate> distinctUpdates(Iterable<AmathubaUpdate> updates) {
 /// The mark in words, unless the ring beside it already says exactly that.
 String? markDetail(AmathubaGrade grade) {
   final percentage = grade.percentage;
+  final value = grade.value.trim();
+  if (isBareNumber(value)) return 'Mark: $value';
   return percentage != null &&
-          percentage == percentage.roundToDouble() &&
-          grade.value.trim().endsWith('%')
+          percentText(percentage) == value.replaceAll(' ', '')
       ? null
-      : grade.value;
+      : value;
 }
 
-/// One thing that happened in a course. A released mark shows itself as a ring;
-/// everything else shows what kind of thing it is, in the course's pigment.
+/// The picture of its course is as large as the one of a piece of work, so that
+/// both stand in line on a page that has both.
+const _picture = 52.0;
+
+/// What kind of thing [update] is, in words. Null when Amathuba only sent a
+/// message, which then says it itself.
+String? updateKind(AmathubaUpdate update) => update.gradeId != null
+    ? 'New mark'
+    : update.announcementId != null
+    ? 'Announcement'
+    : null;
+
+IconData updateIcon(AmathubaUpdate update) => update.gradeId != null
+    ? PhosphorIconsDuotone.exam
+    : update.announcementId != null
+    ? PhosphorIconsDuotone.megaphoneSimple
+    : PhosphorIconsDuotone.fileText;
+
+/// One thing that happened in a course: the picture of the course, what it is
+/// about, and what kind of thing it is. What is new stands out by its weight
+/// and one dot. A mark that has loaded shows itself as a ring.
 class UpdateRow extends StatelessWidget {
   const UpdateRow({
     super.key,
@@ -51,8 +75,6 @@ class UpdateRow extends StatelessWidget {
     this.grade,
     this.isNew = false,
     this.showCourse = true,
-    this.timeOnly = false,
-    this.selected = false,
     this.onTap,
   });
 
@@ -64,75 +86,97 @@ class UpdateRow extends StatelessWidget {
   /// The mark behind a grade alert, once it has loaded.
   final AmathubaGrade? grade;
   final bool isNew;
+
+  /// Off inside a course, where the picture of the course would be the same in
+  /// each row. The kind of thing has one then.
   final bool showCourse;
 
-  /// Under a heading that already names the day.
-  final bool timeOnly;
-
-  /// Open beside the list.
-  final bool selected;
   final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
-    final c = context.rc;
+    final c = context.rc, type = context.type;
     final course = courseLabel(update.course);
-    final tone = c.course(course.code.isEmpty ? course.title : course.code);
+    final seed = course.code.isEmpty ? course.title : course.code;
     final date = update.date;
     final grade = this.grade;
-    final where = course.code.isEmpty ? course.title : course.code;
+    final large = largeText(context);
+    // "23 / 37", or a day and its time, stay together. Large text has no room
+    // for that, and then breaks between them and never inside "23:37".
+    String together(String text) =>
+        large ? text : text.replaceAll(' ', '\u00A0');
+    final detail = grade == null ? null : markDetail(grade);
     final meta = [
-      if (grade != null) ?markDetail(grade),
-      if (showCourse && where.isNotEmpty) where,
-      if (date != null)
-        timeOnly
-            ? plainDeadline(date, now).split(', ').last
-            : plainDeadline(date, now),
+      if (detail != null) detail.contains('/') ? together(detail) : detail,
+      if (showCourse && seed.isNotEmpty) seed,
+      if (grade == null) ?updateKind(update),
+      if (date != null) together(plainDeadline(date, now)),
     ].join(' · ');
-    return RidgeRow(
-      leading: MarkBadge(
-        percentage: grade?.percentage,
-        color: tone,
-        icon: update.gradeId != null
-            ? PhosphorIconsDuotone.exam
-            : update.announcementId != null
-            ? PhosphorIconsDuotone.megaphoneSimple
-            : PhosphorIconsDuotone.fileText,
-      ),
-      title: grade?.name ?? update.message,
-      subtitle: meta,
-      titleLines: largeText(context) ? 5 : 3,
-      subtitleLines: 3,
-      selected: selected,
-      trailing: isNew || onTap != null
-          ? Row(
-              mainAxisSize: MainAxisSize.min,
-              spacing: RidgeSpace.s,
+    final content = Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+      child: Row(
+        children: [
+          if (grade != null || !showCourse) ...[
+            MarkBadge(
+              percentage: grade?.percentage,
+              color: c.course(seed),
+              icon: updateIcon(update),
+            ),
+            const SizedBox(width: 14),
+          ] else if (SubjectPiece.fits(context)) ...[
+            SubjectPiece(seed, size: _picture),
+            const SizedBox(width: 14),
+          ],
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                if (isNew)
-                  Semantics(
-                    label: 'New',
-                    child: Container(
-                      width: 9,
-                      height: 9,
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        color: c.link,
-                      ),
-                    ),
+                WholeWords(
+                  grade?.name ?? update.message,
+                  style: type.body.copyWith(
+                    height: type.lead.height,
+                    fontWeight: isNew || grade != null
+                        ? type.lead.fontWeight
+                        : null,
                   ),
-                if (onTap != null)
-                  Icon(
-                    PhosphorIconsRegular.caretRight,
-                    size: 16,
-                    color: c.ink3,
-                  ),
+                ),
+                if (meta.isNotEmpty) ...[
+                  const SizedBox(height: 2),
+                  WholeWords(meta, style: type.meta),
+                ],
               ],
-            )
-          : null,
-      onTap: onTap,
+            ),
+          ),
+          if (isNew) ...[const SizedBox(width: 10), const NewDot()],
+          if (onTap != null) ...[
+            const SizedBox(width: 8),
+            Icon(PhosphorIconsRegular.caretRight, size: 16, color: c.ink3),
+          ],
+        ],
+      ),
+    );
+    // One stop for a screen reader.
+    if (onTap == null) return Semantics(container: true, child: content);
+    return Semantics(
+      container: true,
+      child: RidgePress(onTap: onTap, depth: .985, child: content),
     );
   }
+}
+
+/// On what came since the last visit and wasn't opened yet.
+class NewDot extends StatelessWidget {
+  const NewDot({super.key});
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+    label: 'New',
+    child: Container(
+      width: 9,
+      height: 9,
+      decoration: BoxDecoration(shape: BoxShape.circle, color: context.rc.link),
+    ),
+  );
 }
 
 /// A mark as a small ring, or [icon] while there is no percentage to draw.
@@ -148,7 +192,7 @@ class MarkBadge extends StatelessWidget {
   final Color color;
   final IconData icon;
 
-  static const _size = 44.0;
+  static const _size = _picture;
 
   @override
   Widget build(BuildContext context) => AnimatedSwitcher(
@@ -165,8 +209,8 @@ class MarkBadge extends StatelessWidget {
               padding: const EdgeInsets.all(_size * .16),
               child: FittedBox(
                 child: Text(
-                  '${percentage!.round()}',
-                  semanticsLabel: '${percentage!.round()}%',
+                  // Never rounded: 52.5% is not 53.
+                  percentText(percentage!),
                   style: context.type.figure(_size * .36),
                 ),
               ),

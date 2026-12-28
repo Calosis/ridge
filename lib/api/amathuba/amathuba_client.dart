@@ -26,7 +26,16 @@ export '../../data/amathuba/org_unit.dart';
 export 'auth_request.dart';
 
 /// The work around [asOf], once it is here.
-typedef WorkSnapshot = ({DateTime asOf, Future<List<AmathubaActivity>> items});
+typedef WorkSnapshot = ({
+  DateTime asOf,
+
+  /// Up to a week after [asOf].
+  Future<List<AmathubaActivity>> items,
+
+  /// The week after that. Null when Amathuba left it out, or gave a part of it,
+  /// which says nothing about [items].
+  Future<List<AmathubaActivity>?> later,
+});
 
 class AmathubaClient {
   AmathubaClient({
@@ -84,6 +93,9 @@ class AmathubaClient {
   final _readCache = AmathubaReadCache();
   WorkSnapshot? _work;
   bool _workComing = false;
+
+  /// The session in which Amathuba refused to tell two weeks at once.
+  int? _oneWeekOnly;
   late final _profileImageScope = AmathubaAuthRequest.randomValue();
   Future<Map<String, String>>? _versionRequest;
 
@@ -239,7 +251,8 @@ class AmathubaClient {
     courseFiles.forget();
   }
 
-  /// The work from two weeks before [now] until a week after it.
+  /// The work from two weeks before [now] until a week after it, and apart
+  /// from it that of the week which follows.
   ///
   /// The notices and the Amathuba tab want it at the same moment, when Ridge
   /// starts and when it comes back. Whoever comes second gets the answer that
@@ -250,7 +263,13 @@ class AmathubaClient {
       final age = now.difference(known.asOf);
       if (_workComing || !age.isNegative && age < recent) return known;
     }
-    final work = _work = (asOf: now, items: _loadWork(now));
+    final loaded = _loadWork(now);
+    final work = _work = (
+      asOf: now,
+      items: loaded.then((work) => work.items),
+      // Whoever wants it asks for the items too, and hears of trouble there.
+      later: loaded.then((work) => work.later)..ignore(),
+    );
     bool current() => identical(_work?.items, work.items);
     _workComing = true;
     work.items.then(
@@ -267,31 +286,80 @@ class AmathubaClient {
   Future<List<AmathubaActivity>> activitySnapshot(DateTime now) =>
       workSnapshot(now).items;
 
-  Future<List<AmathubaActivity>> _loadWork(DateTime now) async {
+  Future<({List<AmathubaActivity> items, List<AmathubaActivity>? later})>
+  _loadWork(DateTime now) async {
+    final session = _sessionRevision;
+    if (_oneWeekOnly != session) {
+      try {
+        return await _askForWork(now, later: true);
+      } on AmathubaException catch (error) {
+        final status = error.statusCode ?? 0;
+        // GraphQL can also turn down a query as a whole in an answer of 200.
+        final refused =
+            !error.signInRequired &&
+            // Too slow (408) or too often (429) says nothing about the query,
+            // and is no reason to ask again at once.
+            !const {408, 429}.contains(status) &&
+            (status == 200 || status >= 400 && status < 500);
+        if (!refused || session != _sessionRevision) rethrow;
+
+        // The deadlines of this week must never depend on those of the next.
+        _oneWeekOnly = session;
+      }
+    }
+    return _askForWork(now, later: false);
+  }
+
+  Future<({List<AmathubaActivity> items, List<AmathubaActivity>? later})>
+  _askForWork(DateTime now, {required bool later}) async {
     final date = now.toUtc();
     String boundary(int days) =>
         date.add(Duration(days: days)).toIso8601String();
+    final (variable, window) = later
+        ? (
+            ', \$later: String!',
+            'later: activities(start: \$end, end: \$later) { $_activityFields }',
+          )
+        : ('', '');
     // Keep Pulse's week-sized windows while sharing one HTTP round trip.
     final data = await graphql(
-      '''query ActivitiesSnapshot(\$start: String!, \$middle: String!, \$now: String!, \$end: String!) {
+      '''query ActivitiesSnapshot(\$start: String!, \$middle: String!, \$now: String!, \$end: String!$variable) {
         previous: activities(start: \$start, end: \$middle) { $_activityFields }
         recent: activities(start: \$middle, end: \$now) { $_activityFields }
         upcoming: activities(start: \$now, end: \$end) { $_activityFields }
+        $window
       }''',
       {
         'start': boundary(-14),
         'middle': boundary(-7),
         'now': boundary(0),
         'end': boundary(7),
+        if (later) 'later': boundary(14),
       },
       operationName: 'ActivitiesSnapshot',
+      spare: const {'later'},
     );
-    return _mergeActivities(
-      [
-        'previous',
-        'recent',
-        'upcoming',
-      ].map((key) => _parseActivities(data[key])),
+    List<AmathubaActivity>? second;
+    try {
+      if (later) second = _parseActivities(data['later']);
+    } catch (_) {
+      // Half a week is not a week. What is due sooner came all the same.
+    }
+    logAnswer('deadlines', switch ((later, second)) {
+      (false, _) => 'one week, because two were refused',
+      // plain: only the log says this
+      (true, null) => 'one week, the second was not in the answer',
+      (true, _) => 'two weeks',
+    });
+    return (
+      items: _mergeActivities(
+        [
+          'previous',
+          'recent',
+          'upcoming',
+        ].map((key) => _parseActivities(data[key])),
+      ),
+      later: second,
     );
   }
 
@@ -446,10 +514,13 @@ class AmathubaClient {
   }
 
   /// Shared authenticated read transport for the native Pulse query surfaces.
+  /// What is named in [spare] is left out when it brings an error, and
+  /// everything else in the answer still counts.
   Future<Map<String, dynamic>> graphql(
     String query,
     Map<String, dynamic> variables, {
     required String operationName,
+    Set<String> spare = const {},
   }) async {
     if (!connected) {
       throw const AmathubaException(
@@ -498,6 +569,7 @@ class AmathubaClient {
     if (response.statusCode != 200) {
       throw AmathubaException.of(
         response.statusCode == 429 ? Trouble.busy : Trouble.noAnswer,
+        statusCode: response.statusCode,
         detail: '$operationName: ${response.statusCode}',
       );
     }
@@ -505,14 +577,22 @@ class AmathubaClient {
     final decoding = Stopwatch()..start();
     final json = jsonDecode(response.body) as Map<String, dynamic>;
     logAnswer('decoding $operationName', '${decoding.elapsedMilliseconds}ms');
-    if ((json['errors'] as List?)?.isNotEmpty == true || json['data'] is! Map) {
+    final failed = {
+      for (final error in json['errors'] as List? ?? const [])
+        // An error without a path is about all of it.
+        if (error case {'path': [final String field, ...]}) field else null,
+    };
+    if (!spare.containsAll(failed) || json['data'] is! Map) {
       throw AmathubaException.of(
         Trouble.noAnswer,
+        // Only when the query as a whole was turned down.
+        statusCode: failed.contains(null) ? response.statusCode : null,
         detail: '$operationName: errors',
       );
     }
 
-    return Map<String, dynamic>.from(json['data'] as Map);
+    return Map<String, dynamic>.from(json['data'] as Map)
+      ..removeWhere((field, _) => failed.contains(field));
   }
 
   /// Tenant REST API. Paths are constructed locally; credentials never follow

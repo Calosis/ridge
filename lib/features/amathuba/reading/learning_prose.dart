@@ -76,6 +76,7 @@ class _LearningProseState extends State<LearningProse> {
     final name = element.localName;
     final parent = element.parent?.localName;
     final last = element.nextElementSibling == null;
+    final first = element.previousElementSibling == null && parent == 'body';
     final look = {
       if (_named(element.attributes[inkAttribute]) case final ink?)
         'color': _css(inkTone(c, ink)),
@@ -84,18 +85,26 @@ class _LearningProseState extends State<LearningProse> {
     };
     final shape = switch (name) {
       'h3' => {
-        'font-size': '17px',
+        'font-family': RidgeType.serif,
+        'font-size': '19px',
         'font-weight': '600',
-        'line-height': '1.3',
-        'margin': '24px 0 6px 0',
+        'line-height': '1.28',
+        'margin': first ? '0 0 8px 0' : '26px 0 8px 0',
       },
       'h4' => {
         'font-size': '15.5px',
         'font-weight': '600',
         'line-height': '1.35',
-        'margin': '18px 0 4px 0',
+        'margin': first ? '0 0 4px 0' : '20px 0 4px 0',
       },
-      'p' => {'margin': parent == 'li' ? '0 0 6px 0' : '0 0 14px 0'},
+      'p' => {
+        'margin': switch (parent) {
+          'li' => '0 0 6px 0',
+          // The quote has a margin of its own.
+          'blockquote' when last => '0',
+          _ => '0 0 14px 0',
+        },
+      },
       'ul' || 'ol' => {
         'margin': parent == 'li' ? '6px 0 0 0' : '0 0 16px 0',
         'padding-left': '22px',
@@ -106,10 +115,12 @@ class _LearningProseState extends State<LearningProse> {
         'text-decoration': 'underline',
         'text-decoration-color': _css(c.link),
       },
+      // Somebody else's words, in another voice: set back, and in the serif.
       'blockquote' => {
-        'margin': '4px 0 18px 0',
+        'margin': '2px 0 16px 0',
         'padding-left': '22px',
-        'color': _css(c.ink2),
+        'font-family': RidgeType.serif,
+        'line-height': '1.55',
       },
       'pre' || 'code' => {'font-size': '13.5px'},
       'hr' => {
@@ -158,7 +169,7 @@ class _LearningProseState extends State<LearningProse> {
       customWidgetBuilder: (element) => switch (element.localName) {
         'img' => _picture(PictureInText.of(element)),
         'table' => Padding(
-          padding: const EdgeInsets.only(top: 2),
+          padding: const EdgeInsets.only(top: 2, bottom: 16),
           child: LecturerTableView(LecturerTable.of(element), rich: _prose),
         ),
         linkRowsTag => Padding(

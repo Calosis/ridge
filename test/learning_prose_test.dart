@@ -1,4 +1,5 @@
 import 'package:flutter/gestures.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -189,6 +190,54 @@ void main() {
 
     await show(tester, const FoldedProse('<p>Short.</p>'));
     expect(find.text('Read more'), findsNothing);
+  });
+
+  testWidgets('nothing of the next line shows under a folded text', (
+    tester,
+  ) async {
+    // Between two pixels, as on most phones.
+    for (final top in [0.0, .3, .5, .7]) {
+      final paper = GlobalKey();
+      await show(
+        tester,
+        RepaintBoundary(
+          key: paper,
+          child: ColoredBox(
+            color: ridgeTheme(Brightness.light)
+                .extension<RidgeColors>()!
+                .surface,
+            child: Padding(
+              padding: EdgeInsets.only(top: top),
+              child: const FoldedProse(longPost),
+            ),
+          ),
+        ),
+      );
+      final box = tester.renderObject<RenderRepaintBoundary>(find.byKey(paper));
+      final surface = tester.element(find.byKey(paper)).rc.surface;
+      final end =
+          tester.getRect(find.byType(RidgeResize)).bottom -
+          tester.getRect(find.byKey(paper)).top;
+      final width = box.size.width.floor();
+      final bytes = await tester.runAsync(() async {
+        final image = await box.toImage();
+        final data = await image.toByteData();
+        final wide = image.width;
+        image.dispose();
+        return (data!, wide);
+      });
+      final (data, wide) = bytes!;
+      for (var y = end.floor() - 6; y <= end.ceil(); y++) {
+        for (var x = 0; x < width; x++) {
+          final at = (y * wide + x) * 4;
+          expect(
+            (data.getUint8(at) - surface.r * 255).abs(),
+            lessThan(6),
+            reason: 'at $x, $y with $top above',
+          );
+        }
+      }
+    }
   });
 
   testWidgets('links inside a sentence open through the same check', (

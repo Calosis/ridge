@@ -109,6 +109,10 @@ class AmathubaOverviewController extends ChangeNotifier {
   bool _workDone = false;
   int _percent = 0;
 
+  /// What came with [work] about the week after it. Null when Amathuba left it
+  /// out.
+  List<AmathubaActivity>? workLater;
+
   /// [work] is what was remembered, and Amathuba has not answered since.
   bool workIsRemembered = false;
 
@@ -333,13 +337,21 @@ class AmathubaOverviewController extends ChangeNotifier {
     _workDone = _workIsLate = false;
     _patience?.cancel();
     _recallWork();
+    List<AmathubaActivity>? later;
     return _workSettled =
         _load(
           work,
-          () => room.first(() => snapshot.items),
+          () => room.first(() async {
+            final items = await snapshot.items;
+            later = await snapshot.later;
+            return items;
+          }),
           valid,
           readAt: snapshot.asOf,
-          arrived: () => workIsRemembered = false,
+          arrived: () {
+            workIsRemembered = false;
+            workLater = later;
+          },
         ).then((_) {
           if (!valid()) return;
           logAnswer(
@@ -655,6 +667,7 @@ class AmathubaOverviewController extends ChangeNotifier {
     releasedMarksLoading = false;
     _workAsOf = null;
     _workSession = null;
+    workLater = null;
     _fullWork = null;
     focusedCourseId = null;
     _lookedThrough = const {};

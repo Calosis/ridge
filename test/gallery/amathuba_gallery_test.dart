@@ -16,10 +16,10 @@ import 'package:ridge/features/amathuba/amathuba_updates_page.dart';
 import 'package:ridge/features/amathuba/course_labels.dart';
 import 'package:ridge/features/amathuba/courses/amathuba_course_page.dart';
 import 'package:ridge/features/amathuba/courses/amathuba_courses_page.dart';
+import 'package:ridge/features/amathuba/courses/course_cover.dart';
 import 'package:ridge/features/amathuba/courses/course_marks.dart';
 import 'package:ridge/features/amathuba/amathuba_page.dart';
 import 'package:ridge/theme/ridge_theme.dart';
-import 'package:ridge/ui/ridge_components.dart';
 import 'package:ridge/ui/ridge_navigation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -578,7 +578,7 @@ void main() {
     await pumpGallery(tester, tab(api), brightness: brightness, settle: false);
     await _settle(tester);
     await scroll(tester, 300);
-    await tester.tap(find.byType(RidgeCover).first);
+    await tester.tap(find.byType(CourseCover).first);
     await tester.pump();
     for (final frame in [60, 90, 120]) {
       await tester.pump(Duration(milliseconds: frame));
@@ -824,7 +824,7 @@ void main() {
       // The course is there and answers.
       await tester.tap(find.text('Marks').hitTestable());
       await _settle(tester);
-      expect(find.text('Average'), findsOneWidget);
+      expect(find.textContaining('verage of'), findsOneWidget);
       expect(tester.takeException(), isNull);
     },
   );

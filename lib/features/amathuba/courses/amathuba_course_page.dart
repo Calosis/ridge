@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
-import 'package:flutter/rendering.dart' show BoxHitTestResult, RenderProxyBox;
+import 'package:flutter/rendering.dart'
+    show BoxHitTestResult, RenderProxyBox, ScrollDirection;
 import 'package:material_ui/material_ui.dart';
 import 'package:phosphor_icons/phosphor_icons.dart';
 
@@ -8,6 +9,7 @@ import '../../../api/amathuba/amathuba_client.dart';
 import '../../../app/campus_store.dart';
 import '../../../api/amathuba/learning_api.dart';
 import '../../../theme/ridge_theme.dart';
+import '../../../ui/landscape/subjects/course_scene.dart';
 import '../../../ui/ridge_components.dart';
 import '../../../ui/ridge_navigation.dart';
 import '../../../ui/ridge_select.dart';
@@ -97,7 +99,7 @@ class AmathubaCoursePage extends StatelessWidget {
           builder: (context) => Scaffold(
             body: _CourseViewport(
               header: _header(context),
-              panes: (padding) => _panes(padding, news: news),
+              pane: (index, padding) => _panes(padding, news: news)[index],
               tools: _tools,
             ),
           ),
@@ -127,6 +129,13 @@ class AmathubaCoursePage extends StatelessWidget {
       subtitle: facts.isEmpty ? null : facts,
       paint: paint,
       seed: courseSeed(course),
+      // The picture of the cover that this page grew out of.
+      scene: RidgeHeaderScene(
+        // Low enough that each section has the larger part of the screen.
+        height: (MediaQuery.sizeOf(context).width * .23).clamp(84, 150),
+        builder: (context, clear) =>
+            CourseScene(courseSeed(course), words: clear),
+      ),
       onBack: () => Navigator.maybePop(context),
       actions: [
         if (tight && store != null)
@@ -269,7 +278,7 @@ class AmathubaCoursePage extends StatelessWidget {
             child: LearningBlank(
               title: 'This page didn’t open',
               message: 'Refresh your courses, then open this course again.',
-              icon: PhosphorIconsDuotone.linkBreak,
+              place: LearningPlace.failed,
             ),
           ),
         ),
@@ -297,17 +306,18 @@ class AmathubaCoursePage extends StatelessWidget {
 }
 
 /// The course's sections under one header that folds with the section on
-/// screen. Every section keeps its own scroll position, and swiping between
-/// two of them moves the header from one's fold to the other's.
+/// screen. Every section keeps its own scroll position. One that is opened
+/// while the header is folded starts below it, so that the header stays as it
+/// is and only its own section moves it.
 class _CourseViewport extends StatefulWidget {
   const _CourseViewport({
     required this.header,
-    required this.panes,
+    required this.pane,
     required this.tools,
   });
 
   final RidgeHeader header;
-  final List<Widget> Function(EdgeInsets padding) panes;
+  final Widget Function(int index, EdgeInsets padding) pane;
   final List<RidgeDockDestination> tools;
 
   @override
@@ -319,53 +329,150 @@ class _CourseViewportState extends State<_CourseViewport> {
     widget.tools.length,
     (_) => ValueNotifier(0.0),
   );
-  late TabController tabs;
+
+  /// Each section, once it has been on screen.
+  late final _views = List<ScrollableState?>.filled(widget.tools.length, null);
+
+  /// How far a section was scrolled for the header to stay as it is. 0 from
+  /// the moment somebody scrolls it.
+  late final _held = List.filled(widget.tools.length, 0.0);
+
+  /// Space at the end of a section that is too short to be scrolled so far,
+  /// and whether it still has to be laid out. It doesn't come with the
+  /// sections, because a TabBarView on its way takes no new ones.
+  late final _room = List.generate(
+    widget.tools.length,
+    (_) => ValueNotifier(0.0),
+  );
+  late final _waits = List.filled(widget.tools.length, false);
+
+  /// The section that the header goes by.
+  int _shown = 0;
+  bool _between = false;
+  double _range = 0;
+  TabController? _tabs;
+  TabController get tabs => _tabs!;
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    tabs = DefaultTabController.of(context);
+    final tabs = DefaultTabController.of(context);
+    if (tabs == _tabs) return;
+    _tabs?.removeListener(_moved);
+    _tabs?.animation?.removeListener(_moved);
+    _tabs = tabs
+      ..addListener(_moved)
+      ..animation!.addListener(_moved);
+    _shown = tabs.index;
   }
 
   @override
   void dispose() {
-    for (final offset in offsets) {
-      offset.dispose();
+    _tabs?.removeListener(_moved);
+    _tabs?.animation?.removeListener(_moved);
+    for (final value in [...offsets, ..._room]) {
+      value.dispose();
     }
     super.dispose();
   }
 
-  bool _scrolled(int index, ScrollMetrics metrics, int depth) {
-    if (depth == 0 && metrics.axis == Axis.vertical) {
-      offsets[index].value = math.max(
-        0,
-        metrics.pixels - metrics.minScrollExtent,
-      );
+  void _moved() {
+    final position = tabs.animation!.value;
+    if (position != position.roundToDouble()) {
+      _between = true;
+      _hold();
+    } else if (!tabs.indexIsChanging) {
+      // With less motion the next section is there at once.
+      if (!_between && position.round() != _shown) _hold();
+      _between = false;
+      _shown = position.round();
     }
+  }
+
+  /// The other sections take over how far the header is folded. One that
+  /// somebody scrolled further keeps its place.
+  void _hold() {
+    final folded = _foldBy(_shown);
+    for (var i = 0; i < offsets.length; i++) {
+      if (i == _shown || _held[i] == 0 && offsets[i].value >= folded) continue;
+      _held[i] = folded;
+      if (folded > 0) {
+        _align(i);
+      } else if (_views[i] case final view? when view.mounted) {
+        view.position.jumpTo(0);
+      }
+    }
+  }
+
+  /// Scrolls a section to where it is held, as soon as it is long enough.
+  void _align(int index) {
+    final view = _views[index];
+    if (_waits[index] || view == null || !view.mounted) return;
+    final position = view.position;
+    if (!position.hasContentDimensions) return;
+
+    final own = position.maxScrollExtent - _room[index].value;
+    final needed = math.max(0.0, _foldBy(index) - own);
+    if ((needed - _room[index].value).abs() > .5) {
+      _room[index].value = needed;
+      _waits[index] = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        _waits[index] = false;
+        _align(index);
+      });
+      return;
+    }
+    final held = _held[index];
+    if (held > 0 && (position.pixels - held).abs() > .5) position.jumpTo(held);
+  }
+
+  /// A section was laid out, for the first time or with other content.
+  bool _measured(int index, ScrollMetricsNotification n) {
+    if (n.depth != 0 || n.metrics.axis != Axis.vertical) return false;
+    _views[index] = Scrollable.maybeOf(n.context);
+    _follow(index, n.metrics);
+    if (_held[index] > 0 || _room[index].value > 0) _align(index);
     return false;
   }
 
+  bool _scrolled(int index, ScrollNotification n) {
+    if (n.depth != 0 || n.metrics.axis != Axis.vertical) return false;
+    // Not when the list moves by itself, because its content got shorter.
+    if (n is UserScrollNotification && n.direction != ScrollDirection.idle) {
+      _held[index] = 0;
+    }
+    _follow(index, n.metrics);
+    return false;
+  }
+
+  void _follow(int index, ScrollMetrics metrics) => offsets[index].value = math
+      .max(0, metrics.pixels - metrics.minScrollExtent);
+
+  double _foldBy(int index) =>
+      math.max(offsets[index].value, _held[index]).clamp(0, _range);
+
   /// How far the header is folded, between the two sections in view.
-  double _shrink(double range) {
-    double of(int index) => offsets[index].value.clamp(0, range);
+  double get _shrink {
     final position = tabs.animation!.value.clamp(0, offsets.length - 1.0);
     if (tabs.indexIsChanging) {
       final from = tabs.previousIndex, to = tabs.index;
       final progress = ((position - from) / (to - from)).clamp(0.0, 1.0);
-      return of(from) + (of(to) - of(from)) * progress;
+      return _foldBy(from) + (_foldBy(to) - _foldBy(from)) * progress;
     }
     final left = position.floor(), right = position.ceil();
-    return of(left) + (of(right) - of(left)) * (position - left);
+    return _foldBy(left) + (_foldBy(right) - _foldBy(left)) * (position - left);
   }
 
   @override
   Widget build(BuildContext context) {
     final fold = widget.header.foldOf(context);
     final open = fold.open, folded = fold.folded;
+    _range = open - folded;
     final media = MediaQuery.of(context);
     final typing = media.viewInsets.bottom > 0;
     final padding = ridgeGutters(context).copyWith(
-      top: open + RidgeSpace.l,
+      top: open + RidgeSpace.xl,
       bottom: RidgeDock.contentClearance + media.padding.bottom,
     );
     return Stack(
@@ -393,14 +500,18 @@ class _CourseViewportState extends State<_CourseViewport> {
               ),
               child: TabBarView(
                 children: [
-                  for (final (index, pane) in widget.panes(padding).indexed)
+                  for (var i = 0; i < widget.tools.length; i++)
                     NotificationListener<ScrollMetricsNotification>(
-                      onNotification: (n) =>
-                          _scrolled(index, n.metrics, n.depth),
+                      onNotification: (n) => _measured(i, n),
                       child: NotificationListener<ScrollNotification>(
-                        onNotification: (n) =>
-                            _scrolled(index, n.metrics, n.depth),
-                        child: pane,
+                        onNotification: (n) => _scrolled(i, n),
+                        child: ValueListenableBuilder(
+                          valueListenable: _room[i],
+                          builder: (context, room, _) => widget.pane(
+                            i,
+                            padding.copyWith(bottom: padding.bottom + room),
+                          ),
+                        ),
                       ),
                     ),
                 ],
@@ -416,7 +527,7 @@ class _CourseViewportState extends State<_CourseViewport> {
             top: 0,
             child: _DragThrough(
               solid: folded,
-              child: fold.at(context, open - _shrink(open - folded)),
+              child: fold.at(context, open - _shrink),
             ),
           ),
         ),

@@ -61,6 +61,7 @@ class _FoldedProseState extends State<FoldedProse> {
               : ConstrainedBox(
                   constraints: BoxConstraints(maxHeight: limit),
                   child: Stack(
+                    clipBehavior: Clip.none,
                     children: [
                       ClipRect(
                         child: OverflowBox(
@@ -71,10 +72,12 @@ class _FoldedProseState extends State<FoldedProse> {
                           child: prose,
                         ),
                       ),
+                      // One further than the clip: where both end between two
+                      // pixels, the tops of the next line showed as dots.
                       Positioned(
                         left: 0,
                         right: 0,
-                        bottom: 0,
+                        bottom: -1,
                         height: limit * .32,
                         child: IgnorePointer(
                           child: DecoratedBox(

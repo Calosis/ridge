@@ -1,13 +1,12 @@
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
-import 'package:phosphor_icons/phosphor_icons.dart';
 
 import '../../api/amathuba/amathuba_client.dart';
 import '../../api/amathuba/announcement_files_api.dart';
 import '../../api/amathuba/learning_api.dart';
 import '../../core/campus_clock.dart';
-import '../../data/portal/student_models.dart' show uctTime;
+import '../../data/portal/student_models.dart' show hhmm, uctTime;
 import '../../theme/ridge_theme.dart';
 import '../../ui/ridge_components.dart';
 import 'announcement_content.dart';
@@ -16,9 +15,12 @@ import 'courses/course_marks.dart';
 import 'learning_blank.dart';
 import 'learning_content.dart';
 import 'learning_course_components.dart';
+import 'news/news_line.dart';
+import 'news/news_plan.dart';
 import 'reading/learning_prose.dart';
 import 'reading/lecturer_html.dart';
-import 'update_row.dart';
+import 'reading/letter.dart';
+import 'update_row.dart' show dayName;
 import 'updates_seen.dart';
 
 /// "What is new?" Everything from the student's courses, day by day.
@@ -28,12 +30,16 @@ class AmathubaUpdatesPage extends StatefulWidget {
     this.courseId,
     this.courseTitle,
     this.client,
+    this.gradeOf,
     this.splits = true,
   });
 
   final String? courseId;
   final String? courseTitle;
   final AmathubaClient? client;
+
+  /// The marks that have loaded elsewhere. This page asks for none.
+  final AmathubaGrade? Function(AmathubaUpdate update)? gradeOf;
 
   /// Shows the open item beside the list when there is room. Off where this
   /// page is itself the item beside a course: items then open on top of it.
@@ -53,6 +59,10 @@ class _UpdatesState extends State<AmathubaUpdatesPage> {
   bool loading = false;
   bool loaded = false;
   _Kind kind = _Kind.all;
+
+  /// What was new at some time during this visit. It keeps its place when it is
+  /// opened, so that nothing moves under the student's finger.
+  final _fresh = <String>{};
 
   @override
   void initState() {
@@ -139,14 +149,67 @@ class _UpdatesState extends State<AmathubaUpdatesPage> {
     };
   }
 
-  @override
-  Widget build(BuildContext context) {
+  /// What is new, and under it the rest day by day.
+  List<Widget> _updates(BuildContext context, DateTime now) {
+    final seen = UpdatesSeen.instance;
+    final shown = _forCourse(items).where(kind.shows).toList();
+    if (shown.isEmpty) return const [];
+
+    _fresh.addAll(shown.where(seen.isNew).map((item) => item.id));
+    final fresh = shown.where((item) => _fresh.contains(item.id)).toList();
+    final count = fresh.where(seen.isNew).length;
     final days = <DateTime?, List<AmathubaUpdate>>{};
-    for (final item in _forCourse(items).where(kind.shows)) {
+    for (final item in shown) {
+      if (_fresh.contains(item.id)) continue;
       final date = item.date;
       final day = date == null ? null : DateUtils.dateOnly(uctTime(date));
       days.putIfAbsent(day, () => []).add(item);
     }
+    Widget lines(List<AmathubaUpdate> items, {required bool underDay}) =>
+        RidgeGroup(
+          inset: NewsLine.inset(context),
+          children: [
+            for (final item in items)
+              NewsLine(
+                key: ValueKey(item.id),
+                update: item,
+                now: now,
+                isNew: seen.isNew(item),
+                grade: widget.gradeOf?.call(item),
+                showCourse: widget.courseId == null,
+                underDay: underDay,
+                arrow: true,
+                selected: RidgeListDetail.selected(context) == item.id,
+                onOpen: _open(context, item),
+              ),
+          ],
+        );
+    return [
+      if (fresh.isNotEmpty) ...[
+        CourseAnswer(
+          count == 0
+              ? 'All read'
+              // More of them may be on the next page.
+              : '$count${count == shown.length && next != null ? '+' : ''} '
+                    'new',
+          detail: count == 0 ? null : 'since your last visit',
+        ),
+        lines(fresh, underDay: false),
+      ],
+      for (final (index, MapEntry(key: day, value: items))
+          in days.entries.indexed) ...[
+        RidgeSection(
+          _dayTitle(day, now),
+          key: ValueKey(day),
+          first: index == 0 && fresh.isEmpty,
+        ),
+        lines(items, underDay: true),
+      ],
+    ];
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final course = widget.courseId;
     final courseTitle =
         widget.courseTitle ??
@@ -171,7 +234,7 @@ class _UpdatesState extends State<AmathubaUpdatesPage> {
           listenable: UpdatesSeen.instance,
           // This context is inside the list, so it has the list's own width.
           builder: (context, _) {
-            final entries = days.entries.toList();
+            final updates = _updates(context, now);
             return SliverPadding(
               padding: ridgeGutters(context).copyWith(top: RidgeSpace.s),
               sliver: SliverList.list(
@@ -182,7 +245,7 @@ class _UpdatesState extends State<AmathubaUpdatesPage> {
                       title: 'Couldn’t load updates',
                       onRetry: loading ? null : () => load(reset: true),
                     ),
-                  if (loaded && days.isEmpty && !loading)
+                  if (loaded && updates.isEmpty && !loading)
                     LearningBlank(
                       title: switch (kind) {
                         _Kind.all => 'No recent updates',
@@ -193,19 +256,10 @@ class _UpdatesState extends State<AmathubaUpdatesPage> {
                           ? 'Announcements, new marks and other course news '
                                 'show up here.'
                           : 'Load older updates to look further back.',
-                      icon: PhosphorIconsDuotone.megaphoneSimple,
+                      place: LearningPlace.news,
                     ),
                   if (loading && !loaded) const RowsSkeleton(count: 5),
-                  for (final (index, entry) in entries.indexed)
-                    _Day(
-                      key: ValueKey(entry.key),
-                      title: _dayTitle(entry.key, now),
-                      items: entry.value,
-                      first: index == 0,
-                      showCourse: course == null,
-                      now: now,
-                      open: (item) => _open(context, item),
-                    ),
+                  ...updates,
                   if (next != null && loaded)
                     Padding(
                       padding: const EdgeInsets.only(top: RidgeSpace.xl),
@@ -228,10 +282,16 @@ class _UpdatesState extends State<AmathubaUpdatesPage> {
     return RidgeListDetail(
       placeholder: const Scaffold(
         body: Center(
-          child: RidgeEmpty(
-            title: 'Nothing open',
-            message: 'Choose an update to read it here.',
-            icon: PhosphorIconsDuotone.megaphoneSimple,
+          child: SingleChildScrollView(
+            padding: EdgeInsets.all(RidgeSpace.xl),
+            child: SizedBox(
+              width: 400,
+              child: LearningBlank(
+                title: 'Nothing open',
+                message: 'Choose an update to read it here.',
+                place: LearningPlace.letter,
+              ),
+            ),
           ),
         ),
       ),
@@ -268,49 +328,6 @@ String _dayTitle(DateTime? day, DateTime now) {
     1 => 'Yesterday',
     _ => day.year == now.year ? dayName(day) : '${dayName(day)} ${day.year}',
   };
-}
-
-class _Day extends StatelessWidget {
-  const _Day({
-    super.key,
-    required this.title,
-    required this.items,
-    required this.first,
-    required this.showCourse,
-    required this.now,
-    required this.open,
-  });
-
-  final String title;
-  final List<AmathubaUpdate> items;
-  final bool first;
-  final bool showCourse;
-  final DateTime now;
-  final VoidCallback? Function(AmathubaUpdate) open;
-
-  @override
-  Widget build(BuildContext context) => Column(
-    crossAxisAlignment: CrossAxisAlignment.stretch,
-    children: [
-      RidgeSection(title, first: first),
-      RidgeGroup(
-        inset: updateRowInset,
-        children: [
-          for (final item in items)
-            UpdateRow(
-              key: ValueKey(item.id),
-              update: item,
-              now: now,
-              isNew: UpdatesSeen.instance.isNew(item),
-              selected: RidgeListDetail.selected(context) == item.id,
-              showCourse: showCourse,
-              timeOnly: true,
-              onTap: open(item),
-            ),
-        ],
-      ),
-    ],
-  );
 }
 
 /// The page an update opens, or null when Amathuba gives it no content.
@@ -375,12 +392,28 @@ class _AnnouncementState extends State<AmathubaAnnouncementPage> {
     final look = UpdateLook.of(context, update);
     return LearningLoad<AmathubaAnnouncement>(
       // The alert carries the title, so the page opens with it in place.
-      title: update?.message ?? 'Announcement',
+      title: switch (update) {
+        final update? => newsTitle(update),
+        null => 'Announcement',
+      },
       titleOf: (announcement) => announcement.title,
       longTitle: true,
       paint: look?.paint,
       seed: look?.seed,
-      header: look?.byline(PhosphorIconsFill.megaphoneSimple),
+      header: look == null
+          ? null
+          : LetterHead.of(
+              context,
+              from: look.name,
+              when: switch (look.date) {
+                final date? =>
+                  '${dayName(uctTime(date), short: look.short)}, ${hhmm(date)}',
+                null => null,
+              },
+              paint: look.paint,
+            ),
+      scene: look == null ? null : letterScene(context, look.seed),
+      initialLoading: const LetterSkeleton(),
       load: _again,
       loadInitial: _open,
       content: (announcement) => [
@@ -394,11 +427,10 @@ class _AnnouncementState extends State<AmathubaAnnouncementPage> {
           words: lecturerHtmlIsEmpty(announcement.body)
               ? const LearningBlank(
                   title: 'No text',
+                  // The header has a picture already.
                   message: 'This announcement only has a title.',
-                  icon: PhosphorIconsDuotone.megaphoneSimple,
                 )
-              : RidgeReading(
-                  folds: false,
+              : LetterSheet(
                   child: LearningProse(
                     announcement.body,
                     client: _api,

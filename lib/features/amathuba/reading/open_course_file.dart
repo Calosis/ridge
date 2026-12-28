@@ -13,12 +13,14 @@ Future<void> openCourseFile(
   required AmathubaClient client,
   required String title,
   required Future<RidgeDocument> Function() load,
+  VoidCallback? onSaved,
 }) => ridgePush<void>(
   context,
   RidgeViewer(
     title: title,
     who: 'Amathuba',
     load: load,
+    onSaved: onSaved,
     onSignIn: () => signInAgain(context, client),
   ),
 );

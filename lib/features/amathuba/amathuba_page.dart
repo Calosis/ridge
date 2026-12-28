@@ -193,7 +193,7 @@ class _AmathubaPageState extends State<AmathubaPage>
     final work = overview.workPreview, synced = overview.work.synced;
     if (work != null && synced != null && synced != _shared) {
       _shared = synced;
-      _coursework.publish(work, synced);
+      _coursework.publish(work, synced, later: overview.workLater);
     } else if (!client.connected && (_shared != null || _sameStudent)) {
       _stopSharing();
     }
@@ -425,45 +425,54 @@ class _AmathubaPageState extends State<AmathubaPage>
     if (restoring) return const [RidgeLoadingCards(count: 2)];
     if (!client.connected) {
       return [
-        if (connectionError case final message?)
-          Padding(
-            padding: const EdgeInsets.only(bottom: RidgeSpace.xl),
-            child: ReadableWidth(
-              child: RidgeNote(message, tone: RidgeTone.error),
-            ),
+        // It fades into the courses once the student is signed in.
+        RidgeArrival(
+          stamp: 'sign in',
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (connectionError case final message?)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: RidgeSpace.xl),
+                  child: ReadableWidth(
+                    child: RidgeNote(message, tone: RidgeTone.error),
+                  ),
+                ),
+              RidgeSignIn(
+                account: RidgeAccount.amathuba,
+                title: 'Keep up with your courses',
+                message: _wasConnected
+                    ? 'Sign in again to see your courses and deadlines.'
+                    : null,
+                ended: _wasConnected,
+                scene: DeskScene.courses,
+                signedIn: widget.store?.studentPortal.authenticated ?? false,
+                gives: const [
+                  RidgeBenefit(
+                    PhosphorIconsDuotone.calendarCheck,
+                    'What’s due, here and on Home',
+                    RidgeHue.disa,
+                  ),
+                  RidgeBenefit(
+                    PhosphorIconsDuotone.megaphoneSimple,
+                    'Announcements from your courses',
+                    RidgeHue.atlantic,
+                  ),
+                  RidgeBenefit(
+                    PhosphorIconsDuotone.chartBar,
+                    'New marks and feedback',
+                    RidgeHue.fynbos,
+                  ),
+                  RidgeBenefit(
+                    PhosphorIconsDuotone.chats,
+                    'Discussions you can reply to',
+                    RidgeHue.erica,
+                  ),
+                ],
+                onSignIn: connect,
+              ),
+            ],
           ),
-        RidgeSignIn(
-          account: RidgeAccount.amathuba,
-          title: 'Keep up with your courses',
-          message: _wasConnected
-              ? 'Sign in again to see your courses and deadlines.'
-              : null,
-          ended: _wasConnected,
-          scene: DeskScene.courses,
-          signedIn: widget.store?.studentPortal.authenticated ?? false,
-          gives: const [
-            RidgeBenefit(
-              PhosphorIconsDuotone.calendarCheck,
-              'What’s due, here and on Home',
-              RidgeHue.disa,
-            ),
-            RidgeBenefit(
-              PhosphorIconsDuotone.megaphoneSimple,
-              'Announcements from your courses',
-              RidgeHue.atlantic,
-            ),
-            RidgeBenefit(
-              PhosphorIconsDuotone.chartBar,
-              'New marks and feedback',
-              RidgeHue.fynbos,
-            ),
-            RidgeBenefit(
-              PhosphorIconsDuotone.chats,
-              'Discussions you can reply to',
-              RidgeHue.erica,
-            ),
-          ],
-          onSignIn: connect,
         ),
       ];
     }

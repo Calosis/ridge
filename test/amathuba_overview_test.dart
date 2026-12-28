@@ -460,6 +460,7 @@ void main() {
                 ('middle', -7),
                 ('now', 0),
                 ('end', 7),
+                ('later', 14),
               ])
                 name: overviewNow.add(Duration(days: days)).toIso8601String(),
             });
@@ -805,6 +806,11 @@ void main() {
   testWidgets('deadlines from the last time wait with the student', (
     tester,
   ) async {
+    // As tall as a phone, so that the courses are in view below the deadlines.
+    tester.view
+      ..devicePixelRatio = 1
+      ..physicalSize = const Size(412, 892);
+    addTearDown(tester.view.reset);
     final feed = CourseworkFeed.instance;
     addTearDown(feed.clear);
     final work = Completer<void>();
@@ -1160,9 +1166,16 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.text('Your courses'), findsOneWidget);
         expect(find.text('Exam venue changed'), findsOneWidget);
-        // The mark, in the feed and beside "Marks".
-        expect(find.textContaining('18 / 20'), findsNWidgets(2));
-        expect(find.text('3 new in CSC2001F'), findsOneWidget);
+        // The mark is in the news, so its door doesn't say it again.
+        expect(find.textContaining('90%'), findsOneWidget);
+        expect(
+          find.textContaining(RegExp(r'^All\smarks\sand\sfeedback$')),
+          findsOneWidget,
+        );
+        expect(
+          find.textContaining(RegExp(r'^3\snew\sin\sCSC2001F$')),
+          findsOneWidget,
+        );
         expect(find.textContaining('Tutorial 8'), findsOneWidget);
         expect(find.text('Practical report'), findsOneWidget);
         expect(tester.takeException(), isNull);

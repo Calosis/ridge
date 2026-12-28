@@ -270,7 +270,7 @@ class SelectableRow extends StatelessWidget {
         onTap: onTap,
         depth: .985,
         child: AnimatedContainer(
-          duration: context.reduceMotion ? Duration.zero : RidgeMotion.quick,
+          duration: context.motion(RidgeMotion.quick),
           decoration: ShapeDecoration(
             color: fill.withValues(alpha: selected ? fill.a : 0),
             shape: ridgeShape(RidgeRadius.control),

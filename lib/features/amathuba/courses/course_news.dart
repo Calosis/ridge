@@ -6,7 +6,8 @@ import '../../../core/campus_clock.dart';
 import '../../../theme/ridge_theme.dart';
 import '../../../ui/ridge_components.dart';
 import '../amathuba_updates_page.dart';
-import '../update_row.dart';
+import '../news/news_line.dart';
+import '../update_row.dart' show distinctUpdates;
 import '../updates_seen.dart';
 
 /// The top of a course: what is new in it, or the latest thing that was. Draws
@@ -73,40 +74,57 @@ class _CourseNewsState extends State<CourseNews> {
         final seen = UpdatesSeen.instance;
         final fresh = items.where(seen.isNew).toList();
         final shown = fresh.isEmpty ? items.take(1) : fresh.take(_shown);
-        if (shown.isEmpty) return const SizedBox(width: double.infinity);
-        return Padding(
-          padding: const EdgeInsets.only(bottom: RidgeSpace.xl),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              RidgeSection(
-                fresh.isEmpty ? 'Latest news' : '${fresh.length} new',
-                first: true,
-                action: 'All updates',
-                onAction: widget.onAll,
-              ),
-              RidgeGroup(
-                inset: updateRowInset,
-                children: [
-                  for (final update in shown)
-                    UpdateRow(
-                      key: ValueKey(update.id),
-                      update: update,
-                      now: ClockScope.now(context),
-                      isNew: seen.isNew(update),
-                      showCourse: false,
-                      onTap: switch (updatePage(update, widget.client)) {
-                        final page? => () {
-                          seen.open(update);
-                          RidgeListDetail.open(context, page, id: update.id);
-                        },
-                        null => null,
-                      },
-                    ),
-                ],
-              ),
-            ],
-          ),
+        return RidgeArrival(
+          stamp: shown.isEmpty
+              ? null
+              : [
+                  fresh.isEmpty,
+                  for (final update in shown) update.id,
+                ].join(' '),
+          child: shown.isEmpty
+              ? const SizedBox(width: double.infinity)
+              : Padding(
+                  padding: const EdgeInsets.only(bottom: RidgeSpace.xl),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      RidgeSection(
+                        fresh.isEmpty ? 'Latest news' : 'What’s new',
+                        first: true,
+                        action: 'All updates',
+                        onAction: widget.onAll,
+                      ),
+                      RidgeGroup(
+                        inset: NewsLine.inset(context),
+                        children: [
+                          for (final update in shown)
+                            NewsLine(
+                              key: ValueKey(update.id),
+                              update: update,
+                              now: ClockScope.now(context),
+                              isNew: seen.isNew(update),
+                              showCourse: false,
+                              arrow: true,
+                              onOpen: switch (updatePage(
+                                update,
+                                widget.client,
+                              )) {
+                                final page? => () {
+                                  seen.open(update);
+                                  RidgeListDetail.open(
+                                    context,
+                                    page,
+                                    id: update.id,
+                                  );
+                                },
+                                null => null,
+                              },
+                            ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
         );
       },
     );

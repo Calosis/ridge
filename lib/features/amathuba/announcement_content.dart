@@ -11,6 +11,7 @@ import '../../theme/ridge_theme.dart';
 import '../../ui/ridge_components.dart';
 import '../../ui/ridge_skeleton.dart';
 import 'assignments/learning_file_row.dart';
+import 'files_saved.dart';
 import 'learning_web_button.dart';
 
 /// The words of an announcement and what only the news of its course has: the
@@ -165,6 +166,7 @@ class _AnnouncementContentState extends State<AnnouncementContent> {
                     key: ValueKey(file.id),
                     file: file,
                     client: widget.client,
+                    shelf: FileShelf.announcements,
                     path: () => widget.client.announcementFilePath(news, file),
                   ),
               ],

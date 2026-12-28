@@ -11,12 +11,16 @@ import '../../../data/portal/student_models.dart';
 import '../../../theme/ridge_theme.dart';
 import '../../../ui/ridge_components.dart';
 import '../../../ui/ridge_skeleton.dart';
+import '../../campus_info/date_leaf.dart';
 import '../learning_blank.dart';
 import '../learning_content.dart';
 import '../learning_course_components.dart';
 import '../learning_web_button.dart';
+import '../work_row.dart' show WorkLeaf;
 import 'activity_parts.dart';
 import 'amathuba_assignment_page.dart';
+import 'work_lead.dart';
+import 'work_picture.dart' show WorkSheet;
 
 /// What is still to hand in, most urgent first. Handed-in work settles at the
 /// end of the list.
@@ -207,6 +211,7 @@ class _AssignmentBrowserState extends State<_AssignmentBrowser> {
     final now = ClockScope.now(context);
     final selected = RidgeListDetail.selected(context);
     if (widget.items.isEmpty) {
+      // In words alone: the place of the course stands right above.
       return LearningBlank(
         title: 'No assignments',
         message: 'They show up here when your lecturer adds them to Amathuba.',
@@ -233,17 +238,29 @@ class _AssignmentBrowserState extends State<_AssignmentBrowser> {
     ].where((section) => section.$2.isNotEmpty).toList();
     final browsing = filter == _Filter.all && query.trim().isEmpty;
     final (answer, detail) = _answer(items, stages, now);
+    // The nearest deadline is the answer to the page, so it gets the room.
+    final (first, urgent) = sections.firstOrNull ?? (null, null);
+    final lead = browsing && first != null && first.open
+        ? urgent!.where((item) => item.due != null).firstOrNull
+        : null;
+    final lists = [
+      for (final (stage, work) in sections)
+        (stage, [...work.where((item) => item != lead)]),
+    ].where((section) => section.$2.isNotEmpty).toList();
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        SearchableAnswer(
-          answer,
-          detail: detail,
-          searchHint: 'Search assignments',
-          query: query,
-          onSearch: items.length > 4 || query.isNotEmpty
-              ? (value) => setState(() => query = value)
-              : null,
+        RidgeArrival(
+          stamp: '$answer $detail',
+          child: SearchableAnswer(
+            answer,
+            detail: detail,
+            searchHint: 'Search assignments',
+            query: query,
+            onSearch: items.length > 4 || query.isNotEmpty
+                ? (value) => setState(() => query = value)
+                : null,
+          ),
         ),
         if (items.length > 4)
           Padding(
@@ -285,7 +302,17 @@ class _AssignmentBrowserState extends State<_AssignmentBrowser> {
                   gap: RidgeSpace.xl,
                   runGap: 20,
                   children: [
-                    for (final (index, (stage, work)) in sections.indexed)
+                    if (lead != null)
+                      _Next(
+                        key: const ValueKey('next'),
+                        course: widget.courseSeed,
+                        assignment: lead,
+                        receipt: _receipts[lead.id],
+                        now: now,
+                        selected: selected == _id(lead),
+                        onTap: () => _open(lead),
+                      ),
+                    for (final (stage, work) in lists)
                       Column(
                         key: ValueKey(stage),
                         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -293,7 +320,6 @@ class _AssignmentBrowserState extends State<_AssignmentBrowser> {
                           stage,
                           work,
                           now,
-                          index == 0,
                           browsing,
                           selected,
                         ),
@@ -341,54 +367,36 @@ class _AssignmentBrowserState extends State<_AssignmentBrowser> {
     AssignmentStage stage,
     List<AmathubaAssignment> work,
     DateTime now,
-    bool first,
     bool browsing,
     Object? selected,
   ) {
-    // The nearest deadline is the answer to the page, so it gets the room.
-    final urgent =
-        first &&
-        browsing &&
-        (stage == AssignmentStage.overdue || stage == AssignmentStage.soon);
-    final rest = urgent ? work.skip(1).toList() : work;
-    final folds = browsing && !stage.open && rest.length > 4;
+    final folds = browsing && !stage.open && work.length > 4;
     final open = _expanded.contains(stage);
-    final shown = folds && !open ? rest.take(3) : rest;
+    final shown = folds && !open ? work.take(3) : work;
     return [
       RidgeSection(stage.title, first: true),
-      if (urgent)
-        _NextDeadline(
-          assignment: work.first,
-          receipt: _receipts[work.first.id],
-          overdue: stage == AssignmentStage.overdue,
-          now: now,
-          selected: selected == _id(work.first),
-          onTap: () => _open(work.first),
+      RidgeResize(
+        child: RidgeGroup(
+          inset: 76,
+          children: [
+            for (final item in shown)
+              _AssignmentRow(
+                key: ValueKey(item.id),
+                assignment: item,
+                receipt: _receipts[item.id],
+                stage: stage,
+                now: now,
+                selected: selected == _id(item),
+                onTap: () => _open(item),
+              ),
+          ],
         ),
-      if (urgent && rest.isNotEmpty) const SizedBox(height: RidgeSpace.m),
-      if (rest.isNotEmpty)
-        RidgeResize(
-          child: RidgeGroup(
-            inset: 72,
-            children: [
-              for (final item in shown)
-                _AssignmentRow(
-                  key: ValueKey(item.id),
-                  assignment: item,
-                  receipt: _receipts[item.id],
-                  stage: stage,
-                  now: now,
-                  selected: selected == _id(item),
-                  onTap: () => _open(item),
-                ),
-            ],
-          ),
-        ),
+      ),
       if (folds)
         Align(
           alignment: Alignment.centerLeft,
           child: RidgeButton(
-            label: open ? 'Show fewer' : 'Show all ${rest.length}',
+            label: open ? 'Show fewer' : 'Show all ${work.length}',
             variant: RidgeButtonStyle.quiet,
             small: true,
             onPressed: () => setState(
@@ -535,21 +543,38 @@ class _NothingMatches extends StatelessWidget {
   };
 }
 
-/// The nearest deadline: when, what, and a dial that empties over its last
-/// week.
-class _NextDeadline extends StatelessWidget {
-  const _NextDeadline({
+/// What is on the desk for a [receipt]. Only what Amathuba said counts: while
+/// nobody knows, it is a sheet of paper and no more.
+WorkSheet workSheetOf(
+  AmathubaAssignment assignment,
+  AssignmentReceipt? receipt,
+  DateTime now,
+) {
+  if (receipt?.score != null) return WorkSheet.marked;
+  if (receipt?.state == ReceiptState.submitted) return WorkSheet.given;
+  final start = assignment.start;
+  if (start != null && uctTime(start).isAfter(now)) return WorkSheet.shut;
+  return receipt?.state == ReceiptState.none &&
+          assignmentStage(assignment, receipt, now).open
+      ? WorkSheet.open
+      : WorkSheet.still;
+}
+
+/// The nearest deadline: how long there is, for what, and until when.
+class _Next extends StatelessWidget {
+  const _Next({
+    super.key,
+    required this.course,
     required this.assignment,
     required this.receipt,
-    required this.overdue,
     required this.now,
     required this.selected,
     required this.onTap,
   });
 
+  final String? course;
   final AmathubaAssignment assignment;
   final AssignmentReceipt? receipt;
-  final bool overdue;
   final DateTime now;
   final bool selected;
   final VoidCallback onTap;
@@ -557,68 +582,46 @@ class _NextDeadline extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = context.rc;
+    final due = assignment.due!, start = assignment.start;
+    // Past its due date, but Amathuba still takes it until it closes.
+    final overdue = uctTime(due).isBefore(now);
+    final until = overdue ? assignment.close! : due;
     final (label, icon, color) = _receiptLabel(context, receipt, now);
-    final until = overdue ? assignment.close! : assignment.due!;
-    final stacked = stacksDial(context);
-    final words = Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(
-          overdue
-              ? 'Closes ${inSentence(plainDeadline(until, now))}'
-              : plainDeadline(until, now),
-          style: context.type.heading,
-        ),
-        const SizedBox(height: 5),
-        Text(
-          assignment.name,
-          maxLines: 3,
-          overflow: TextOverflow.ellipsis,
-          style: context.type.lead,
-        ),
-        const SizedBox(height: RidgeSpace.m),
+    final was = 'Was due ${inSentence(plainDeadline(due, now))}';
+    final opens = start != null && uctTime(start).isAfter(now)
+        ? 'Opens ${inSentence(plainDeadline(start, now))}'
+        : null;
+    return WorkLead(
+      course: course,
+      sheet: workSheetOf(assignment, receipt, now),
+      until: until,
+      now: now,
+      title: assignment.name,
+      when:
+          '${overdue ? 'Closes' : 'Due'} '
+          '${inSentence(plainDeadline(until, now))}',
+      facts: [
         if (overdue)
-          ActivityFact(
-            'Was due ${inSentence(plainDeadline(assignment.due!, now))}',
-            icon: PhosphorIconsFill.warning,
-            color: c.amber,
-          ),
-        ActivityFact(label, icon: icon, color: color),
+          ActivityFact(was, icon: PhosphorIconsFill.warning, color: c.amber),
+        if (opens != null)
+          ActivityFact(opens, icon: PhosphorIconsBold.lockSimple)
+        else
+          ActivityFact(label, icon: icon, color: color),
         if (assignment.group)
           const ActivityFact(
             'Group assignment',
             icon: PhosphorIconsBold.usersThree,
           ),
       ],
-    );
-    final dial = DeadlineDial(
-      until: until,
-      window: overdue
-          ? assignment.close!.difference(assignment.due!)
-          : const Duration(days: 7),
-      color: overdue ? c.amber : c.sun,
-      now: now,
-    );
-    return Semantics(
-      selected: selected ? true : null,
-      child: RidgeCard(
-        onTap: onTap,
-        color: selected ? Color.alphaBlend(c.neutralFill, c.surface) : null,
-        child: stacked
-            ? Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                spacing: RidgeSpace.m,
-                children: [dial, words],
-              )
-            : Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                spacing: RidgeSpace.l,
-                children: [
-                  Expanded(child: words),
-                  dial,
-                ],
-              ),
-      ),
+      spokenFacts: [
+        if (overdue) was,
+        opens ?? label,
+        if (assignment.group) 'Group assignment',
+      ],
+      // The header over it has the course already.
+      framed: false,
+      selected: selected,
+      onTap: onTap,
     );
   }
 }
@@ -671,28 +674,26 @@ class _AssignmentRow extends StatelessWidget {
     final c = context.rc;
     final settled = stage == AssignmentStage.done;
     final (label, icon, color) = _receiptLabel(context, receipt, now);
+    // Open work is not handed in yet: that is why it is listed. Rows only speak
+    // up when there is something else to say. Nor is there anything to say about
+    // past work that Amathuba says nothing about.
+    final speaks = stage.open
+        ? receipt?.state != ReceiptState.none
+        : receipt?.state != ReceiptState.unavailable &&
+              receipt?.state != ReceiptState.refused;
     final due = assignment.due;
     final timing = [?_timing, if (assignment.group) 'Group'].join(' · ');
     return SelectableRow(
       selected: selected,
       onTap: onTap,
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(14, 13, 16, 13),
+        padding: const EdgeInsets.fromLTRB(16, 13, 16, 13),
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            SizedBox(
-              width: 44,
-              child: settled
-                  ? const _SettledMark()
-                  : due == null
-                  ? Icon(
-                      PhosphorIconsDuotone.calendarBlank,
-                      size: 28,
-                      color: c.ink3,
-                    )
-                  : _DayBlock(due, quiet: !stage.open),
-            ),
+            settled
+                ? const _SettledMark()
+                : WorkLeaf(due, now: now, over: !stage.open),
             const SizedBox(width: 14),
             Expanded(
               child: Column(
@@ -700,7 +701,7 @@ class _AssignmentRow extends StatelessWidget {
                 children: [
                   Text(
                     assignment.name,
-                    maxLines: 3,
+                    maxLines: largeText(context) ? 8 : 3,
                     overflow: TextOverflow.ellipsis,
                     style: context.type.lead.copyWith(
                       color: stage.open ? c.ink : c.ink2,
@@ -714,19 +715,18 @@ class _AssignmentRow extends StatelessWidget {
                         color: stage == AssignmentStage.soon ? c.ink : c.ink2,
                       ),
                     ),
-                  // Open work is not handed in yet: that is why it is listed.
-                  // Rows only speak up when there is something else to say.
-                  // Nor is there anything to say about past work that Amathuba
-                  // says nothing about.
-                  if (stage.open
-                      ? receipt?.state != ReceiptState.none
-                      : receipt?.state != ReceiptState.unavailable &&
-                            receipt?.state != ReceiptState.refused)
-                    ActivityFact(
-                      label,
-                      icon: settled ? null : icon,
-                      color: color,
-                    ),
+                  // The line folds away once there is nothing to say, so that
+                  // the rows below don't jump.
+                  ActivitySwitch(
+                    value: speaks ? label : '',
+                    child: speaks
+                        ? ActivityFact(
+                            label,
+                            icon: settled ? null : icon,
+                            color: color,
+                          )
+                        : const SizedBox.shrink(),
+                  ),
                 ],
               ),
             ),
@@ -750,56 +750,26 @@ class _AssignmentRow extends StatelessWidget {
   }
 }
 
-/// A date as it looks on a wall calendar.
-class _DayBlock extends StatelessWidget {
-  const _DayBlock(this.date, {required this.quiet});
-
-  final DateTime date;
-  final bool quiet;
-
-  @override
-  Widget build(BuildContext context) {
-    final c = context.rc;
-    final local = uctTime(date);
-    return Semantics(
-      label: plainDay(date, ClockScope.now(context)),
-      excludeSemantics: true,
-      child: FittedBox(
-        fit: BoxFit.scaleDown,
-        child: Column(
-          children: [
-            Text(
-              '${local.day}',
-              style: context.type
-                  .figure(24)
-                  .copyWith(color: quiet ? c.ink3 : c.ink),
-            ),
-            const SizedBox(height: 1),
-            Text(
-              campusMonths[local.month - 1].substring(0, 3),
-              style: context.type.micro.copyWith(color: quiet ? c.ink3 : null),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
 class _SettledMark extends StatelessWidget {
   const _SettledMark();
 
   @override
-  Widget build(BuildContext context) => Align(
-    alignment: Alignment.topCenter,
-    child: Container(
-      width: 32,
-      height: 32,
-      decoration: BoxDecoration(
-        shape: BoxShape.circle,
-        color: context.rc.washOf(context.rc.fynbos),
+  Widget build(BuildContext context) => SizedBox(
+    width: DateLeaf.widthIn(context),
+    child: Center(
+      child: Container(
+        width: 32,
+        height: 32,
+        decoration: BoxDecoration(
+          shape: BoxShape.circle,
+          color: context.rc.washOf(context.rc.fynbos),
+        ),
+        child: Icon(
+          PhosphorIconsBold.check,
+          size: 15,
+          color: context.rc.fynbos,
+        ),
       ),
-      child: Icon(PhosphorIconsBold.check, size: 15, color: context.rc.fynbos),
     ),
   );
 }
@@ -828,7 +798,7 @@ class _RowMark extends StatelessWidget {
   );
 }
 
-class _AssignmentsLoading extends StatelessWidget {
+class _AssignmentsLoading extends StatelessWidget implements RidgeStandIn {
   const _AssignmentsLoading();
 
   @override
@@ -843,7 +813,7 @@ class _AssignmentsLoading extends StatelessWidget {
         const SizedBox(height: 34),
         const SkeletonBlock(
           width: double.infinity,
-          height: 132,
+          height: 270,
           radius: RidgeRadius.card,
         ),
         const SizedBox(height: 34),

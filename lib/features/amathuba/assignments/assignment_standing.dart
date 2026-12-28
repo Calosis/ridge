@@ -8,36 +8,29 @@ import '../../../data/portal/student_models.dart';
 import '../../../theme/ridge_theme.dart';
 import '../../../ui/ridge_components.dart';
 import '../../../ui/ridge_skeleton.dart';
-import '../learning_course_components.dart';
 import '../reading/lecturer_html.dart';
 import 'activity_parts.dart';
 
-/// Every answer about an assignment on one card: when it is due, how to hand it
-/// in, what it counts out of, what Amathuba has received, and the mark.
+/// What goes with the deadline, on one card: from when until when, how to hand
+/// it in, what it counts out of, and whether Amathuba has something yet.
 class AssignmentStanding extends StatelessWidget {
   const AssignmentStanding({
     super.key,
     required this.assignment,
     required this.receipt,
-    required this.submissions,
+    required this.marked,
     required this.error,
     this.refused = false,
     required this.onRetry,
-    this.handedIn = const [],
-    this.marks = const [],
   });
 
   final AmathubaAssignment assignment;
 
-  /// What was handed in, newest first.
-  final List<Widget> handedIn;
-
-  /// Released marks.
-  final List<Widget> marks;
-
   /// Null while the first check is running.
   final AssignmentReceipt? receipt;
-  final int submissions;
+
+  /// Whether a mark is released, which then stands on a card of its own.
+  final bool marked;
   final String? error;
 
   /// The [error] is that Amathuba does not let Ridge see it.
@@ -48,121 +41,79 @@ class AssignmentStanding extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = context.rc;
     final now = ClockScope.now(context);
+    final start = assignment.start;
     final due = assignment.due;
     final close = assignment.close;
     final settled = receipt?.settled ?? false;
+    final submitted = receipt?.state == ReceiptState.submitted;
     final past = due != null && uctTime(due).isBefore(now);
     final closed = close != null && uctTime(close).isBefore(now);
     final closesWithDue =
         due != null && (close?.isAtSameMomentAs(due) ?? false);
     final late = past && close != null && !closed && !settled;
-    final soon =
-        due != null &&
-        !past &&
-        !settled &&
-        uctTime(due).difference(now) < const Duration(days: 7);
-    final dial = soon || late
-        ? DeadlineDial(
-            until: soon ? due : close!,
-            now: now,
-            window: soon ? const Duration(days: 7) : close!.difference(due),
-            color: soon ? c.sun : c.amber,
-          )
-        : null;
-    final words = Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        if (due != null) ...[
-          Text(
-            '${past ? 'Was due' : 'Due'}'
-            '${!closesWithDue
-                ? ''
-                : closed
-                ? ', and closed'
-                : ', and closes'}',
-            style: context.type.meta,
-          ),
-          const SizedBox(height: 3),
-        ],
-        Text(
-          due == null ? 'No due date' : plainDeadline(due, now),
-          // Large text wraps between words, never inside "Tomorrow".
-          style: context.type
-              .figure(largeText(context) ? 21 : 28)
-              .copyWith(color: settled ? c.ink2 : c.ink),
+    final waits = start != null && uctTime(start).isAfter(now);
+    final line = Divider(color: c.line.withValues(alpha: .7));
+    final stops = [
+      if (start != null) (waits ? 'Opens' : 'Opened', start),
+      if (due != null) ('Due', due),
+      if (close != null && !closesWithDue)
+        (closed ? 'Closed' : 'Closes', close),
+    ];
+    final says = [
+      if (late)
+        ActivityFact(
+          'Overdue, but still open until '
+          '${inSentence(plainDeadline(close, now))}',
+          icon: PhosphorIconsFill.warning,
+          color: c.amber,
+          style: context.type.label,
         ),
-        if (due != null) ...[
-          const SizedBox(height: 5),
-          Text(fullDeadline(due, now), style: context.type.meta),
-        ],
-      ],
-    );
+      if (waits)
+        ActivityFact(
+          'Opens ${inSentence(plainDeadline(start, now))}',
+          icon: PhosphorIconsBold.lockSimple,
+          style: context.type.label,
+        ),
+      if (stops.length > 1)
+        _Trail(
+          now: now,
+          handedIn: submitted ? receipt?.date : null,
+          live: !settled,
+          stops: stops,
+        ),
+    ];
     return RidgeCard(
       padding: EdgeInsets.zero,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Padding(
-            padding: const EdgeInsets.all(RidgeSpace.l),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                if (stacksDial(context)) ...[
-                  if (dial != null)
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: RidgeSpace.m),
-                      child: Align(
-                        alignment: AlignmentDirectional.centerStart,
-                        child: dial,
-                      ),
-                    ),
-                  words,
-                ] else
-                  Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    spacing: RidgeSpace.m,
-                    children: [
-                      Expanded(child: words),
-                      ?dial,
-                    ],
-                  ),
-                if (late)
-                  Padding(
-                    padding: const EdgeInsets.only(top: RidgeSpace.m),
-                    child: ActivityFact(
-                      'Overdue, but still open until '
-                      '${inSentence(plainDeadline(close, now))}',
-                      icon: PhosphorIconsFill.warning,
-                      color: c.amber,
-                      style: context.type.label,
-                    ),
-                  ),
-                _Trail(
-                  now: now,
-                  handedIn: receipt?.state == ReceiptState.submitted
-                      ? receipt?.date
-                      : null,
-                  live: !settled,
-                  stops: [
-                    if (assignment.start case final start?)
-                      (uctTime(start).isAfter(now) ? 'Opens' : 'Opened', start),
-                    if (due != null) ('Due', due),
-                    if (close != null && !closesWithDue)
-                      (closed ? 'Closed' : 'Closes', close),
-                  ],
-                ),
-              ],
+          if (says.isNotEmpty) ...[
+            Padding(
+              padding: const EdgeInsets.all(RidgeSpace.l),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                spacing: 14,
+                children: says,
+              ),
             ),
-          ),
-          Divider(color: c.line.withValues(alpha: .7)),
+            line,
+          ],
           Padding(
             padding: const EdgeInsets.all(RidgeSpace.l),
             child: _Terms([
+              if (closesWithDue)
+                (
+                  closed ? 'Was due, and closed' : 'Due, and closes',
+                  fullDeadline(due, now),
+                )
+              // The header says what became of it, not when it was due.
+              else if (due != null && stops.length < 2 && (settled || marked))
+                ('Due', fullDeadline(due, now)),
               ('Hand in', assignment.group ? 'As a group' : 'On your own'),
-              if (assignment.denominator case final outOf?)
+              if (assignment.denominator case final outOf? when !marked)
                 (
                   'Marked',
-                  marks.isEmpty && settled
+                  settled
                       ? 'Out of ${markText(outOf)}, not released yet'
                       : 'Out of ${markText(outOf)}',
                 ),
@@ -171,50 +122,35 @@ class AssignmentStanding extends StatelessWidget {
                 ('Instructions', 'None on Amathuba'),
             ]),
           ),
-          Divider(color: c.line.withValues(alpha: .7)),
-          Padding(
-            padding: const EdgeInsets.all(RidgeSpace.l),
-            child: ActivitySwitch(
-              value: (receipt?.state, error),
-              child: error != null
-                  ? past || closed
-                        ? Text(
-                            'Amathuba didn’t say what you handed in.',
-                            style: context.type.meta,
-                          )
-                        : refused
-                        ? const _StatusRefused()
-                        : _StatusFailed(message: error!, onRetry: onRetry)
-                  : receipt == null
-                  ? const _StatusLoading()
-                  : _Status(
-                      receipt: receipt!,
-                      submissions: submissions,
-                      now: now,
-                    ),
-            ),
-          ),
-          // Outside the switch above, so that a file on its way down is not
-          // interrupted when the status is checked again.
+          // What was handed in has a card of its own.
           ActivityReveal(
-            visible: handedIn.isNotEmpty,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: handedIn,
-            ),
-          ),
-          ActivityReveal(
-            visible: marks.isNotEmpty,
+            visible: !submitted,
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                for (final mark in marks) ...[
-                  Divider(color: c.line.withValues(alpha: .7)),
-                  Padding(
-                    padding: const EdgeInsets.all(RidgeSpace.l),
-                    child: mark,
+                line,
+                Padding(
+                  padding: const EdgeInsets.all(RidgeSpace.l),
+                  child: ActivitySwitch(
+                    value: (receipt?.state, error),
+                    child: error != null
+                        ? past || closed
+                              ? Text(
+                                  'Amathuba didn’t say what you handed in.',
+                                  style: context.type.meta,
+                                )
+                              : refused
+                              ? const _StatusRefused()
+                              : _StatusFailed(message: error!, onRetry: onRetry)
+                        : receipt == null
+                        ? const _StatusLoading()
+                        : _Status(
+                            receipt: receipt!,
+                            over: past && !late,
+                            now: now,
+                          ),
                   ),
-                ],
+                ),
               ],
             ),
           ),
@@ -222,6 +158,131 @@ class AssignmentStanding extends StatelessWidget {
       ),
     );
   }
+}
+
+/// What Amathuba has: how many files, and under the line the files themselves.
+/// That it is handed in, and when, stands in the header over it.
+class AssignmentReceiptCard extends StatelessWidget {
+  const AssignmentReceiptCard({
+    super.key,
+    required this.dated,
+    required this.submissions,
+    required this.files,
+    required this.handedIn,
+  });
+
+  /// Whether Amathuba said when.
+  final bool dated;
+  final int submissions, files;
+
+  /// What was handed in, newest first.
+  final List<Widget> handedIn;
+
+  @override
+  Widget build(BuildContext context) {
+    final green = context.rc.paint(RidgeHue.fynbos);
+    final more = [
+      if (submissions > 1) 'In $submissions submissions',
+      if (!dated) 'No submission date',
+    ].join(' · ');
+    return RidgeCard(
+      padding: EdgeInsets.zero,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.all(RidgeSpace.l),
+            child: Row(
+              children: [
+                _Pop(
+                  child: Container(
+                    width: 38,
+                    height: 38,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: green.solid,
+                    ),
+                    child: Icon(
+                      PhosphorIconsBold.check,
+                      size: 18,
+                      color: green.onSolid,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 14),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(switch (files) {
+                        0 => 'Amathuba has it, without files',
+                        1 => 'Amathuba has 1 file',
+                        _ => 'Amathuba has $files files',
+                      }, style: context.type.heading),
+                      if (more.isNotEmpty) Text(more, style: context.type.meta),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+          if (handedIn.isNotEmpty)
+            ExcludeSemantics(
+              child: CustomPaint(
+                size: const Size(double.infinity, 1.5),
+                painter: _Perforation(context.rc.line),
+              ),
+            ),
+          ...handedIn,
+        ],
+      ),
+    );
+  }
+}
+
+/// Where a receipt would be torn off.
+class _Perforation extends CustomPainter {
+  const _Perforation(this.color);
+
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final path = Path();
+    for (var x = 16.0; x < size.width - 16; x += 9) {
+      path
+        ..moveTo(x, size.height / 2)
+        ..relativeLineTo(4.5, 0);
+    }
+    canvas.drawPath(
+      path,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeCap = StrokeCap.round
+        ..strokeWidth = 1.5
+        ..color = color,
+    );
+  }
+
+  @override
+  bool shouldRepaint(_Perforation old) => old.color != color;
+}
+
+/// Something that lands, once.
+class _Pop extends StatelessWidget {
+  const _Pop({required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => TweenAnimationBuilder<double>(
+    tween: Tween(begin: context.reduceMotion ? 1 : .6, end: 1),
+    duration: RidgeMotion.emphasized,
+    curve: RidgeMotion.settle,
+    builder: (context, scale, child) =>
+        Transform.scale(scale: scale, child: child),
+    child: child,
+  );
 }
 
 /// The conditions, side by side while they fit: "Hand in: As a group".
@@ -249,15 +310,14 @@ class _Terms extends StatelessWidget {
   );
 }
 
+/// Nothing that Amathuba took, or something it only calls completed.
 class _Status extends StatelessWidget {
-  const _Status({
-    required this.receipt,
-    required this.submissions,
-    required this.now,
-  });
+  const _Status({required this.receipt, required this.over, required this.now});
 
   final AssignmentReceipt receipt;
-  final int submissions;
+
+  /// Nothing can be handed in any more, as far as Amathuba says.
+  final bool over;
   final DateTime now;
 
   @override
@@ -266,40 +326,29 @@ class _Status extends StatelessWidget {
     final date = receipt.date == null
         ? null
         : plainDeadline(receipt.date!, now);
-    final handedIn = receipt.state == ReceiptState.submitted;
-    final (title, detail) = switch (receipt.state) {
-      ReceiptState.submitted => (
-        'Handed in',
-        [?date, if (submissions > 1) '$submissions submissions'].join(' · '),
-      ),
-      ReceiptState.completed => (
-        'Completed',
-        [?date, 'No submission on Amathuba'].join(' · '),
-      ),
-      _ => ('No submission on Amathuba', 'You don’t have a receipt yet.'),
-    };
-    final green = c.paint(RidgeHue.fynbos);
+    final completed = receipt.state == ReceiptState.completed;
+    final (title, detail) = completed
+        ? ('Completed', [?date, 'No submission on Amathuba'].join(' · '))
+        : (
+            'No submission on Amathuba',
+            over ? '' : 'You don’t have a receipt yet.',
+          );
     return Row(
       children: [
-        TweenAnimationBuilder<double>(
-          tween: Tween(begin: context.reduceMotion ? 1 : .6, end: 1),
-          duration: RidgeMotion.emphasized,
-          curve: RidgeMotion.settle,
-          builder: (context, scale, child) =>
-              Transform.scale(scale: scale, child: child),
+        _Pop(
           child: Container(
             width: 38,
             height: 38,
             decoration: BoxDecoration(
               shape: BoxShape.circle,
-              color: handedIn ? green.solid : c.neutralFill,
+              color: c.neutralFill,
             ),
             child: Icon(
-              receipt.settled
+              completed
                   ? PhosphorIconsBold.check
                   : PhosphorIconsBold.circleDashed,
               size: 18,
-              color: handedIn ? green.onSolid : c.ink2,
+              color: c.ink2,
             ),
           ),
         ),
@@ -421,7 +470,7 @@ class _Trail extends StatelessWidget {
             MediaQuery.textScalerOf(context).scale(1) <
         340;
     return Padding(
-      padding: const EdgeInsets.only(top: 18),
+      padding: const EdgeInsets.only(top: 2),
       child: Column(
         children: [
           ExcludeSemantics(

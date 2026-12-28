@@ -230,16 +230,23 @@ void main() {
     ];
     await show(tester, snapshot(work));
     double top(String title) => tester.getTopLeft(find.text(title)).dy;
-    expect(top('Late tutorial'), lessThan(top('Practical report')));
-    expect(top('Practical report'), lessThan(top('Essay')));
+    // What can still be handed in leads, then what is overdue, then the rest.
+    expect(top('Practical report'), lessThan(top('Late tutorial')));
+    expect(top('Late tutorial'), lessThan(top('Essay')));
     expect(find.text('After the holidays'), findsNothing);
     // Lateness is said, not only coloured.
     expect(find.bySemanticsLabel(RegExp('3 days overdue')), findsOneWidget);
     expect(find.text('3\u2009d'), findsOneWidget);
     expect(find.text('overdue'), findsOneWidget);
-    expect(find.text('hours'), findsOneWidget);
+    expect(find.text('4'), findsOneWidget);
+    expect(find.text('5 hours left'), findsOneWidget);
     expect(find.bySemanticsLabel(RegExp('5 hours left')), findsOneWidget);
-    expect(find.text('CSC2002S · Today, 15:00'), findsOneWidget);
+    expect(find.text('Due today, 15:00'), findsOneWidget);
+    // The time goes under the course where the two don't fit on one line.
+    expect(
+      find.textContaining(RegExp(r'^CSC2002S( · |\n)Thursday, 10:00$')),
+      findsOneWidget,
+    );
     await tester.tap(find.text('Practical report'));
     expect(opened, ['Practical report']);
 

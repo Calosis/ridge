@@ -158,7 +158,11 @@ class AmathubaDiscussionPost {
           : _optionalAuthorId(json['PostingUserId']),
       date = _date(json['DatePosted']),
       deleted = json['IsDeleted'] == true,
-      approval = json['RequiresApproval'] == true;
+      approval = json['RequiresApproval'] == true,
+      answered = switch (json['ReplyPostIds']) {
+        final List direct => direct.isNotEmpty,
+        _ => null,
+      };
 
   final String id;
   final String threadId;
@@ -170,6 +174,12 @@ class AmathubaDiscussionPost {
   final DateTime? date;
   final bool deleted;
   final bool approval;
+
+  /// Whether anybody has answered this post. Null when Amathuba doesn't say.
+  ///
+  /// Not how many: Amathuba lists only the direct answers here, so the number
+  /// is another one than that of the replies in the thread.
+  final bool? answered;
 
   static String? _optionalAuthorId(Object? value) {
     final id = value?.toString();
@@ -188,13 +198,20 @@ class AmathubaGroupCategory {
       name = json['Name'] as String? ?? 'Group category',
       style = int.tryParse('${json['EnrollmentStyle']}'),
       start = _date(json['SelfEnrollmentStartDate']),
-      end = _date(json['SelfEnrollmentExpiryDate']);
+      end = _date(json['SelfEnrollmentExpiryDate']),
+      places = switch (json['MaxUsersPerGroup']) {
+        final num most when most > 0 => most.toInt(),
+        _ => null,
+      };
 
   final String id;
   final String name;
   final int? style;
   final DateTime? start;
   final DateTime? end;
+
+  /// How many people fit in each group. Null when Amathuba doesn't say.
+  final int? places;
 
   bool canSelfEnroll(DateTime now) =>
       {3, 4, 5}.contains(style) &&

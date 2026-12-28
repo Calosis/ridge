@@ -2,103 +2,45 @@ import '../../../api/amathuba/course_tools_api.dart';
 import '../../../data/amathuba/assignment_deadline.dart';
 import '../../../data/portal/student_models.dart';
 
-/// One reply in reading order, with what is needed to draw the lines that tie
-/// it to the post it answers.
-class ThreadReply {
-  const ThreadReply(
-    this.post, {
-    required this.depth,
-    required this.through,
-    this.answering,
-  });
+/// One reply, and the post it answers when that isn't the question itself.
+typedef ThreadReply = ({
+  AmathubaDiscussionPost post,
+  AmathubaDiscussionPost? answers,
+});
 
-  final AmathubaDiscussionPost post;
-  final int depth;
-
-  /// Depths whose line runs past this reply to a later one.
-  final Set<int> through;
-
-  /// Who this answers, when it sits too deep to show that by position.
-  final String? answering;
-}
-
-class _Node {
-  _Node(this.post, {this.kids = const [], this.answering});
-
-  final AmathubaDiscussionPost post;
-  final List<_Node> kids;
-  final String? answering;
-}
-
-/// Puts replies under the post they answer, oldest first at every level.
-/// Anything deeper than [maxDepth] stays at that depth and names its parent.
-List<ThreadReply> arrangeReplies(
+/// The replies to a question, oldest first. Each comes with everything that was
+/// said about it: a strand, read from its first post down.
+List<List<ThreadReply>> replyStrands(
   Iterable<AmathubaDiscussionPost> posts, {
   required String rootId,
-  int maxDepth = 2,
 }) {
   final replies = posts.where((post) => post.id != rootId).toList();
   final ids = {for (final post in replies) post.id};
   final byParent = <String, List<AmathubaDiscussionPost>>{};
-  final top = <AmathubaDiscussionPost>[];
+  final first = <AmathubaDiscussionPost>[];
   for (final post in replies) {
     final parent = post.parentId;
     if (parent == null || parent == rootId || !ids.contains(parent)) {
-      top.add(post);
+      first.add(post);
     } else {
       byParent.putIfAbsent(parent, () => []).add(post);
     }
   }
 
   final placed = <String>{};
-  Iterable<_Node> flatten(AmathubaDiscussionPost post) sync* {
+  Iterable<ThreadReply> below(AmathubaDiscussionPost post) sync* {
     for (final child in byParent[post.id] ?? <AmathubaDiscussionPost>[]) {
       if (!placed.add(child.id)) continue;
-      yield _Node(child, answering: post.author);
-      yield* flatten(child);
+      yield (post: child, answers: post);
+      yield* below(child);
     }
   }
 
-  List<_Node> level(List<AmathubaDiscussionPost> posts, int depth) => [
-    for (final post in posts)
-      if (placed.add(post.id)) ...[
-        if (depth < maxDepth)
-          _Node(post, kids: level(byParent[post.id] ?? const [], depth + 1))
-        else ...[
-          _Node(post),
-          ...flatten(post),
-        ],
-      ],
-  ];
-
-  final tree = [
-    ...level(top, 0),
+  return [
     // Posts that only answer each other would otherwise never be reached.
-    for (final post in replies)
-      if (placed.add(post.id)) _Node(post),
+    for (final post in [...first, ...replies])
+      if (placed.add(post.id)) [(post: post, answers: null), ...below(post)],
   ];
-
-  final rows = <ThreadReply>[];
-  void write(List<_Node> nodes, int depth, Set<int> through) {
-    for (final (index, node) in nodes.indexed) {
-      final lines = {
-        ...through,
-        if (depth > 0 && index < nodes.length - 1) depth - 1,
-      };
-      rows.add(
-        ThreadReply(
-          node.post,
-          depth: depth,
-          through: lines,
-          answering: node.answering,
-        ),
-      );
-      write(node.kids, depth + 1, lines);
-    }
-  }
-
-  write(tree, 0, const {});
-  return rows;
 }
 
 final _replyPrefix = RegExp(r'^(\s*re\s*:\s*)+', caseSensitive: false);
@@ -154,6 +96,25 @@ String shortAge(DateTime date, DateTime now) {
       : '${since.inHours} hr';
 }
 
+/// Whether a thread was answered, without a number: only the thread itself
+/// knows all of its replies. Null when Amathuba doesn't say.
+String? answeredWord(AmathubaDiscussionPost post) => switch (post.answered) {
+  null => null,
+  true => 'Answered',
+  false => 'No answer yet',
+};
+
+/// "4 threads this week". With [open] there may be more than Ridge has read.
+String threadsThisWeek(int count, {bool open = false}) => switch (count) {
+  0 => 'No threads this week',
+  1 => '1 thread this week',
+  _ => '$count${open ? '+' : ''} threads this week',
+};
+
+/// New to the student, see `TopicsSeen`.
+String newThreads(int count) =>
+    count == 1 ? '1 new thread' : '$count new threads';
+
 /// What the first page of a topic says about how alive it is. Amathuba lists
 /// threads newest first, so this covers new threads but not new replies.
 class TopicActivity {
@@ -170,6 +131,10 @@ class TopicActivity {
   /// Whether there are older threads than these.
   final bool more;
 
+  /// Those that [test] picks.
+  int count(bool Function(AmathubaDiscussionPost thread) test) =>
+      _dated.where(test).length;
+
   AmathubaDiscussionPost? get newest => _dated.fold(
     null,
     (a, b) => a == null || b.date!.isAfter(a.date!) ? b : a,
@@ -177,12 +142,12 @@ class TopicActivity {
 
   /// Threads started in the last seven days. This is not an unread count:
   /// Amathuba does not say what has been read.
-  int thisWeek(DateTime now) => _dated
-      .where(
-        (post) => now.difference(uctTime(post.date!)) < const Duration(days: 7),
-      )
-      .length;
+  int thisWeek(DateTime now) => count((post) => isThisWeek(post, now));
 }
+
+bool isThisWeek(AmathubaDiscussionPost post, DateTime now) =>
+    post.date != null &&
+    now.difference(uctTime(post.date!)) < const Duration(days: 7);
 
 /// Why nothing can be posted here, or null while posting is open.
 String? postingClosed(

@@ -19,13 +19,15 @@ import '../learning_course_components.dart';
 import '../learning_web_button.dart';
 import '../reading/learning_prose.dart';
 import 'amathuba_discussion_posts_page.dart';
-import 'discussion_byline.dart';
 import 'discussion_thread.dart';
+import 'newest_voice.dart';
+import 'topic_row.dart';
+import 'topics_seen.dart';
 
 /// Topics are null when only that forum failed to load.
 typedef _Forum = ({AmathubaDiscussion forum, List<AmathubaDiscussion>? topics});
 
-/// Every forum with its topics under it, and the newest thread in each.
+/// Who wrote last and about what, then every forum with its topics.
 class AmathubaDiscussionsPane extends StatelessWidget {
   const AmathubaDiscussionsPane({
     super.key,
@@ -137,6 +139,15 @@ class _DiscussionBrowserState extends State<_DiscussionBrowser> {
   int? session;
   String query = '';
 
+  /// Every topic has been read once. Until then nobody can say which thread is
+  /// the newest, so a placeholder keeps its room instead of the rows below
+  /// making way for one after the other.
+  bool compared = false;
+
+  /// Whether the student was here before, so that "new" has a beginning. It
+  /// stays as it was when the list was opened.
+  bool returning = false;
+
   String _key(AmathubaDiscussion forum, AmathubaDiscussion topic) =>
       '${forum.id}:${topic.id}';
 
@@ -146,8 +157,25 @@ class _DiscussionBrowserState extends State<_DiscussionBrowser> {
   @override
   void initState() {
     super.initState();
+    TopicsSeen.instance.addListener(_seenChanged);
     unawaited(_loadActivity(preferCached: true));
   }
+
+  @override
+  void dispose() {
+    TopicsSeen.instance.removeListener(_seenChanged);
+    super.dispose();
+  }
+
+  void _seenChanged() {
+    if (mounted) setState(() {});
+  }
+
+  Iterable<(AmathubaDiscussion, AmathubaDiscussion)> get _all => [
+    for (final entry in widget.forums)
+      for (final topic in _topics(entry) ?? const <AmathubaDiscussion>[])
+        (entry.forum, topic),
+  ];
 
   @override
   void didUpdateWidget(covariant _DiscussionBrowser old) {
@@ -165,13 +193,55 @@ class _DiscussionBrowserState extends State<_DiscussionBrowser> {
     bool preferCached = false,
   }) async {
     final run = ++revision;
-    if (forget || session != widget.client.sessionRevision) activity.clear();
+    final seen = TopicsSeen.instance;
+    if (forget || session != widget.client.sessionRevision) {
+      activity.clear();
+      returning = false;
+      compared = false;
+    }
     session = widget.client.sessionRevision;
-    await _inTurns([
-      for (final entry in widget.forums)
-        for (final topic in _topics(entry) ?? const <AmathubaDiscussion>[])
-          (entry.forum, topic),
-    ], (pair) => _loadTopic(pair.$1, pair.$2, run, preferCached: preferCached));
+    final topics = _all.toList();
+    if (topics.isEmpty) return;
+    await Future.wait([
+      seen.load().then((_) {
+        if (!mounted || run != revision) return;
+        final before = seen.since(widget.orgUnitId, topics.first.$2) != null;
+        if (before != returning) setState(() => returning = before);
+      }),
+      _inTurns(
+        topics,
+        (pair) => _loadTopic(pair.$1, pair.$2, run, preferCached: preferCached),
+      ),
+    ]);
+    if (!mounted || run != revision) return;
+    await seen.begin(
+      widget.orgUnitId,
+      _newest?.$3.date,
+      DateTime.now().toUtc(),
+    );
+  }
+
+  /// The newest thread of all, with where it is.
+  (AmathubaDiscussion, AmathubaDiscussion, AmathubaDiscussionPost)?
+  get _newest {
+    (AmathubaDiscussion, AmathubaDiscussion, AmathubaDiscussionPost)? newest;
+    for (final (forum, topic) in _all) {
+      final post = activity[_key(forum, topic)]?.newest;
+      if (post != null &&
+          (newest == null || post.date!.isAfter(newest.$3.date!))) {
+        newest = (forum, topic, post);
+      }
+    }
+    return newest;
+  }
+
+  int? _fresh(AmathubaDiscussion forum, AmathubaDiscussion topic) {
+    if (!returning) return null;
+    final seen = TopicsSeen.instance;
+    final since = seen.since(widget.orgUnitId, topic);
+    return activity[_key(forum, topic)]?.count(
+      (thread) => seen.isNew(thread, since),
+    );
   }
 
   Future<void> _loadTopic(
@@ -195,7 +265,10 @@ class _DiscussionBrowserState extends State<_DiscussionBrowser> {
       // The topic still opens; only its newest thread is unknown.
     }
     if (mounted && run == revision) {
-      setState(() => activity[_key(forum, topic)] = result);
+      setState(() {
+        activity[_key(forum, topic)] = result;
+        compared |= _all.every((e) => activity.containsKey(_key(e.$1, e.$2)));
+      });
     }
   }
 
@@ -218,7 +291,11 @@ class _DiscussionBrowserState extends State<_DiscussionBrowser> {
     await _inTurns(topics, (topic) => _loadTopic(forum, topic, run));
   }
 
-  Future<void> _open(AmathubaDiscussion forum, AmathubaDiscussion topic) async {
+  Future<void> _open(
+    AmathubaDiscussion forum,
+    AmathubaDiscussion topic, [
+    AmathubaDiscussionPost? thread,
+  ]) async {
     final run = revision;
     await ridgePush(
       context,
@@ -226,6 +303,7 @@ class _DiscussionBrowserState extends State<_DiscussionBrowser> {
         orgUnitId: widget.orgUnitId,
         forum: forum,
         topic: topic,
+        thread: thread,
         client: widget.client,
         courseSeed: widget.courseSeed,
       ),
@@ -234,42 +312,41 @@ class _DiscussionBrowserState extends State<_DiscussionBrowser> {
     await _loadTopic(forum, topic, run, preferCached: true);
   }
 
-  (String, String?) _answer(DateTime now) {
-    final all = [
-      for (final entry in widget.forums)
-        for (final topic in _topics(entry) ?? const <AmathubaDiscussion>[])
-          (topic, _key(entry.forum, topic)),
-    ];
-    if (all.any((entry) => !activity.containsKey(entry.$2))) {
+  (String, String?) _answer(DateTime now, {required bool leads}) {
+    if (_all.any((entry) => !activity.containsKey(_key(entry.$1, entry.$2)))) {
       return ('Discussions', 'Looking for new threads');
     }
+    final all = [
+      for (final (forum, topic) in _all) activity[_key(forum, topic)],
+    ];
     if (widget.forums.any((entry) => _topics(entry) == null) ||
-        all.any((entry) => activity[entry.$2] == null)) {
+        all.contains(null)) {
       return ('Discussions', null);
     }
 
-    var count = 0;
-    var open = false;
-    (AmathubaDiscussion, AmathubaDiscussionPost)? newest;
-    for (final (topic, key) in all) {
-      final seen = activity[key]!;
-      final week = seen.thisWeek(now);
-      count += week;
-      open |= seen.more && week >= 50;
-      final post = seen.newest;
-      if (post != null &&
-          (newest == null || post.date!.isAfter(newest.$2.date!))) {
-        newest = (topic, post);
-      }
-    }
+    final newest = _newest;
     if (newest == null) return ('No threads yet', null);
+    final fresh = [for (final (forum, topic) in _all) _fresh(forum, topic) ?? 0]
+        .fold(0, (a, b) => a + b);
+    var week = 0;
+    var open = false;
+    for (final seen in all.nonNulls) {
+      final count = seen.thisWeek(now);
+      week += count;
+      open |= seen.more && count >= 50;
+    }
+    final thisWeek = threadsThisWeek(week, open: open);
+    if (!returning) {
+      return (
+        thisWeek,
+        leads
+            ? null
+            : 'Newest: ${inSentence(postAge(newest.$3.date, now))}, in ${newest.$2.name}',
+      );
+    }
     return (
-      count == 0
-          ? 'No new threads this week'
-          : count == 1
-          ? '1 new thread this week'
-          : '$count${open ? '+' : ''} new threads this week',
-      'Newest: ${inSentence(postAge(newest.$2.date, now))}, in ${newest.$1.name}',
+      fresh == 0 ? 'Nothing new' : newThreads(fresh),
+      'Since you last looked here · $thisWeek',
     );
   }
 
@@ -278,6 +355,7 @@ class _DiscussionBrowserState extends State<_DiscussionBrowser> {
     final now = ClockScope.now(context);
     if (widget.forums.isEmpty) {
       return LearningBlank(
+        place: LearningPlace.talk,
         title: 'No discussions',
         message: 'They show up here when your lecturer opens one on Amathuba.',
         doors: [
@@ -290,6 +368,7 @@ class _DiscussionBrowserState extends State<_DiscussionBrowser> {
       );
     }
 
+    final searching = query.trim().isNotEmpty;
     final total = widget.forums.fold(
       0,
       (sum, entry) => sum + (_topics(entry)?.length ?? 0),
@@ -308,27 +387,65 @@ class _DiscussionBrowserState extends State<_DiscussionBrowser> {
                 topic,
           ],
         ),
-    ].where((s) => query.trim().isEmpty || s.topics.isNotEmpty).toList();
-    final (answer, detail) = _answer(now);
+    ].where((s) => !searching || s.topics.isNotEmpty).toList();
+    final waiting = !compared && total > 0 && !searching;
+    final newest = waiting ? null : _newest;
+    final isNew =
+        returning &&
+        newest != null &&
+        TopicsSeen.instance.isNew(
+          newest.$3,
+          TopicsSeen.instance.since(widget.orgUnitId, newest.$2),
+        );
+    final leads =
+        newest != null &&
+        !searching &&
+        (isThisWeek(newest.$3, now) || (_fresh(newest.$1, newest.$2) ?? 0) > 0);
+    final (answer, detail) = _answer(now, leads: leads);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        SearchableAnswer(
-          answer,
-          detail: detail,
-          searchHint: 'Search topics',
-          query: query,
-          onSearch: total > 5 || query.isNotEmpty
-              ? (value) => setState(() => query = value)
-              : null,
+        RidgeArrival(
+          stamp: waiting ? null : (answer, detail),
+          child: waiting
+              ? const RidgeSkeleton(child: _AnswerLoading())
+              : SearchableAnswer(
+                  answer,
+                  detail: detail,
+                  searchHint: 'Search topics',
+                  query: query,
+                  onSearch: total > 5 || query.isNotEmpty
+                      ? (value) => setState(() => query = value)
+                      : null,
+                ),
         ),
-        ActivitySwitch(
-          value: sections
+        RidgeArrival(
+          stamp: waiting ? null : (leads ? newest.$3.id : '', isNew),
+          child: !waiting && !leads
+              ? const SizedBox(width: double.infinity)
+              : Padding(
+                  padding: const EdgeInsets.only(bottom: RidgeSpace.xxl),
+                  child: ReadableWidth(
+                    child: newest == null
+                        ? const RidgeSkeleton(child: _VoiceLoading())
+                        : NewestVoice(
+                            post: newest.$3,
+                            topic: newest.$2,
+                            client: widget.client,
+                            now: now,
+                            isNew: isNew,
+                            onTap: () => _open(newest.$1, newest.$2, newest.$3),
+                          ),
+                  ),
+                ),
+        ),
+        RidgeArrival(
+          stamp: sections
               .map((s) => '${s.entry.forum.id}/${s.topics.length}')
               .join(' '),
           child: sections.isEmpty
               ? const LearningBlank(
-                  icon: PhosphorIconsRegular.magnifyingGlass,
+                  place: LearningPlace.search,
                   title: 'No matching topics',
                   message: 'Try a different title or keyword.',
                 )
@@ -347,7 +464,7 @@ class _DiscussionBrowserState extends State<_DiscussionBrowser> {
                         onRetry: () => _retry(section.entry.forum),
                         children: [
                           for (final topic in section.topics)
-                            _TopicRow(
+                            TopicRow(
                               key: ValueKey(topic.id),
                               forum: section.entry.forum,
                               topic: topic,
@@ -356,6 +473,8 @@ class _DiscussionBrowserState extends State<_DiscussionBrowser> {
                               ),
                               activity:
                                   activity[_key(section.entry.forum, topic)],
+                              fresh: _fresh(section.entry.forum, topic),
+                              leads: leads && newest.$2 == topic,
                               client: widget.client,
                               now: now,
                               onTap: () => _open(section.entry.forum, topic),
@@ -429,181 +548,52 @@ class _ForumSection extends StatelessWidget {
             ],
           )
         else
-          RidgeGroup(inset: 66, children: children),
+          RidgeGroup(inset: TopicRow.inset, children: children),
       ],
     );
   }
 }
 
-class _TopicRow extends StatelessWidget {
-  const _TopicRow({
-    super.key,
-    required this.forum,
-    required this.topic,
-    required this.loaded,
-    required this.activity,
-    required this.client,
-    required this.now,
-    required this.onTap,
-  });
-
-  final AmathubaDiscussion forum;
-  final AmathubaDiscussion topic;
-  final bool loaded;
-  final TopicActivity? activity;
-  final AmathubaClient client;
-  final DateTime now;
-  final VoidCallback onTap;
+/// Keeps the place of what there is to say about all topics.
+class _AnswerLoading extends StatelessWidget {
+  const _AnswerLoading();
 
   @override
-  Widget build(BuildContext context) {
-    final c = context.rc;
-    final newest = activity?.newest;
-    final closed = postingClosed(forum, topic, DateTime.now(), now) != null;
-    final week = activity?.thisWeek(now) ?? 0;
-    final stacked = largeText(context);
-    final age = newest == null
-        ? null
-        : Text(
-            shortAge(newest.date!, now),
-            style: context.type.micro.copyWith(
-              color: week > 0 ? c.link : c.ink3,
-            ),
-          );
-    return RidgePress(
-      onTap: onTap,
-      depth: .985,
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(14, 14, 16, 14),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            AnimatedSwitcher(
-              duration: RidgeMotion.standard,
-              child: newest == null
-                  ? const _NoThreads()
-                  : DiscussionAvatar(
-                      key: ValueKey(newest.id),
-                      post: newest,
-                      client: client,
-                    ),
-            ),
-            const SizedBox(width: 14),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Expanded(
-                        child: Text(
-                          topic.name,
-                          maxLines: 3,
-                          overflow: TextOverflow.ellipsis,
-                          style: context.type.lead,
-                        ),
-                      ),
-                      if (age != null && !stacked)
-                        Padding(
-                          padding: const EdgeInsets.only(left: 10, top: 2),
-                          child: age,
-                        ),
-                    ],
-                  ),
-                  const SizedBox(height: 2),
-                  _line(context, newest),
-                  if (age != null && stacked) age,
-                  if (week > 1 || topic.group || closed)
-                    Padding(
-                      padding: const EdgeInsets.only(top: RidgeSpace.s),
-                      child: Wrap(
-                        spacing: RidgeSpace.s,
-                        runSpacing: RidgeSpace.xs,
-                        children: [
-                          if (week > 1)
-                            RidgeTag(
-                              '$week${activity!.more && week >= 50 ? '+' : ''} new this week',
-                              color: c.atlantic,
-                            ),
-                          if (topic.group)
-                            const RidgeTag(
-                              'Group discussion',
-                              icon: PhosphorIconsBold.usersThree,
-                            )
-                          else if (closed)
-                            const RidgeTag(
-                              'Read only',
-                              icon: PhosphorIconsBold.lockSimple,
-                            ),
-                        ],
-                      ),
-                    ),
-                ],
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  /// The newest thread, or what the topic is for while there is none.
-  Widget _line(BuildContext context, AmathubaDiscussionPost? newest) {
-    final about = discussionPreview(topic.description);
-    if (newest != null) {
-      return Text.rich(
-        key: ValueKey(newest.id),
-        TextSpan(
-          children: [
-            TextSpan(
-              text: '${shortName(newest.author)}: ',
-              style: context.type.meta.copyWith(
-                color: context.rc.ink,
-                fontWeight: FontWeight.w500,
-              ),
-            ),
-            TextSpan(text: newest.subject),
-          ],
-        ),
-        maxLines: 2,
-        overflow: TextOverflow.ellipsis,
-        style: context.type.meta,
-      );
-    }
-    return Text(
-      about.isNotEmpty
-          ? about
-          : !loaded
-          ? 'Looking for threads'
-          : activity == null
-          ? 'Newest thread didn’t load'
-          : 'No threads yet',
-      key: ValueKey(loaded),
-      maxLines: 2,
-      overflow: TextOverflow.ellipsis,
-      style: context.type.meta,
-    );
-  }
+  Widget build(BuildContext context) => const Padding(
+    padding: EdgeInsets.fromLTRB(0, 9, 0, 21),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      spacing: 13,
+      children: [
+        SkeletonBlock(width: 180, height: 26, radius: RidgeRadius.tag),
+        SkeletonBlock(width: 236),
+      ],
+    ),
+  );
 }
 
-/// Holds the place of a writer until there is one.
-class _NoThreads extends StatelessWidget {
-  const _NoThreads();
+/// Keeps the place of a [NewestVoice].
+class _VoiceLoading extends StatelessWidget {
+  const _VoiceLoading();
 
   @override
-  Widget build(BuildContext context) => Container(
-    width: DiscussionAvatar.size,
-    height: DiscussionAvatar.size,
-    decoration: BoxDecoration(
-      shape: BoxShape.circle,
-      color: context.rc.neutralFill,
-    ),
-    child: Icon(
-      PhosphorIconsRegular.chatCircle,
-      size: 19,
-      color: context.rc.ink2,
-    ),
+  Widget build(BuildContext context) => const Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      SkeletonBlock(
+        width: double.infinity,
+        height: 200,
+        radius: RidgeRadius.card,
+      ),
+      SizedBox(height: 18),
+      Row(
+        children: [
+          SkeletonBlock(width: 42, height: 42, radius: 21),
+          SizedBox(width: 12),
+          SkeletonBlock(width: 150),
+        ],
+      ),
+    ],
   );
 }
 
@@ -615,11 +605,9 @@ class _DiscussionsLoading extends StatelessWidget {
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        const SizedBox(height: 9),
-        const SkeletonBlock(width: 236, height: 26, radius: RidgeRadius.tag),
-        const SizedBox(height: 13),
-        const SkeletonBlock(width: 190),
-        const SizedBox(height: 40),
+        const _AnswerLoading(),
+        const _VoiceLoading(),
+        const SizedBox(height: 34),
         for (var i = 0; i < 2; i++) ...[
           SkeletonBlock(
             width: i == 0 ? 150 : 110,

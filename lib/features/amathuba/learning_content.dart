@@ -47,6 +47,7 @@ class LearningLoad<T> extends StatefulWidget {
     this.paint,
     this.seed,
     this.header,
+    this.scene,
     this.longTitle = false,
     this.pinnedOf,
     this.pinnedHeight = 60,
@@ -81,6 +82,9 @@ class LearningLoad<T> extends StatefulWidget {
   /// The course's seed, so a painted header shows its stretch of the ridge.
   final String? seed;
   final PreferredSizeWidget? header;
+
+  /// The world of the course, behind the title. It needs a [paint].
+  final RidgeHeaderScene? scene;
   final bool longTitle;
 
   /// Controls that stay under the title. Null data while it is loading.
@@ -169,6 +173,7 @@ class _LearningLoadState<T> extends State<LearningLoad<T>>
         paint: widget.paint,
         seed: widget.seed,
         header: widget.header,
+        scene: widget.scene,
         longTitle: widget.longTitle,
         pinned: widget.pinnedOf?.call(data),
         pinnedHeight: widget.pinnedHeight,

@@ -129,38 +129,45 @@ void main() {
   });
 
   group('threads', () {
-    test('put replies under the post they answer, oldest first', () {
-      final rows = arrangeReplies([
+    test('keep a reply and all that was said about it together', () {
+      final strands = replyStrands([
         _post(7),
         _post(10, parent: 7),
         _post(11, parent: 7),
         _post(12, parent: 10, author: 'First'),
         _post(13, parent: 12, author: 'Second'),
         _post(14, parent: 13, author: 'Third'),
+        _post(15, parent: 10, author: 'Fourth'),
       ], rootId: '7');
       expect(
-        [for (final row in rows) (row.post.id, row.depth, row.answering)],
         [
-          ('10', 0, null),
-          ('12', 1, null),
-          ('13', 2, null),
-          // Too deep to indent again, so it says who it answers.
-          ('14', 2, 'Second'),
-          ('11', 0, null),
+          for (final strand in strands)
+            [for (final reply in strand) (reply.post.id, reply.answers?.id)],
+        ],
+        [
+          // Whoever answers the question itself doesn't have to say so.
+          [
+            ('10', null),
+            ('12', '10'),
+            ('13', '12'),
+            ('14', '13'),
+            ('15', '10'),
+          ],
+          [('11', null)],
         ],
       );
     });
 
     test('show every post once, even when its parent is missing or a loop', () {
-      final rows = arrangeReplies([
+      final strands = replyStrands([
         _post(10, parent: 99),
         _post(11, parent: 12),
         _post(12, parent: 11),
       ], rootId: '7');
-      expect(
-        rows.map((row) => row.post.id),
-        unorderedEquals(['10', '11', '12']),
-      );
+      expect([
+        for (final strand in strands)
+          for (final reply in strand) reply.post.id,
+      ], unorderedEquals(['10', '11', '12']));
     });
 
     test('call people by name and never by title', () {

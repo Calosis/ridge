@@ -4,9 +4,14 @@ import 'package:phosphor_icons/phosphor_icons.dart';
 import '../../api/amathuba/amathuba_client.dart';
 import '../../api/amathuba/learning_api.dart';
 import '../../core/campus_clock.dart';
+import '../../data/amathuba/assignment_deadline.dart';
 import '../../data/portal/student_models.dart' show uctTime;
 import '../../theme/ridge_theme.dart';
 import '../../ui/ridge_components.dart';
+import '../../ui/ridge_skeleton.dart' show SkeletonBlock;
+import 'assignments/work_lead.dart';
+import 'assignments/work_picture.dart' show WorkSheet;
+import 'course_labels.dart';
 import 'learning_blank.dart';
 import 'learning_content.dart';
 import 'learning_course_components.dart';
@@ -39,6 +44,9 @@ class _WorkState extends State<AmathubaWorkPage> {
   late AmathubaWorkFilter filter = widget.initialFilter;
   bool busy = false;
   String? error;
+
+  /// The groups that are shown to their end.
+  final _open = <_WorkGroup>{};
 
   @override
   void initState() {
@@ -92,14 +100,29 @@ class _WorkState extends State<AmathubaWorkPage> {
       // Deadlines are real instants; the campus clock runs two hours ahead.
       now.subtract(const Duration(hours: 2)),
     );
+    // What is due next leads, and doesn't stand in the list once more.
+    final lead = switch (filter) {
+      AmathubaWorkFilter.toDo || AmathubaWorkFilter.dueSoon =>
+        (visible
+                .where(
+                  (item) =>
+                      item.due != null && !uctTime(item.due!).isBefore(now),
+                )
+                .toList()
+              ..sort((a, b) => a.due!.compareTo(b.due!)))
+            .firstOrNull,
+      _ => null,
+    };
     final groups = <_WorkGroup, List<AmathubaActivity>>{};
     for (final item in visible) {
+      if (identical(item, lead)) continue;
       groups.putIfAbsent(_WorkGroup.of(item, now), () => []).add(item);
     }
     final ordered = [
       for (final group in _WorkGroup.values)
         if (groups[group] case final items?) (group, group.sort(items)),
     ];
+    final columns = ordered.length > 1 && fitsTwoColumns(context);
     return RidgePage(
       title: 'Work',
       maxWidth: RidgeSpace.maxWide,
@@ -144,36 +167,72 @@ class _WorkState extends State<AmathubaWorkPage> {
                     ),
             ),
           ),
-        if (all == null && busy)
-          const ReadableWidth(child: RowsSkeleton(count: 5)),
-        if (all != null && visible.isEmpty && !showingSnapshot)
-          LearningBlank(
-            title: switch (filter) {
-              AmathubaWorkFilter.toDo => 'Nothing left to do',
-              AmathubaWorkFilter.dueSoon => 'Nothing due in the next 7 days',
-              AmathubaWorkFilter.overdue => 'Nothing overdue',
-              AmathubaWorkFilter.completed => 'Nothing completed yet',
-            },
-            message: 'Ridge shows the last 14 days and the next 28.',
-            icon: PhosphorIconsDuotone.checkCircle,
+        // Seven days without work say nothing about the whole list.
+        if (busy && (all == null || showingSnapshot && visible.isEmpty))
+          const RidgeWaiting(
+            child: ReadableWidth(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                spacing: RidgeSpace.xl,
+                children: [
+                  SkeletonBlock(
+                    width: double.infinity,
+                    height: 300,
+                    radius: RidgeRadius.card,
+                  ),
+                  RowsSkeleton(count: 3),
+                ],
+              ),
+            ),
           ),
-        if (ordered.length > 1 && fitsTwoColumns(context))
+        if (all != null && visible.isEmpty && !showingSnapshot)
+          ReadableWidth(
+            child: WorkClear(
+              title: switch (filter) {
+                AmathubaWorkFilter.toDo => 'Nothing left to do',
+                AmathubaWorkFilter.dueSoon => 'Nothing due in the next 7 days',
+                AmathubaWorkFilter.overdue => 'Nothing overdue',
+                AmathubaWorkFilter.completed => 'Nothing completed yet',
+              },
+              message: 'Ridge shows the last 14 days and the next 28.',
+            ),
+          ),
+        if (columns)
           RidgeColumns(
             flow: true,
             maxColumns: 2,
             gap: RidgeSpace.xl,
             runGap: 0,
             children: [
+              if (lead != null) _lead(context, now, lead),
               for (final (index, (group, items)) in ordered.indexed)
-                _group(context, now, group, items, first: index < 2),
+                _group(
+                  context,
+                  now,
+                  group,
+                  items,
+                  first: index < (lead == null ? 2 : 1),
+                ),
             ],
           )
-        else
+        else ...[
+          if (lead != null)
+            ReadableWidth(
+              key: const ValueKey('lead'),
+              child: _lead(context, now, lead),
+            ),
           for (final (index, (group, items)) in ordered.indexed)
             ReadableWidth(
               key: ValueKey(group),
-              child: _group(context, now, group, items, first: index == 0),
+              child: _group(
+                context,
+                now,
+                group,
+                items,
+                first: index == 0 && lead == null,
+              ),
             ),
+        ],
         if (visible.isNotEmpty)
           Padding(
             padding: const EdgeInsets.only(top: RidgeSpace.l),
@@ -195,34 +254,84 @@ class _WorkState extends State<AmathubaWorkPage> {
     );
   }
 
+  VoidCallback? _opens(BuildContext context, AmathubaActivity item) =>
+      activityPage(item) == null ? null : () => openActivity(context, item);
+
+  Widget _lead(BuildContext context, DateTime now, AmathubaActivity item) {
+    final label = courseLabel(item.course);
+    return WorkLead(
+      key: ValueKey(item.id),
+      course: WorkRow.seedOf(item),
+      sheet: WorkSheet.open,
+      until: item.due!,
+      now: now,
+      title: item.title,
+      when: 'Due ${inSentence(plainDeadline(item.due!, now))}',
+      place: [
+        label.code,
+        label.title,
+      ].where((part) => part.isNotEmpty).join(' · '),
+      onTap: _opens(context, item),
+    );
+  }
+
+  /// So many are shown of what is over, before "Show all".
+  static const _few = 3;
+
   Widget _group(
     BuildContext context,
     DateTime now,
     _WorkGroup group,
     List<AmathubaActivity> items, {
     required bool first,
-  }) => Column(
-    key: ValueKey(group),
-    crossAxisAlignment: CrossAxisAlignment.stretch,
-    children: [
-      RidgeSection(group.title, first: first),
-      RidgeGroup(
-        inset: workRowInset,
-        children: [
-          for (final item in items)
-            WorkRow(
-              key: ValueKey(item.id),
-              item: item,
-              now: now,
-              onTap: switch (activityPage(item)) {
-                _? => () => openActivity(context, item),
-                null => null,
-              },
+  }) {
+    // What is overdue is listed, but what is still to come has the room.
+    final folds =
+        group == _WorkGroup.overdue &&
+        filter == AmathubaWorkFilter.toDo &&
+        items.length > _few + 1;
+    final open = _open.contains(group);
+    final shown = folds && !open ? items.take(_few).toList() : items;
+    return Column(
+      key: ValueKey(group),
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        RidgeSection(group.title, first: first),
+        RidgeArrival(
+          stamp: shown.map((item) => item.id).join(' '),
+          child: RidgeGroup(
+            inset: workDayInset,
+            children: [
+              for (final (i, item) in shown.indexed)
+                WorkRow(
+                  key: ValueKey(item.id),
+                  item: item,
+                  now: now,
+                  dated: i == 0 || !_sameDay(shown[i - 1], item),
+                  onTap: _opens(context, item),
+                ),
+            ],
+          ),
+        ),
+        if (folds)
+          Align(
+            alignment: Alignment.centerLeft,
+            child: RidgeButton(
+              label: open ? 'Show fewer' : 'Show all ${items.length}',
+              variant: RidgeButtonStyle.quiet,
+              small: true,
+              onPressed: () =>
+                  setState(() => open ? _open.remove(group) : _open.add(group)),
             ),
-        ],
-      ),
-    ],
-  );
+          ),
+      ],
+    );
+  }
+
+  static bool _sameDay(AmathubaActivity a, AmathubaActivity b) =>
+      a.due != null &&
+      b.due != null &&
+      DateUtils.isSameDay(uctTime(a.due!), uctTime(b.due!));
 }
 
 /// The order of the list: what needs the student first.
