@@ -170,13 +170,22 @@ class ScheduleTimeline extends StatelessWidget {
     final children = <Widget>[];
     for (final (index, event) in stop.events.indexed) {
       if (index > 0) {
+        // How long both are on, when their ends are known.
         final own = end(event), start = uctTime(event.start!);
-        final shared = (own.isBefore(until) ? own : until).difference(start);
+        final both = own.isBefore(until) ? own : until;
+        final shared = both.difference(start);
         if (own.isAfter(until)) until = own;
         children.add(
-          _Overlap(
-            inset: columns.words,
-            span: shared.inMinutes > 0 ? shared : null,
+          _Between(
+            columns: columns,
+            icon: PhosphorIconsDuotone.stack,
+            color: context.rc.kelp,
+            title: shared.inMinutes > 0
+                ? '${spanLabel(shared)} overlap'
+                : 'Overlap',
+            times: shared.inMinutes > 0
+                ? '${clockTime(start)} to ${clockTime(both)}'
+                : null,
           ),
         );
       }
@@ -288,9 +297,6 @@ class _Columns {
 
   final double time;
   final bool stacked;
-
-  /// Where the words start.
-  double get words => stacked ? _edge : _edge + time + _between;
 }
 
 /// One event on its sheet: when, what and where, and whose it is.
@@ -496,31 +502,67 @@ class _Mark extends StatelessWidget {
   }
 }
 
-/// Between two events that are on at the same time.
-class _Overlap extends StatelessWidget {
-  const _Overlap({required this.inset, required this.span});
+/// What is said between two events: a hollow between their sheets, with its
+/// picture under the times and its words under the names.
+class _Between extends StatelessWidget {
+  const _Between({
+    required this.columns,
+    required this.icon,
+    required this.color,
+    required this.title,
+    this.times,
+    this.end,
+  });
 
-  final double inset;
-
-  /// How long both are on, when their ends are known.
-  final Duration? span;
+  final _Columns columns;
+  final IconData icon;
+  final Color color;
+  final String title;
+  final String? times;
+  final Widget? end;
 
   @override
-  Widget build(BuildContext context) => Padding(
-    padding: EdgeInsets.fromLTRB(inset, 6, 0, 6),
-    child: Row(
-      children: [
-        Icon(PhosphorIconsFill.warning, size: 14, color: context.rc.amber),
-        const SizedBox(width: 6),
-        Expanded(
-          child: Text(
-            span == null ? 'Overlaps' : 'Overlaps for ${spanLabel(span!)}',
-            style: context.type.meta,
+  Widget build(BuildContext context) {
+    final glyph = RidgeGlyph(icon, color: color, size: 40);
+    return Container(
+      margin: const EdgeInsets.symmetric(vertical: RidgeSpace.s),
+      padding: const EdgeInsets.fromLTRB(
+        _Columns._edge,
+        10,
+        _Columns._edge,
+        10,
+      ),
+      decoration: ShapeDecoration(
+        color: context.rc.sunk,
+        shape: ridgeShape(RidgeRadius.card),
+      ),
+      child: Row(
+        children: [
+          if (columns.stacked)
+            Padding(
+              padding: const EdgeInsets.only(right: RidgeSpace.m),
+              child: glyph,
+            )
+          else
+            SizedBox(
+              width: columns.time + _Columns._between,
+              child: Align(alignment: Alignment.centerLeft, child: glyph),
+            ),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(title, style: context.type.label),
+                if (times case final times?)
+                  Text(times, style: context.type.meta),
+              ],
+            ),
           ),
-        ),
-      ],
-    ),
-  );
+          ?end,
+        ],
+      ),
+    );
+  }
 }
 
 /// The time between two classes. A free one is a hollow between their sheets,
@@ -578,46 +620,15 @@ class _Gap extends StatelessWidget {
 
     final c = context.rc;
     final (icon, color) = _picture(c);
-    final glyph = RidgeGlyph(icon, color: color, size: 40);
-    final free = Container(
-      margin: const EdgeInsets.symmetric(vertical: RidgeSpace.s),
-      padding: const EdgeInsets.fromLTRB(
-        _Columns._edge,
-        10,
-        _Columns._edge,
-        10,
-      ),
-      decoration: ShapeDecoration(
-        color: c.sunk,
-        shape: ridgeShape(RidgeRadius.card),
-      ),
-      child: Row(
-        children: [
-          // Under the times of the classes, and the words under their names.
-          if (columns.stacked)
-            Padding(
-              padding: const EdgeInsets.only(right: RidgeSpace.m),
-              child: glyph,
-            )
-          else
-            SizedBox(
-              width: columns.time + _Columns._between,
-              child: Align(alignment: Alignment.centerLeft, child: glyph),
-            ),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text('${spanLabel(gap)} free', style: context.type.label),
-                Text(
-                  '${clockTime(from)} to ${clockTime(until)}',
-                  style: context.type.meta,
-                ),
-              ],
-            ),
-          ),
-          if (onAdd != null)
-            Container(
+    final free = _Between(
+      columns: columns,
+      icon: icon,
+      color: color,
+      title: '${spanLabel(gap)} free',
+      times: '${clockTime(from)} to ${clockTime(until)}',
+      end: onAdd == null
+          ? null
+          : Container(
               width: 32,
               height: 32,
               margin: const EdgeInsets.only(left: RidgeSpace.s),
@@ -627,8 +638,6 @@ class _Gap extends StatelessWidget {
               ),
               child: Icon(PhosphorIconsBold.plus, size: 14, color: c.link),
             ),
-        ],
-      ),
     );
     if (onAdd == null) return free;
 

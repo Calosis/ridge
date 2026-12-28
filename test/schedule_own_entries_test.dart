@@ -401,4 +401,26 @@ void main() {
     expect(eventTitle(event), 'Parallel Programming');
     expect(eventReference(event), 'CSC2002S · Lecture');
   });
+
+  test('Nobody reads a code for the kind of a class', () {
+    addTearDown(CourseNames.instance.clear);
+    CourseNames.instance.fromAmathuba({'CSC2002S': 'Parallel Programming'});
+    for (final (title, name, about) in [
+      ('CSC2002S/PRC', 'Parallel Programming', 'CSC2002S · Practical'),
+      // Ridge doesn't guess what a new code means.
+      ('CSC2002S/XYZ', 'Parallel Programming', 'CSC2002S'),
+      ('CSC2002S', 'Parallel Programming', 'CSC2002S'),
+      // Words are left as they were written.
+      ('CSC2002S visit to the lab', 'CSC2002S visit to the lab', null),
+      ('Input/Output talk', 'Input/Output talk', 'CSC2002S'),
+    ]) {
+      final event = StudentEvent.fromJson({
+        'desc1': title,
+        'courseCode': 'CSC2002S',
+        'start': '2026-10-23T09:00:00+02:00',
+      }, calendar: 'Timetable PI');
+      expect(eventTitle(event), name);
+      expect(eventReference(event), about);
+    }
+  });
 }

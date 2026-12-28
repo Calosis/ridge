@@ -74,7 +74,7 @@ String? eventKind(StudentEvent event) =>
 String eventTitle(StudentEvent event) =>
     isExam(event) && ExamDetails(event).subject.isNotEmpty
     ? ExamDetails(event).subject
-    : eventKind(event) != null && event.courseCode.isNotEmpty
+    : event is! OwnEvent && goesByCourse(event)
     ? CourseNames.instance.nameOf(event.courseCode) ?? event.courseCode
     : event.title.isEmpty
     ? 'Calendar event'

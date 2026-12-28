@@ -724,6 +724,33 @@ void main() {
       expect(closed(tester), isFalse);
     });
 
+    testWidgets('while Ridge looks again, it does not say that UCT is silent', (
+      tester,
+    ) async {
+      final pages = StatusPages()
+        ..instead['uct.ac.za'] = () async => http.Response('', 503);
+      final campus = store(pages);
+      await pump(tester, campus, StatusPage(store: campus), page: true);
+      await tester.pumpAndSettle();
+      expect(find.text('Look again'), findsOneWidget);
+      expect(find.text('Looking at UCT’s notices'), findsNothing);
+
+      final answer = Completer<http.Response>();
+      pages.instead['uct.ac.za'] = () => answer.future;
+      await tester.tap(find.text('Look again'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(find.text('Looking at UCT’s notices'), findsOneWidget);
+      expect(find.text('Look again'), findsNothing);
+      expect(find.byType(RidgeNote), findsNothing);
+      // The shutters don't swing for every attempt.
+      expect(closed(tester), isTrue);
+
+      answer.complete(http.Response('', 503));
+      await answers(tester);
+      expect(find.text('Look again'), findsOneWidget);
+    });
+
     testWidgets('while Ridge looks the board is open, and it says when that '
         'takes long', (tester) async {
       final answer = Completer<http.Response>();

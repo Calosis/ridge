@@ -3,6 +3,7 @@ import '../../data/exams/exam_day.dart';
 import '../../data/exams/exam_details.dart';
 import '../../data/personal/personal_models.dart';
 import '../../data/portal/student_models.dart';
+import '../../data/schedule/class_kind.dart';
 
 /// An exam this many calendar days away, or fewer, is on the page as a card.
 const closeExamDays = 7;
@@ -200,29 +201,13 @@ class TodayClass extends TodayItem {
   @override
   String get courseCode => event.courseCode;
 
-  /// UCT publishes most classes as "CSC2002S/LEC".
-  static final _suffix = RegExp(r'/([A-Z]+)\s*$', caseSensitive: false);
-
   @override
-  String? get kind =>
-      switch ((_suffix.firstMatch(event.title)?.group(1) ?? event.details)
-          .trim()
-          .toUpperCase()) {
-        'LEC' || 'LECTURE' => 'Lecture',
-        'WKS' || 'WORKSHOP' => 'Workshop',
-        'TUT' || 'TUTORIAL' => 'Tutorial',
-        'PRA' || 'PRAC' || 'PRACTICAL' => 'Practical',
-        'LAB' => 'Lab',
-        'SEM' || 'SEMINAR' => 'Seminar',
-        'EXAM' => 'Exam',
-        'TEST' => 'Test',
-        _ => null,
-      };
+  String? get kind => classKind(event);
 
   @override
   String get title {
     final code = event.courseCode;
-    if (code.isNotEmpty && _suffix.hasMatch(event.title)) return name ?? code;
+    if (goesByCourse(event)) return name ?? code;
     if (event.title.isNotEmpty) return event.title;
     return code.isEmpty ? 'Calendar event' : code;
   }

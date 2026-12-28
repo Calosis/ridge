@@ -137,7 +137,7 @@ class _StatusPageState extends State<StatusPage> {
                 padding: ridgeGutters(context).copyWith(top: RidgeSpace.l),
                 sliver: SliverList.list(
                   children: ridgeCascade([
-                    if (note) _trouble(view),
+                    if (note) RidgeResize(child: _trouble(view)),
                     ...posted,
                     ...seen,
                     if (view.phoneIsOffline)
@@ -224,6 +224,11 @@ class _StatusPageState extends State<StatusPage> {
     final website = justSilent(view.now)
         .where((one) => one.service == UctService.website)
         .firstOrNull;
+    // The top of the page says that Ridge is looking. The last attempt is old
+    // news then, and would say the opposite.
+    if (view.looking && website == null) {
+      return const SizedBox(width: double.infinity);
+    }
     // UCT's page is there, and only Ridge can't read it.
     final changed = view.problem == LiveProblem.changed;
     return Padding(
