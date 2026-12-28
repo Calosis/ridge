@@ -9,7 +9,6 @@ import 'package:ridge/data/live/public_holidays.dart';
 import 'package:ridge/data/portal/student_models.dart' show uctTime;
 import 'package:ridge/data/shuttles/shuttle_timetable.dart';
 import 'package:ridge/features/shuttles/next_jammie.dart';
-import 'package:ridge/theme/ridge_colors.dart';
 
 import 'support/uct_vacation.dart';
 
@@ -143,21 +142,60 @@ void main() {
       expect(frameAt(day, '2026-10-20T11:00')['then'], isNull);
     });
 
-    test('the sun steps down while a class is on, and only then', () {
-      expect(frameAt(day, '2026-10-20T09:30')['sun'], isNull);
-      expect(frameAt(day, '2026-10-20T10:01')['sun'], 0);
-      expect(frameAt(day, '2026-10-20T10:16')['sun'], 33);
-      expect(frameAt(day, '2026-10-20T10:31')['sun'], 66);
-      final steps = (day['frames'] as List)
-          .cast<Json>()
-          .map((frame) => frame['at'] as int)
-          .toList();
-      for (var i = 1; i < steps.length; i++) {
-        expect(
-          steps[i] - steps[i - 1],
-          greaterThanOrEqualTo(const Duration(minutes: 15).inMilliseconds),
+    test('nothing changes while a class is on', () {
+      final during = (day['frames'] as List).cast<Json>().where((frame) {
+        final at = DateTime.fromMillisecondsSinceEpoch(
+          frame['at'] as int,
+          isUtc: true,
         );
-      }
+        return at.isAfter(sast('2026-10-20T10:00')) &&
+            at.isBefore(sast('2026-10-20T10:45'));
+      });
+      expect(during, isEmpty);
+      expect(frameAt(day, '2026-10-20T10:31')['label'], 'Now');
+    });
+
+    test('says so when a day is done, or free from the start', () {
+      expect(frameAt(day, '2026-10-20T09:00'), isNot(contains('calm')));
+      expect(frameAt(day, '2026-10-20T16:00')['calm'], 'Done for today');
+      expect(frameAt(day, '2026-10-21T10:00')['calm'], 'Done for today');
+      // None on Thursday. But by then this is an old copy.
+      expect(frameAt(day, '2026-10-22T09:00'), isNot(contains('calm')));
+    });
+
+    test('a day is only called free when that is certain', () {
+      Object? calm(WidgetFacts facts, String time) =>
+          frameAt(snapshot(facts)['day'] as Json, time)['calm'];
+      final next = [lecture('2026-10-28T09:00', end: '2026-10-28T09:45')];
+      // Nothing all week may mean that the timetable is not out yet.
+      expect(calm(student(classes: next), '2026-10-21T09:00'), isNull);
+      expect(calm(student(classes: next), '2026-10-27T09:00'), isNull);
+      expect(
+        calm(
+          student(classes: next, synced: '2026-10-27T08:00'),
+          '2026-10-27T09:00',
+        ),
+        'A free day',
+      );
+      expect(
+        calm(
+          student(classes: next, synced: '2026-10-27T08:00', partial: true),
+          '2026-10-27T09:00',
+        ),
+        isNull,
+      );
+      // Something all day long is on that day.
+      final away = snapshot(
+        student(classes: next, synced: '2026-10-27T08:00'),
+        entries: [
+          WidgetEvent(
+            title: 'Field trip',
+            start: sast('2026-10-27T00:00'),
+            allDay: true,
+          ),
+        ],
+      );
+      expect(frameAt(away['day'] as Json, '2026-10-27T09:00')['calm'], isNull);
     });
 
     test('times are campus times, whatever the phone is set to', () {
@@ -865,6 +903,19 @@ void main() {
     expect((sky['frames'] as List).last, isNot(contains('date')));
   });
 
+  test('a navy header still knows how light it is outside', () {
+    final sky =
+        widgetSnapshot(facts: student(), now: now, campusLight: false)['sky']
+            as Json;
+    for (final (time, light) in [
+      ('2026-10-20T08:30', 'day'),
+      ('2026-10-20T21:00', 'night'),
+    ]) {
+      final frame = frameAt(sky, time);
+      expect((frame['scene'], frame['light']), ('navy', light), reason: time);
+    }
+  });
+
   test('every frame starts later than the one before', () {
     final all = snapshot(
       student(
@@ -880,32 +931,6 @@ void main() {
       expect(starts.first, now.millisecondsSinceEpoch, reason: part);
       expect([...starts]..sort(), starts, reason: part);
       expect(starts.toSet(), hasLength(starts.length), reason: part);
-    }
-  });
-
-  test('an entry of the student keeps its own colour', () {
-    for (final hue in RidgeHue.values) {
-      final all = snapshot(
-        student(),
-        entries: [
-          WidgetEvent(
-            title: 'Rowing',
-            hue: hue.name,
-            start: sast('2026-10-20T17:00'),
-            end: sast('2026-10-20T18:00'),
-          ),
-        ],
-      );
-      final event = ((all['day'] as Json)['events'] as List).single as Json;
-      expect((all['paints'] as List)[event['paint'] as int], [
-        for (final colors in [RidgeColors.day, RidgeColors.night])
-          for (final color in [
-            colors.paint(hue).solid,
-            colors.paint(hue).tone,
-            colors.paint(hue).wash,
-          ])
-            color.toARGB32(),
-      ]);
     }
   });
 

@@ -32,12 +32,6 @@ class WidgetSnapshot private constructor(private val json: JSONObject?) {
     fun nextChange(parts: Collection<Part>, now: Long): Long? =
         parts.flatMap(::frames).map { it.optLong("at") }.filter { it > now }.minOrNull()
 
-    /** Colours as solid, tone and wash for the day, then for the night. */
-    fun paint(index: Int): IntArray? {
-        val values = json?.optJSONArray("paints")?.optJSONArray(index) ?: return null
-        return IntArray(6) { values.optLong(it).toInt() }
-    }
-
     private fun frames(part: Part): List<JSONObject> = part(part)?.optJSONArray("frames").objects()
 
     companion object {

@@ -12,39 +12,27 @@ struct Look {
   let framed: Bool
   let text: Double
 
+  /// Pictures keep their shades: in colour, or in grey where iOS can do that.
+  var shaded: Bool {
+    if #available(iOS 18.0, *) { return true }
+    return painted
+  }
+
   /// The student's text size first, then what a widget has room for.
   func scales(_ most: Double) -> [Double] { widgetScales(text, most: most) }
-
-  func pick(_ shades: WidgetPaint) -> WidgetPaint.Shades { dark ? shades.night : shades.day }
 
   private func own(_ day: UInt32, _ night: UInt32, plain: Double) -> Color {
     painted ? Color(argb: dark ? night : day) : Color.white.opacity(plain)
   }
 
-  var canvas: Color { own(0xFFF4_EFE7, 0xFF19_1A2D, plain: 0) }
   var surface: Color { own(0xFFFF_FCF7, 0xFF2B_2C47, plain: 0.1) }
   var line: Color { own(0xFFE0_D7C9, 0xFF43_4462, plain: 0.3) }
   var ink: Color { own(0xFF0F_1C2E, 0xFFF5_EAE0, plain: 1) }
   var ink2: Color { own(0xFF4A_5464, 0xFFD1_C6D4, plain: 0.85) }
   var ink3: Color { own(0xFF65_6C79, 0xFFB6_B3CB, plain: 0.7) }
 
-  func tone(_ paint: WidgetPaint) -> Color {
-    painted ? Color(argb: pick(paint).tone) : .white
-  }
-
-  func wash(_ paint: WidgetPaint) -> Color {
-    painted ? Color(argb: pick(paint).wash) : Color.white.opacity(0.14)
-  }
-
-  /// A painted cover. In one colour it is a pane that lets the wallpaper through.
-  func cover(_ paint: WidgetPaint) -> Color {
-    painted ? Color(argb: pick(paint).solid) : Color.white.opacity(0.14)
-  }
-
-  /// On paint.
-  static let cream = Color(argb: 0xFFFF_FBF3)
-  static let cream2 = Color(argb: 0xE0FF_FBF3)
-  static let sun = Color(argb: 0xFFF0_A83A)
+  /// Beside "Now".
+  var sun: Color { painted ? Color(argb: 0xFFF0_A83A) : .white }
 }
 
 extension Color {
@@ -186,8 +174,8 @@ struct Figure: View {
       .lineLimit(1)
       .minimumScaleFactor(0.7)
       // The font leaves room above and below that digits do not use.
-      .padding(.top, CGFloat(-size * 0.2))
-      .padding(.bottom, CGFloat(-size * 0.22))
+      .padding(.top, CGFloat(-size * (widgetRise - widgetDigits)))
+      .padding(.bottom, CGFloat(-size * (widgetLine - widgetRise - widgetTail)))
       .accented()
   }
 }

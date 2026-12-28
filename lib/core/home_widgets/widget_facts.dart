@@ -15,7 +15,6 @@ class WidgetEvent {
     this.place = '',
     this.code = '',
     this.name = '',
-    this.hue = '',
     this.exam = false,
     this.id,
   });
@@ -36,8 +35,6 @@ class WidgetEvent {
   /// where there is room for it, as on Today and in Schedule.
   final String name;
 
-  /// The colour the student sees for an entry of their own.
-  final String hue;
   final bool exam;
 
   /// Set on the student's own entries, which can be opened by it.
@@ -57,7 +54,6 @@ class WidgetEvent {
           place: place,
           code: code,
           name: name,
-          hue: hue,
           exam: exam,
           id: id,
         );
@@ -71,7 +67,6 @@ class WidgetEvent {
     if (place.isNotEmpty) 'place': place,
     if (code.isNotEmpty) 'code': code,
     if (name.isNotEmpty) 'name': name,
-    if (hue.isNotEmpty) 'hue': hue,
     if (exam) 'exam': true,
     'id': ?id,
   };
@@ -109,9 +104,6 @@ class WidgetWork {
 
   /// Due on a day, without a time. [due] is then the end of that day.
   final bool wholeDay;
-
-  /// What its pigment is chosen by, the same as on every screen.
-  String get seed => course.isEmpty ? title : course;
 
   Map<String, dynamic> toJson() => {
     'id': id,

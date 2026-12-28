@@ -34,8 +34,7 @@ private let sampleTime = sast("2026-10-20T10:20")
 final class WidgetSnapshotTests: XCTestCase {
   private let small = snapshot(
     """
-    {"v":1,"paints":[[4281030032,1,2,3,4,5]],
-     "day":\(frames(100, 200, 300)),"sky":\(frames(100, 250))}
+    {"v":1,"day":\(frames(100, 200, 300)),"sky":\(frames(100, 250))}
     """)!
 
   func testAFrameLastsUntilTheNextOneStarts() {
@@ -51,7 +50,7 @@ final class WidgetSnapshotTests: XCTestCase {
     XCTAssertEqual(small.day(at: at(97))?.label, "100")
     XCTAssertNil(small.day(at: at(40)))
     // It comes right again by itself.
-    XCTAssertEqual(WidgetSchedule(.upNext, small, from: at(40)).dates, [40, 100, 200, 300].map(at))
+    XCTAssertEqual(WidgetSchedule(.upNext, small, from: at(40)).dates, [40, 100, 200, 250, 300].map(at))
   }
 
   func testAnUnreadableFileIsNoSnapshot() {
@@ -77,18 +76,26 @@ final class WidgetSnapshotTests: XCTestCase {
     XCTAssertEqual(day.head?.title, "")
     XCTAssertEqual(day.then.count, 1)
     XCTAssertNil(day.exam)
-    XCTAssertEqual(day.head?.paint, .navy)
     XCTAssertEqual(odd.work(at: at(1))?.rows, [])
     XCTAssertEqual(odd.jammie(at: at(1))?.trips, [])
   }
 
-  func testColoursAreCountedWithoutASign() {
-    XCTAssertEqual(small.day(at: at(100))?.head?.paint, .navy)
-    let day = snapshot(
-      #"{"v":1,"paints":[[4281030032,1,2,3,4,5]],"day":{"events":[{"paint":0}],"frames":[{"at":0,"head":0}]}}"#
-    )?.day(at: at(1))
-    XCTAssertEqual(day?.head?.paint.day.solid, 0xFF2B_5590)
-    XCTAssertEqual(day?.head?.paint.night, .init(solid: 3, tone: 4, wash: 5))
+  /// What an older Ridge wrote is still there after an update.
+  func testAFileFromAnOlderRidgeStillOpens() throws {
+    let old = try XCTUnwrap(
+      snapshot(
+        """
+        {"v":1,"paints":[[4281030032,1,2,3,4,5]],
+         "day":{"events":[{"title":"Physics","from":"10:00","paint":0}],
+          "frames":[{"at":0,"head":0,"label":"Now","sun":40}]},
+         "work":{"items":[{"title":"Quiz","paint":0,"crop":12}],
+          "frames":[{"at":0,"rows":[{"item":0,"figure":"23:59","unit":"today"}]}]},
+         "sky":{"frames":[{"at":0,"scene":"golden","weekday":"Tuesday"}]}}
+        """))
+    XCTAssertEqual(old.day(at: at(1))?.on, true)
+    XCTAssertNil(old.day(at: at(1))?.calm)
+    XCTAssertEqual(old.work(at: at(1))?.rows.first?.title, "Quiz")
+    XCTAssertEqual(old.sky(at: at(1))?.light, "golden")
   }
 
   func testReadsWhatDartWrites() throws {
@@ -101,7 +108,7 @@ final class WidgetSnapshotTests: XCTestCase {
     XCTAssertEqual(day.then.map(\.from), ["12:00", "14:00"])
     XCTAssertEqual(day.done, "Done at 16:00")
     XCTAssertEqual(day.exam?.label, "Exam in 10 days")
-    XCTAssertNotEqual(day.head?.paint, .navy)
+    XCTAssertTrue(day.on)
 
     let work = try XCTUnwrap(sample.work(at: sampleTime))
     XCTAssertEqual(work.rows.first?.figure, "23:59")
@@ -115,6 +122,7 @@ final class WidgetSnapshotTests: XCTestCase {
     XCTAssertFalse(bus.notes.all.isEmpty)
 
     XCTAssertEqual(sample.sky(at: sampleTime)?.weekday, "Tuesday")
+    XCTAssertEqual(sample.sky(at: sampleTime)?.light, "day")
     for part in WidgetSnapshot.Part.allCases {
       XCTAssertGreaterThan(sample.changes(of: part).count, 2)
     }
@@ -281,8 +289,8 @@ private struct Letters: TextRuler {
 
 final class WidgetFitTests: XCTestCase {
   private let ruler = Letters()
-  /// The inside of the small widgets, from the smallest iPhone to the largest iPad.
-  private let sizes = [(113.0, 113.0), (130, 130), (142, 142), (170, 170)]
+  /// The small widgets, from the smallest iPhone to the largest iPad.
+  private let sizes = [(141.0, 141.0), (158, 158), (170, 170), (200, 200)]
   private let texts = [0.85, 1, 1.25, 1.6, 2.6]
 
   private func each(_ check: (_ scales: [Double], _ width: Double, _ height: Double) -> Void) {
@@ -291,53 +299,33 @@ final class WidgetFitTests: XCTestCase {
     }
   }
 
-  private func height(_ card: CoverText, badge: String?, rail: Bool) -> Double {
-    let words = card.words
-    let scale = card.small / 12.5
-    var top = Double(card.headingLines) * (card.small + 1) * widgetLine
-    if badge != nil && !words.plain { top = max(top, CoverText.badge * scale) }
-    var all = top + card.figure * widgetFigure
-    all += Double(card.titleLines) * card.text * widgetLine
-    all += Double(card.noteLines) * card.small * widgetLine
-    if card.below { all += card.small * widgetLine }
-    if rail { all += CoverText.rail }
-    return all
+  private func said(_ card: SmallText) -> String {
+    [card.words.unit, card.words.title, card.words.note].compactMap { $0 }.joined(separator: " | ")
+      .replacingOccurrences(of: "\u{A0}", with: " ")
   }
 
   /// Every line but a title that may be cut is whole, and all of them have room.
   private func assertWhole(
-    _ card: CoverText, _ figure: String, badge: String? = nil, rail: Bool = false,
-    _ width: Double, _ height: Double, line: UInt = #line
+    _ card: SmallText, _ figure: String, _ width: Double, _ height: Double, line: UInt = #line
   ) {
-    let words = card.words
-    let scale = card.small / 12.5
-    let mark =
-      badge == nil || words.plain
-      ? 0 : max(CoverText.badge * scale, ruler.width(badge!, .serif, 14 * scale) + 12) + 8
-    if let heading = words.heading {
-      XCTAssertNotNil(
-        ruler.lines(heading, .strong, card.small + 1, in: width - mark, most: card.headingLines),
-        heading, line: line)
+    let inner = width - 2 * WidgetSpace.small
+    let small = SmallText.note * card.scale
+    if let note = card.words.note {
+      XCTAssertNotNil(ruler.lines(note, .text, small, in: inner, most: card.noteLines), note, line: line)
     }
-    if let note = words.note {
-      XCTAssertNotNil(
-        ruler.lines(note, .text, card.small, in: width, most: card.noteLines), note, line: line)
-    }
-    if let title = words.title {
-      if words.cut {
+    if let title = card.words.title {
+      if card.words.cut {
         XCTAssertGreaterThanOrEqual(card.titleLines, 1, line: line)
       } else {
         XCTAssertNotNil(
-          ruler.lines(title, .strong, card.text, in: width, most: card.titleLines), title,
-          line: line)
+          ruler.lines(title, .serif, card.title, in: inner, most: card.titleLines), title, line: line)
       }
     }
-    let unit = words.unit.map { ruler.width($0, .strong, card.small) } ?? 0
+    let unit = card.words.unit.map { ruler.width($0, .strong, small) } ?? 0
     let digits = ruler.width(figure, .serif, card.figure)
     XCTAssertLessThanOrEqual(
-      card.below ? max(digits, unit) : digits + (unit > 0 ? 7 + unit : 0), width, line: line)
-    XCTAssertLessThanOrEqual(
-      self.height(card, badge: badge, rail: rail), height, "\(card)", line: line)
+      card.below ? max(digits, unit) : digits + (unit > 0 ? 8 + unit : 0), inner, line: line)
+    XCTAssertLessThanOrEqual(card.height + card.picture, height, said(card), line: line)
   }
 
   private func jammie(_ to: String, _ notes: String, label: String? = nil) -> JammieNow {
@@ -356,13 +344,13 @@ final class WidgetFitTests: XCTestCase {
       for label in [nil, "Tomorrow", "Wednesday"] {
         let bus = jammie(to, old, label: label)
         each { scales, width, height in
-          let card = CoverText(
-            CoverText.bus(bus), figure: "10:20", badge: "10/17", ruler: ruler, scales: scales,
-            width: width, height: height)
-          XCTAssertTrue(card.words.note?.contains("3 days") == true, "\(card)")
+          let card = SmallText(
+            SmallWords.bus(bus), figure: "10:20", ruler: ruler, scales: scales, width: width,
+            height: height)
+          XCTAssertTrue(said(card).contains("3 days"), said(card))
+          XCTAssertEqual(card.words.title, bus.trips[0].place)
           if let label = label { XCTAssertTrue([label, "Wed"].contains(card.words.unit)) }
-          XCTAssertTrue(card.words.title != nil || card.words.heading != nil)
-          assertWhole(card, "10:20", badge: "10/17", width, height)
+          assertWhole(card, "10:20", width, height)
         }
       }
     }
@@ -371,12 +359,21 @@ final class WidgetFitTests: XCTestCase {
   func testATimetableIsNeverMistakenForABus() {
     let bus = jammie("To Claremont", #""note":"Timetable times","least":"Timetable""#)
     each { scales, width, height in
-      let card = CoverText(
-        CoverText.bus(bus), figure: "10:20", badge: "10/17", ruler: ruler, scales: scales,
-        width: width, height: height)
-      XCTAssertTrue(card.words.note?.lowercased().contains("timetable") == true, "\(card)")
-      assertWhole(card, "10:20", badge: "10/17", width, height)
+      let card = SmallText(
+        SmallWords.bus(bus), figure: "10:20", ruler: ruler, scales: scales, width: width,
+        height: height)
+      XCTAssertTrue(card.words.note?.lowercased().contains("timetable") == true, said(card))
+      assertWhole(card, "10:20", width, height)
     }
+    let ride = WidgetRow(ride: bus.trips[0], bus)
+    XCTAssertEqual(ride.titles, ["Jammie to Claremont"])
+    XCTAssertTrue(ride.details.allSatisfy { $0.contains("Timetable") })
+  }
+
+  private func work(_ title: String, _ figure: String, _ unit: String?) -> WidgetWork {
+    WidgetWork(
+      title: title, course: "CSC2002S", figure: figure, unit: unit, weekday: nil,
+      when: unit == "days" ? "Friday, 17:00" : nil, soon: false, link: nil, speak: "")
   }
 
   func testAnOldListOfDeadlinesAlwaysSaysSo() {
@@ -386,39 +383,60 @@ final class WidgetFitTests: XCTestCase {
       "Quiz 4: threads and locks", "Second essay on how far the constitution changed the everyday",
     ] {
       for (figure, unit) in [("23:59", "tomorrow"), ("12", "days"), ("Today", nil)] {
-        let row = WidgetWork(
-          title: title, course: "CSC2002S", figure: figure, unit: unit, weekday: nil,
-          when: unit == "days" ? "Friday, 17:00" : nil, soon: false, paint: .navy, crop: 0,
-          link: nil, speak: "")
+        let row = work(title, figure, unit)
         each { scales, width, height in
-          let card = CoverText(
-            CoverText.work(row, notes), figure: figure, ruler: ruler, scales: scales,
-            width: width, height: height)
-          XCTAssertTrue(card.words.note?.contains("3 days") == true, "\(card)")
+          let card = SmallText(
+            SmallWords.work(row, notes), figure: figure, ruler: ruler, scales: scales, width: width,
+            height: height)
+          XCTAssertTrue(said(card).contains("3 days"), said(card))
           XCTAssertEqual(card.words.unit, unit)
-          XCTAssertEqual(card.words.title, title)
+          XCTAssertTrue([title, "CSC2002S"].contains(card.words.title))
           assertWhole(card, figure, width, height)
         }
       }
     }
   }
 
+  func testWhatIsOverdueIsNotMistakenForWhatIsNext() {
+    let notes = WidgetNotes("Checked 08:12, 1 overdue", "Checked 08:12", nil, warn: false)
+    let quiz = work("Quiz 4", "23:59", "today")
+    XCTAssertEqual(SmallWords.work(quiz, notes)[0].first?.note, "And 1 overdue")
+    XCTAssertEqual(LeadWords.work(quiz, notes, tall: false)[0].afters, ["And 1 overdue", nil])
+    XCTAssertEqual(LeadWords.work(quiz, notes, tall: false)[0].tops, [nil])
+
+    let old = WidgetNotes("Checked 3 days ago, 1 overdue", "Checked 3 days ago", nil, warn: true)
+    XCTAssertEqual(LeadWords.work(quiz, old, tall: true)[0].tops, ["Checked 3 days ago"])
+  }
+
   func testAClassKeepsItsPlaceAndItsDay() throws {
     let sample = try sample()
     let now = try XCTUnwrap(sample.day(at: sampleTime))
     let tomorrow = try XCTUnwrap(sample.day(at: sast("2026-10-20T18:00")))
+    XCTAssertFalse(tomorrow.on)
     each { scales, width, height in
-      for (day, rail) in [(now, true), (tomorrow, false)] {
+      for day in [now, tomorrow] {
         let head = day.head!
-        let card = CoverText(
-          CoverText.lesson(head, day, warnings: day.notes.warnings), figure: head.from, rail: rail, ruler: ruler,
-          scales: scales, width: width, height: height)
-        XCTAssertTrue([day.label, day.weekday].contains(card.words.heading), "\(card)")
+        let card = SmallText(
+          SmallWords.lesson(head, day), figure: head.from, ruler: ruler, scales: scales,
+          width: width, height: height)
+        XCTAssertTrue([day.label, day.weekday].contains(card.words.unit), said(card))
         XCTAssertTrue([head.title, head.short].contains(card.words.title))
         XCTAssertEqual(card.words.note, head.place)
-        assertWhole(card, head.from, rail: rail, width, height)
+        assertWhole(card, head.from, width, height)
       }
     }
+  }
+
+  func testThePictureGivesWayToTheWords() {
+    let quiz = work("Quiz 4: threads and locks", "23:59", "today")
+    func picture(_ scales: [Double]) -> Double {
+      SmallText(
+        SmallWords.work(quiz, .none), figure: "23:59", ruler: ruler, scales: scales, width: 170,
+        height: 170
+      ).picture
+    }
+    XCTAssertGreaterThan(picture([1]), 0)
+    XCTAssertEqual(picture([1.6]), 0)
   }
 
   func testThereIsAWholeSentenceWhenThereIsNothingToList() {
@@ -426,31 +444,105 @@ final class WidgetFitTests: XCTestCase {
       title: "Nothing coming up", detail: "Nothing on your timetable up to 1 Nov.",
       short: "Nothing on", brief: "Up to 1 Nov")
     each { scales, width, height in
+      let (inner, room) = (width - 32, height - 26)
       let fresh = MessageText(
-        clear, WidgetNotes(nil, nil, nil, warn: nil), ruler: ruler, scales: scales, width: width,
-        height: height)
+        clear, .none, ruler: ruler, scales: scales, width: inner, height: room,
+        pictures: [height * 0.4, 0])
       XCTAssertTrue(fresh.detail?.contains("1 Nov") == true)
-      XCTAssertGreaterThanOrEqual(fresh.spare, 0)
+      XCTAssertLessThanOrEqual(fresh.height + fresh.picture, room)
 
       let old = MessageText(
         clear, WidgetNotes("Checked 3 days ago", nil, "3 days old", warn: true), ruler: ruler,
-        scales: scales, width: width, height: height)
+        scales: scales, width: inner, height: room)
       XCTAssertTrue(old.detail?.contains("3 days") == true, "\(old)")
     }
   }
 
-  func testAWideCoverKeepsItsWarning() {
-    let words = WideText.Words(
-      titles: ["Parallel and concurrent programming", "CSC2002S"],
-      subs: ["CSC2002S · Lecture · Leslie Social 2A", "Leslie Social 2A"],
-      warnings: ["Checked 3 days ago", "3 days old"])
-    for own in texts {
-      for width in [288.0, 306, 338] {
-        let card = WideText(
-          words, ruler: ruler, scales: widgetScales(own, most: 1.35), width: width, height: 116)
-        XCTAssertNotNil(card.warning)
-        XCTAssertNotNil(
-          ruler.lines(card.title, .serif, card.titleSize, in: width, most: card.titleLines))
+  // The larger widgets
+
+  private func page(
+    _ leads: [LeadWords], _ rows: [WidgetRow] = [], beside: [[WidgetRow]] = [],
+    notes: [String] = [], scale: Double = 1, _ width: Double, _ height: Double
+  ) -> PageText? {
+    PageText(
+      rows: rows, beside: beside, notes: notes, ruler: ruler, scale: scale, width: width,
+      height: height
+    ) { inner, fits in
+      for lead in leads {
+        if let text = lead.first(ruler, scale, in: inner, where: { fits(.words($0)) }) {
+          return .words(text)
+        }
+      }
+      return nil
+    }
+  }
+
+  /// The picture, the words and the space around them are as high as the widget.
+  private func assertRoom(_ page: PageText, _ height: Double, line: UInt = #line) {
+    let rows = page.rows.isEmpty ? 0 : WidgetSpace.ruled + PageText.height(page.rows)
+    let body = max(page.lead.height + rows, PageText.height(page.side))
+    let foot = page.note == nil ? 0 : Double(page.noteLines) * PageText.note * page.scale * widgetLine + 4
+    XCTAssertLessThanOrEqual(
+      page.picture + WidgetSpace.top + body + foot + WidgetSpace.bottom, height + 0.01, line: line)
+  }
+
+  func testAPageShowsWhatHasRoom() throws {
+    let day = try XCTUnwrap(sample().day(at: sampleTime))
+    let leads = LeadWords.lesson(try XCTUnwrap(day.head), day)
+    let rows = WidgetRow.day(day, more: true)
+    XCTAssertEqual(rows.first?.figure, "12:00")
+    for (width, height, scale) in [
+      (292.0, 141.0, 1.0), (338, 158, 1), (364, 170, 1.2), (292, 311, 1), (338, 354, 1), (338, 354, 1.35),
+      (364, 382, 1), (634, 305, 1),
+    ] {
+      let page = try XCTUnwrap(page(leads, rows, scale: scale, width, height), "\(width) \(height)")
+      assertRoom(page, height)
+      XCTAssertGreaterThan(page.picture, 40)
+      XCTAssertEqual(page.rows.isEmpty && page.side.isEmpty, height < 200)
+      XCTAssertNotEqual(page.rows.last?.row.heading, true)
+      if case .words(let lead) = page.lead {
+        // What comes next is said once: in a row, or below the class.
+        XCTAssertFalse(lead.after != nil && !(page.rows + page.side).isEmpty)
+        XCTAssertTrue(lead.detail?.hasPrefix("Leslie Social 2A") == true)
+        XCTAssertLessThanOrEqual(lead.column, page.column)
+      } else {
+        XCTFail("A class leads")
+      }
+    }
+    XCTAssertFalse(try XCTUnwrap(page(leads, rows, 634, 305)).side.isEmpty)
+  }
+
+  func testTodayHasOneOfEachBeforeASecondOne() throws {
+    let sample = try sample()
+    let day = try XCTUnwrap(sample.day(at: sampleTime))
+    let due = try XCTUnwrap(sample.work(at: sampleTime)).rows.map { WidgetRow($0, due: true) }
+    let bus = try XCTUnwrap(sample.jammie(at: sampleTime))
+    let rides = bus.trips.map { WidgetRow(ride: $0, bus) }
+    let page = try XCTUnwrap(
+      page(
+        LeadWords.glance(day.head!, day), WidgetRow.day(day, more: false), beside: [due, rides], 338,
+        354))
+    assertRoom(page, 354)
+    let shown = page.rows.map(\.row)
+    XCTAssertTrue(shown.contains(due[0]) && shown.contains(rides[0]))
+    XCTAssertEqual(shown.map(\.moment), shown.map(\.moment).sorted())
+    XCTAssertEqual(due[0].details.first, "Due today · CSC2002S")
+  }
+
+  func testAnOldListSaysSoOnAPage() throws {
+    let bus = jammie(
+      "To Claremont",
+      #""note":"Timetable times, checked 3 days ago","brief":"Timetable, 3 days old","least":"3 days old","warn":true"#)
+    let notes = WidgetNotes("Checked 3 days ago", nil, "3 days old", warn: true)
+    let quiz = work("Second essay on how far the constitution changed", "23:59", "tomorrow")
+    for (width, height) in [(292.0, 141.0), (338, 158), (338, 354)] {
+      for leads in [LeadWords.bus(bus), LeadWords.work(quiz, notes, tall: height > 220)] {
+        for scale in [1, 1.35] {
+          guard let page = page(leads, scale: scale, width, height) else { continue }
+          guard case .words(let lead) = page.lead else { return XCTFail("Something leads") }
+          let said = [lead.top, lead.detail].compactMap { $0 }.joined(separator: " | ")
+          XCTAssertTrue(said.contains("3 days"), said)
+        }
       }
     }
   }
@@ -459,33 +551,37 @@ final class WidgetFitTests: XCTestCase {
     let day = try XCTUnwrap(
       snapshot(#"{"v":1,"day":{"frames":[{"at":0,"note":"Checked 3 days ago","least":"3 days old","warn":true}]}}"#)?
         .day(at: at(1)))
-    XCTAssertNil(todayNote(nil, old: nil, fits: { _ in true }))
+    XCTAssertEqual(todayNotes(nil, old: nil), [])
     // Said once when everything was checked at the same time.
     XCTAssertEqual(
-      todayNote(day, old: "Deadlines checked 3 days ago", fits: { _ in true }), "Checked 3 days ago")
+      todayNotes(day, old: "Deadlines checked 3 days ago"), ["Checked 3 days ago", "3 days old"])
     XCTAssertEqual(
-      todayNote(day, old: "Deadlines checked yesterday", fits: { _ in true }),
+      todayNotes(day, old: "Deadlines checked yesterday").first,
       "Checked 3 days ago. Deadlines checked yesterday")
-    XCTAssertEqual(
-      todayNote(nil, old: "Deadlines checked yesterday", fits: { _ in true }),
-      "Deadlines checked yesterday")
-    XCTAssertEqual(todayNote(day, old: nil, fits: { $0.count < 12 }), "3 days old")
+    XCTAssertEqual(todayNotes(nil, old: "Deadlines checked yesterday"), ["Deadlines checked yesterday"])
   }
 
-  func testARowPrefersItsShortNameToASecondLine() {
-    let titles = ["Parallel and concurrent programming", "CSC2002S"]
-    let row = RowText(titles, ["Leslie Social 2A"], ruler: ruler, scale: 1, width: 124)
-    XCTAssertEqual(row.title, "CSC2002S")
-    XCTAssertEqual(row.sub, "Leslie Social 2A")
-    XCTAssertEqual(row.height, (RowText.name + RowText.detail) * widgetLine, accuracy: 0.01)
-    let long = RowText([titles[0]], [], ruler: ruler, scale: 1, width: 180)
+  func testARowPrefersItsShortNameToASecondLine() throws {
+    var row = WidgetRow(try XCTUnwrap(sample().day(at: sampleTime)?.head))
+    XCTAssertEqual(row.titles, ["Parallel and concurrent programming", "CSC2002S"])
+    for slim in [true, false] {
+      let text = RowText(row, ruler, 1, in: 130, slim: slim)
+      XCTAssertEqual(text.title, "CSC2002S")
+      XCTAssertEqual(text.detail, "Leslie Social 2A")
+    }
+    // The name of a deadline has no short one. It gets the lines of its details.
+    row = WidgetRow(work("Parallel and concurrent programming", "2", "days"))
+    XCTAssertEqual(row.figure, "2 days")
+    let long = RowText(row, ruler, 1, in: 180, slim: true)
     XCTAssertEqual(long.titleLines, 2)
-    XCTAssertNil(long.sub)
-    // With little room a long title is worth more than what stands below it.
-    let tight = RowText(
-      [titles[0]], ["Leslie Social 2A"], ruler: ruler, scale: 1, width: 180, roomy: false)
-    XCTAssertEqual(tight.titleLines, 2)
-    XCTAssertNil(tight.sub)
+    XCTAssertNil(long.detail)
+  }
+
+  func testAPlaceLosesItsFloorBeforeItsName() {
+    XCTAssertEqual(
+      placeNames("Leslie Social, Room 4B, second floor"),
+      ["Leslie Social, Room 4B, second floor", "Leslie Social, Room 4B", "Leslie Social"])
+    XCTAssertEqual(placeNames(nil), [])
   }
 
   func testRowsAreWholeOrLeftOut() {

@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Table Mountain at this hour, with the day in its sky. -->
+<FrameLayout
+    xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent">
+
+    <ImageView
+        android:id="@+id/sky_picture"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:importantForAccessibility="no"
+        android:scaleType="centerCrop" />
+
+    <!-- Ink on the bright skies, cream on the dark ones. By night all of them
+         are dark, and the first two follow the theme. -->
+    <LinearLayout
+        android:id="@+id/sky_text"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical">
+
+        <ImageView
+            android:id="@+id/sky_day_bright"
+            style="@style/Widget.Serif"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:tint="@color/widget_on_sky_bright" />
+
+        <ImageView
+            android:id="@+id/sky_day_dark"
+            style="@style/Widget.Serif"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:tint="@color/widget_on_sky_dark" />
+
+        <TextView
+            android:id="@+id/sky_date_bright"
+            style="@style/Widget.Label"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="2dp"
+            android:textColor="@color/widget_on_sky_bright" />
+
+        <TextView
+            android:id="@+id/sky_date_dark"
+            style="@style/Widget.Label"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="2dp"
+            android:textColor="@color/widget_on_sky_dark" />
+    </LinearLayout>
+</FrameLayout>

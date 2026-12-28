@@ -1,7 +1,6 @@
 package za.ridge
 
 import org.json.JSONObject
-import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
@@ -54,15 +53,7 @@ class WidgetSnapshotTest {
             val empty = WidgetSnapshot.parse(document)
             for (part in Part.entries) assertNull(empty.frame(part, minute))
             assertNull(empty.nextChange(Part.entries, 0))
-            assertNull(empty.paint(0))
         }
-    }
-
-    @Test
-    fun coloursKeepTheirSign() {
-        // Dart counts colours without a sign, Android with one.
-        assertArrayEquals(intArrayOf(0xFF2B5590.toInt(), 1, 2, 3, 4, 5), snapshot.paint(0))
-        assertNull(snapshot.paint(1))
     }
 
     @Test

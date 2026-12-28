@@ -42,19 +42,14 @@ struct UpNextAccessory: View {
 
   @ViewBuilder private var circle: some View {
     if let day = day, let head = day.head {
-      if let sun = day.sun, let to = head.to {
-        ZStack {
-          Ring(share: Double(sun) / 100)
-          CircleWords(top: "until", figure: to, foot: warning)
-        }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(Text(verbatim: speak(day, head)))
-      } else {
-        CircleWords(top: day.weekday, figure: head.from, foot: warning ?? code(head))
-          .background { AccessoryWidgetBackground().clipShape(Circle()) }
-          .accessibilityElement(children: .ignore)
-          .accessibilityLabel(Text(verbatim: speak(day, head)))
-      }
+      let until = day.on ? head.to : nil
+      CircleWords(
+        top: until == nil ? day.weekday : "until", figure: until ?? head.from,
+        foot: warning ?? code(head)
+      )
+      .background { AccessoryWidgetBackground().clipShape(Circle()) }
+      .accessibilityElement(children: .ignore)
+      .accessibilityLabel(Text(verbatim: speak(day, head)))
     } else {
       CircleSymbol(name: "calendar", label: day?.say?.title ?? WidgetMessage.empty.title)
     }
@@ -73,7 +68,7 @@ struct UpNextAccessory: View {
 
   @ViewBuilder private var lines: some View {
     if let day = day, let head = day.head {
-      let until = day.sun != nil ? head.to.map { "Now, until \($0)" } : nil
+      let until = day.on ? head.to.map { "Now, until \($0)" } : nil
       ThreeLines(
         top: until ?? "\(day.label), \(head.from)",
         title: [head.title, head.short ?? head.title],
@@ -239,22 +234,6 @@ private struct CircleWords: View {
     .lineLimit(1)
     .padding(6)
     .frame(maxWidth: .infinity, maxHeight: .infinity)
-  }
-}
-
-/// How much of the class is over. The widget draws it again as time goes by.
-@available(iOS 16.0, *)
-private struct Ring: View {
-  let share: Double
-
-  var body: some View {
-    ZStack {
-      Circle().stroke(Color.primary.opacity(0.3), lineWidth: 5)
-      Circle().trim(from: 0, to: CGFloat(share))
-        .stroke(Color.primary, style: StrokeStyle(lineWidth: 5, lineCap: .round))
-        .rotationEffect(.degrees(-90))
-    }
-    .padding(2.5)
   }
 }
 

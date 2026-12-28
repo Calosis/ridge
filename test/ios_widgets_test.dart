@@ -14,6 +14,7 @@ import 'package:ridge/ui/landscape/campus_sky.dart';
 import 'package:ridge/ui/landscape/landscape_look.dart';
 import 'package:ridge/ui/landscape/mountain_art.dart';
 import 'package:ridge/ui/landscape/mountain_trace.dart';
+import 'package:ridge/ui/landscape/paper_trees.dart';
 
 /// The iPhone draws Ridge's widgets with its own code, from copies of a few
 /// things that belong to the app. These copies must not drift.
@@ -25,6 +26,7 @@ import 'package:ridge/ui/landscape/mountain_trace.dart';
 const _write = bool.fromEnvironment('RIDGE_WRITE');
 
 const _widgets = 'ios/RidgeWidgets';
+const _scenes = '$_widgets/Scenes.xcassets';
 
 String _read(String path) => File(path).readAsStringSync();
 
@@ -157,7 +159,6 @@ Map<String, dynamic> _sample() {
             title: 'Rowing',
             start: _sast('2026-10-21T17:00'),
             end: _sast('2026-10-21T18:00'),
-            hue: RidgeHue.kelp.name,
           ),
         ],
         tasks: [
@@ -252,8 +253,57 @@ String _outline(String trace, {double tolerance = .45, double least = 9}) => [
 String _hex(Color color) =>
     '0x${color.toARGB32().toRadixString(16).padLeft(8, '0').toUpperCase()}';
 
+/// How long a row of trees is before it begins again.
+const _row = 520;
+
+/// Trees like those in front of the mountain in Ridge, with their feet at zero.
+/// A widget is small, so there are only a few of them.
+({String dark, String light}) _trees() {
+  final trees = PaperTrees()
+    ..shrubs(const Rect.fromLTRB(-_row / 2, -11, _row / 2, 1), 3, size: 7)
+    ..shrubs(const Rect.fromLTRB(-240, -17, -130, 1), 5, size: 8)
+    ..shrubs(const Rect.fromLTRB(110, -17, 235, 1), 9, size: 8)
+    ..pine(-196, -1, 72, 4)
+    ..pine(-150, -1, 52, 9)
+    ..cypress(-112, -1, 44, 2)
+    ..cypress(118, -1, 40, 2)
+    ..cypress(133, -1, 56, 7)
+    ..pine(186, -1, 66, 7);
+  final row = Path()
+    ..addRect(const Rect.fromLTRB(-_row / 2, -100, _row / 2 + .5, 1));
+  String traced(Path path) =>
+      [
+            for (final metric in Path.combine(
+              PathOperation.intersect,
+              path,
+              row,
+            ).computeMetrics())
+              [
+                for (var at = 0.0; at < metric.length; at += .8)
+                  metric.getTangentForOffset(at)!.position,
+              ],
+          ]
+          .where((points) => points.length > 2 && _area(points) >= 2)
+          .map((points) {
+            var x = 0, y = 0;
+            return [
+              for (final point in _reduce(points, .3))
+                () {
+                  final nx = (point.dx * 10).round(),
+                      ny = (point.dy * 10).round();
+                  final step = '${nx - x},${ny - y}';
+                  (x, y) = (nx, ny);
+                  return step;
+                }(),
+            ].join(' ');
+          })
+          .join(';');
+  final (:dark, :light) = trees.outlines;
+  return (dark: traced(dark), light: traced(light));
+}
+
 /// The colours of one scene, after MountainArt._paintMassif, SkyArt and
-/// _DuneArt. The hours are those of the pictures that Android shows, in
+/// _GroundArt. The hours are those of the pictures that Android shows, in
 /// test/gallery/home_widget_scenes_test.dart.
 List<Color> _colours(String scene, Brightness brightness) {
   final hour = {'dawn': 6.1, 'day': 11.0, 'golden': 18.75, 'night': 22.5};
@@ -282,15 +332,14 @@ List<Color> _colours(String scene, Brightness brightness) {
   }
 
   final glow = sky.isDark ? Color.lerp(sky.sun, sky.bottom, .55)! : sky.sun;
-  final dune = Color.lerp(sky.ridge, sky.bottom, .3)!;
   return [
     sky.top,
     sky.mid,
     sky.bottom,
     sky.sun,
     glow.withValues(alpha: sky.isDark ? .34 : .5),
-    dune,
-    Color.lerp(dune, sky.bottom, .55)!,
+    Color.lerp(sky.ridge, sky.bottom, .55)!,
+    Color.lerp(sky.ridge, const Color(0xFF0B1626), .34)!,
     ...rock(sky.back, .5, .3),
     ...rock(sky.ridge, .14, .5),
     ...rock(sky.ridge, .05, .5),
@@ -298,9 +347,6 @@ List<Color> _colours(String scene, Brightness brightness) {
 }
 
 String _scenery() {
-  final ridge = RegExp('<string name="widget_ridge"[^>]*>([^<]*)<').firstMatch(
-    _read('android/app/src/main/res/values/widget_strings.xml'),
-  )![1]!;
   final shapes = {
     'apostles': MountainTrace.apostles,
     'table': MountainTrace.table,
@@ -317,10 +363,6 @@ String _scenery() {
 // public elevation data (Terrain Tiles on AWS; SRTM courtesy of USGS).
 
 enum SceneryData {
-  /// The skyline in a box of 400 by 100, for covers and empty widgets.
-  static let ridge =
-    "$ridge"
-
   /// From back to front: the skyline, the cliffs, and the rock that turns left
   /// and right, with its steeper parts.
   static let massifs: [[String]] = [
@@ -340,11 +382,20 @@ enum SceneryData {
     }
     out.writeln('    ],');
   }
+  final trees = _trees();
   out.write('''
   ]
 
+  /// A row of trees, and the leaves on them that have the light. Their feet are
+  /// at 0, and the row begins again after so many units.
+  static let row = $_row.0
+  static let trees =
+    "${trees.dark}"
+  static let leaves =
+    "${trees.light}"
+
   /// Colours as 0xAARRGGBB: the sky from top to horizon, the sun or moon and
-  /// its glow, the far hill at its top and foot. Then for the far mountains,
+  /// its glow, the ground and the trees on it. Then for the far mountains,
   /// the table and the near peaks each: rock, foot, cliff, left, right, steep
   /// left, steep right.
   static let colours: [String: [UInt32]] = [
@@ -465,7 +516,6 @@ void main() {
   test('the paper and ink are those of Ridge', () {
     final style = swift['WidgetStyle.swift']!.replaceAll('_', '');
     for (final (name, day, night) in [
-      ('canvas', RidgeColors.day.canvas, RidgeColors.night.canvas),
       ('surface', RidgeColors.day.surface, RidgeColors.night.surface),
       ('line', RidgeColors.day.line, RidgeColors.night.line),
       ('ink', RidgeColors.day.ink, RidgeColors.night.ink),
@@ -479,12 +529,49 @@ void main() {
     }
   });
 
+  test('every picture of the widgets is in the catalogue', () {
+    // The names that Scene in WidgetScenery.swift puts together.
+    const lights = ['dawn', 'day', 'golden', 'night'];
+    final names = {
+      for (final light in lights) ...[
+        for (final place in ['road', 'desk', 'hall'])
+          for (final shape in ['', '-small', '-wide']) '$place-$light$shape',
+        for (final life in ['bus', 'work', 'class']) '$life-$light',
+      ],
+    };
+    final sets = Directory(_scenes).listSync().whereType<Directory>();
+    expect({
+      for (final set in sets) set.path.split('/').last.split('.').first,
+    }, names);
+    for (final set in sets) {
+      final contents = jsonDecode(_read('${set.path}/Contents.json'));
+      final files = {
+        for (final image in contents['images'] as List)
+          (image as Map)['filename'] as String,
+      };
+      expect(
+        {for (final file in set.listSync()) file.path.split('/').last}
+            .difference({'Contents.json'}),
+        files,
+        reason: set.path,
+      );
+      // By night the lamps are on in both themes, so it is the same picture.
+      expect(files, hasLength(set.path.contains('-night') ? 1 : 2));
+    }
+  });
+
   test('Xcode builds every file of the widgets', () {
     final project = _read('ios/Runner.xcodeproj/project.pbxproj');
     final info = _read('$_widgets/Info.plist');
+    // One for the widgets and one for the tests that draw them.
+    expect(
+      '/* Scenes.xcassets in Resources */ = {'.allMatches(project),
+      hasLength(2),
+    );
     for (final file in Directory(
       _widgets,
     ).listSync(recursive: true).whereType<File>()) {
+      if (file.path.startsWith(_scenes)) continue;
       final name = file.path.split('/').last;
       if (name == 'Info.plist' || name.endsWith('.entitlements')) {
         expect(project, contains('RidgeWidgets/$name;'));

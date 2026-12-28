@@ -19,6 +19,7 @@
 		52494447450000000000001A /* WidgetSchedule.swift in Sources */ = {isa = PBXBuildFile; fileRef = 524944474500000000000002 /* WidgetSchedule.swift */; };
 		52494447450000000000001B /* WidgetSnapshot.swift in Sources */ = {isa = PBXBuildFile; fileRef = 524944474500000000000003 /* WidgetSnapshot.swift */; };
 		52494447450000000000001C /* WidgetStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 524944474500000000000004 /* WidgetStore.swift */; };
+		52494447450000000000004E /* WidgetWords.swift in Sources */ = {isa = PBXBuildFile; fileRef = 52494447450000000000004D /* WidgetWords.swift */; };
 		52494447450000000000001D /* LockScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = 524944474500000000000005 /* LockScreen.swift */; };
 		52494447450000000000001E /* RidgeWidgets.swift in Sources */ = {isa = PBXBuildFile; fileRef = 524944474500000000000006 /* RidgeWidgets.swift */; };
 		52494447450000000000001F /* SceneryData.swift in Sources */ = {isa = PBXBuildFile; fileRef = 524944474500000000000007 /* SceneryData.swift */; };
@@ -31,6 +32,8 @@
 		524944474500000000000026 /* RidgeSans-SemiBold.ttf in Resources */ = {isa = PBXBuildFile; fileRef = 524944474500000000000012 /* RidgeSans-SemiBold.ttf */; };
 		524944474500000000000027 /* RidgeSerif-SemiBold.ttf in Resources */ = {isa = PBXBuildFile; fileRef = 524944474500000000000013 /* RidgeSerif-SemiBold.ttf */; };
 		524944474500000000000028 /* Sample.json in Resources */ = {isa = PBXBuildFile; fileRef = 524944474500000000000014 /* Sample.json */; };
+		52494447450000000000004B /* Scenes.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 52494447450000000000004A /* Scenes.xcassets */; };
+		52494447450000000000004C /* Scenes.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 52494447450000000000004A /* Scenes.xcassets */; };
 		524944474500000000000029 /* HomeWidgets.swift in Sources */ = {isa = PBXBuildFile; fileRef = 52494447450000000000000D /* HomeWidgets.swift */; };
 		52494447450000000000002A /* RidgeLinks.swift in Sources */ = {isa = PBXBuildFile; fileRef = 52494447450000000000000E /* RidgeLinks.swift */; };
 		52494447450000000000002B /* WidgetSchedule.swift in Sources */ = {isa = PBXBuildFile; fileRef = 524944474500000000000002 /* WidgetSchedule.swift */; };
@@ -42,6 +45,7 @@
 		524944474500000000000031 /* WidgetSchedule.swift in Sources */ = {isa = PBXBuildFile; fileRef = 524944474500000000000002 /* WidgetSchedule.swift */; };
 		524944474500000000000032 /* WidgetSnapshot.swift in Sources */ = {isa = PBXBuildFile; fileRef = 524944474500000000000003 /* WidgetSnapshot.swift */; };
 		524944474500000000000033 /* WidgetStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 524944474500000000000004 /* WidgetStore.swift */; };
+		52494447450000000000004F /* WidgetWords.swift in Sources */ = {isa = PBXBuildFile; fileRef = 52494447450000000000004D /* WidgetWords.swift */; };
 		524944474500000000000034 /* LockScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = 524944474500000000000005 /* LockScreen.swift */; };
 		524944474500000000000035 /* SceneryData.swift in Sources */ = {isa = PBXBuildFile; fileRef = 524944474500000000000007 /* SceneryData.swift */; };
 		524944474500000000000036 /* TodayPage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 524944474500000000000008 /* TodayPage.swift */; };
@@ -114,6 +118,7 @@
 		524944474500000000000002 /* WidgetSchedule.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WidgetSchedule.swift; sourceTree = "<group>"; };
 		524944474500000000000003 /* WidgetSnapshot.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WidgetSnapshot.swift; sourceTree = "<group>"; };
 		524944474500000000000004 /* WidgetStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WidgetStore.swift; sourceTree = "<group>"; };
+		52494447450000000000004D /* WidgetWords.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WidgetWords.swift; sourceTree = "<group>"; };
 		524944474500000000000005 /* LockScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LockScreen.swift; sourceTree = "<group>"; };
 		524944474500000000000006 /* RidgeWidgets.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RidgeWidgets.swift; sourceTree = "<group>"; };
 		524944474500000000000007 /* SceneryData.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SceneryData.swift; sourceTree = "<group>"; };
@@ -130,6 +135,7 @@
 		524944474500000000000012 /* RidgeSans-SemiBold.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; path = "RidgeSans-SemiBold.ttf"; sourceTree = "<group>"; };
 		524944474500000000000013 /* RidgeSerif-SemiBold.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; path = "RidgeSerif-SemiBold.ttf"; sourceTree = "<group>"; };
 		524944474500000000000014 /* Sample.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = Sample.json; sourceTree = "<group>"; };
+		52494447450000000000004A /* Scenes.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Scenes.xcassets; sourceTree = "<group>"; };
 		524944474500000000000015 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		524944474500000000000016 /* RidgeWidgets.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = RidgeWidgets.entitlements; sourceTree = "<group>"; };
 		524944474500000000000017 /* Runner.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = Runner.entitlements; sourceTree = "<group>"; };
@@ -230,6 +236,7 @@
 				52494447450000000000000C /* WidgetStyle.swift */,
 				524944474500000000000049 /* Fonts */,
 				524944474500000000000014 /* Sample.json */,
+				52494447450000000000004A /* Scenes.xcassets */,
 				524944474500000000000015 /* Info.plist */,
 				524944474500000000000016 /* RidgeWidgets.entitlements */,
 			);
@@ -243,6 +250,7 @@
 				524944474500000000000002 /* WidgetSchedule.swift */,
 				524944474500000000000003 /* WidgetSnapshot.swift */,
 				524944474500000000000004 /* WidgetStore.swift */,
+				52494447450000000000004D /* WidgetWords.swift */,
 			);
 			path = Model;
 			sourceTree = "<group>";
@@ -370,6 +378,7 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				52494447450000000000004C /* Scenes.xcassets in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -392,6 +401,7 @@
 				524944474500000000000026 /* RidgeSans-SemiBold.ttf in Resources */,
 				524944474500000000000027 /* RidgeSerif-SemiBold.ttf in Resources */,
 				524944474500000000000028 /* Sample.json in Resources */,
+				52494447450000000000004B /* Scenes.xcassets in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -442,6 +452,7 @@
 				524944474500000000000031 /* WidgetSchedule.swift in Sources */,
 				524944474500000000000032 /* WidgetSnapshot.swift in Sources */,
 				524944474500000000000033 /* WidgetStore.swift in Sources */,
+				52494447450000000000004F /* WidgetWords.swift in Sources */,
 				524944474500000000000034 /* LockScreen.swift in Sources */,
 				524944474500000000000035 /* SceneryData.swift in Sources */,
 				524944474500000000000036 /* TodayPage.swift in Sources */,
@@ -475,6 +486,7 @@
 				52494447450000000000001A /* WidgetSchedule.swift in Sources */,
 				52494447450000000000001B /* WidgetSnapshot.swift in Sources */,
 				52494447450000000000001C /* WidgetStore.swift in Sources */,
+				52494447450000000000004E /* WidgetWords.swift in Sources */,
 				52494447450000000000001D /* LockScreen.swift in Sources */,
 				52494447450000000000001E /* RidgeWidgets.swift in Sources */,
 				52494447450000000000001F /* SceneryData.swift in Sources */,

@@ -1,29 +1,18 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- A later class or entry on the day's thread. -->
+<!-- What comes after it. The picture of the time is as wide as its column. -->
 <LinearLayout
     xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/widget_item"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
     android:orientation="horizontal"
-    android:gravity="center_vertical"
-    android:minHeight="46dp"
-    android:paddingStart="6dp"
-    android:paddingEnd="4dp">
+    android:baselineAligned="false">
 
-    <LinearLayout
+    <ImageView
+        android:id="@+id/item_time"
+        style="@style/Widget.Serif"
         android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:layout_marginEnd="12dp"
-        android:orientation="horizontal"
-        android:minWidth="40dp">
-
-        <ImageView
-            android:id="@+id/item_time"
-            style="@style/Widget.Serif"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content" />
-    </LinearLayout>
+        android:layout_height="wrap_content" />
 
     <LinearLayout
         android:layout_width="0dp"
@@ -42,6 +31,6 @@
             style="@style/Widget.Meta"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="1dp" />
+            android:layout_marginTop="3dp" />
     </LinearLayout>
 </LinearLayout>

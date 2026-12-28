@@ -5,7 +5,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:html/parser.dart' as html;
 import 'package:ridge/core/home_widgets/home_widgets.dart';
 import 'package:ridge/theme/ridge_colors.dart';
-import 'package:ridge/ui/landscape/ridge_line.dart';
 
 /// The home-screen widgets are drawn by Android, from copies of a few things
 /// that belong to Ridge's own theme. These copies must not drift.
@@ -25,7 +24,6 @@ void main() {
     void check(String folder, RidgeColors c) {
       final colors = values('$res/$folder/widget_colors.xml', 'color');
       final expected = {
-        'canvas': c.canvas,
         'surface': c.surface,
         'line': c.line,
         'ink': c.ink,
@@ -74,22 +72,6 @@ void main() {
         expect(picture.existsSync(), isTrue, reason: picture.path);
       }
     }
-  });
-
-  test('the ridge is the one that Ridge draws', () {
-    final points = [
-      for (final point in values(
-        '$res/values/widget_strings.xml',
-        'string',
-      )['widget_ridge']!.split(' '))
-        [for (final number in point.split(',')) double.parse(number)],
-    ];
-    final bounds = mountainContour().getBounds();
-    double least(int i) =>
-        points.map((p) => p[i]).reduce((a, b) => a < b ? a : b);
-    expect(least(1), closeTo(bounds.top, .1));
-    expect(points.first, [0, 92]);
-    expect(points.last.first, 400);
   });
 
   test('a launcher can inflate every layout', () {

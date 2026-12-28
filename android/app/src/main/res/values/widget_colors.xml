@@ -2,14 +2,11 @@
 <!-- Home-screen widgets. The same values as RidgeColors in lib/theme, which
      test/home_widget_resources_test.dart checks. -->
 <resources>
-    <color name="widget_canvas">#FFF4EFE7</color>
     <color name="widget_surface">#FFFFFCF7</color>
     <color name="widget_line">#FFE0D7C9</color>
     <color name="widget_ink">#FF0F1C2E</color>
     <color name="widget_ink2">#FF4A5464</color>
     <color name="widget_ink3">#FF656C79</color>
-    <color name="widget_on_paint">#FFFFFBF3</color>
-    <color name="widget_on_paint2">#E0FFFBF3</color>
     <color name="widget_sun">#FFF0A83A</color>
     <color name="widget_on_sky_bright">#FF0F1C2E</color>
     <color name="widget_on_sky_dark">#FFF5EEE2</color>

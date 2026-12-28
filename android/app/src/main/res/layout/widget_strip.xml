@@ -1,0 +1,56 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- One row of the home screen: the words first, and the picture at the end. -->
+<LinearLayout
+    xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@android:id/background"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:orientation="horizontal"
+    android:background="@drawable/widget_sheet"
+    android:baselineAligned="false">
+
+    <LinearLayout
+        android:id="@+id/widget_columns"
+        android:layout_width="0dp"
+        android:layout_height="match_parent"
+        android:orientation="horizontal"
+        android:layout_weight="1"
+        android:gravity="center_vertical"
+        android:baselineAligned="false">
+
+        <FrameLayout
+            android:id="@+id/widget_lead"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1" />
+
+        <LinearLayout
+            android:id="@+id/widget_side"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:layout_marginStart="24dp"
+            android:layout_weight="1"
+            android:visibility="gone" />
+    </LinearLayout>
+
+    <!-- The padding of the empty one says how wide the picture is. -->
+    <RelativeLayout
+        android:layout_width="wrap_content"
+        android:layout_height="match_parent">
+
+        <FrameLayout
+            android:id="@+id/picture_width"
+            android:layout_width="wrap_content"
+            android:layout_height="match_parent" />
+
+        <FrameLayout
+            android:id="@+id/widget_picture"
+            android:layout_width="0dp"
+            android:layout_height="0dp"
+            android:layout_alignTop="@id/picture_width"
+            android:layout_alignBottom="@id/picture_width"
+            android:layout_alignStart="@id/picture_width"
+            android:layout_alignEnd="@id/picture_width" />
+    </RelativeLayout>
+</LinearLayout>

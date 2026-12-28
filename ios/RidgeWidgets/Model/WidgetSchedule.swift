@@ -8,9 +8,9 @@ enum HomeWidget: String, CaseIterable {
   var parts: [WidgetSnapshot.Part] {
     switch self {
     case .today: return [.day, .work, .jammie, .sky]
-    case .upNext: return [.day]
-    case .coursework: return [.work]
-    case .jammie: return [.jammie]
+    case .upNext: return [.day, .sky]
+    case .coursework: return [.work, .sky]
+    case .jammie: return [.jammie, .sky]
     }
   }
 }
@@ -70,7 +70,7 @@ struct WidgetSchedule: Equatable {
 func widgetRelevance(_ kind: HomeWidget, _ snapshot: WidgetSnapshot?, at now: Date) -> Double {
   func day() -> Double {
     guard let day = snapshot?.day(at: now), day.head != nil else { return 0 }
-    return day.sun != nil ? 70 : day.weekday == nil ? 60 : 10
+    return day.on ? 70 : day.weekday == nil ? 60 : 10
   }
   func work() -> Double {
     guard let first = snapshot?.work(at: now)?.rows.first else { return 0 }

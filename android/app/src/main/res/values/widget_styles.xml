@@ -14,12 +14,12 @@
         <item name="android:textSize">13sp</item>
     </style>
     <style name="Widget.Meta" parent="Widget.Lead">
-        <item name="android:textSize">12.5sp</item>
+        <item name="android:textSize">13sp</item>
         <item name="android:fontFamily">sans-serif</item>
         <item name="android:textColor">@color/widget_ink2</item>
     </style>
     <style name="Widget.Note" parent="Widget.Meta">
-        <item name="android:textSize">11.5sp</item>
+        <item name="android:textSize">12sp</item>
         <item name="android:textColor">@color/widget_ink3</item>
     </style>
     <!-- A line of serif: a white picture, inked by the theme. -->

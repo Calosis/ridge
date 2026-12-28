@@ -13,7 +13,6 @@ import '../../data/portal/student_models.dart';
 import '../../data/schedule/campus_briefing.dart';
 import '../../data/shuttles/shuttle_timetable.dart';
 import '../../features/amathuba/course_labels.dart';
-import '../../features/personal/personal_look.dart' show personalHue;
 import '../../features/shuttles/next_jammie.dart';
 import '../../features/today/today_plan.dart';
 import '../course_names.dart';
@@ -115,6 +114,7 @@ class HomeWidgets with WidgetsBindingObserver {
     _remind();
     _changed();
     unawaited(_loadHolidays());
+    unawaited(canAdd());
   }
 
   /// Hands the deadlines in the file to the Amathuba tab, which shows them with
@@ -309,7 +309,6 @@ class HomeWidgets with WidgetsBindingObserver {
         allDay: entry.allDay,
         place: entry.place,
         code: entry.courseCode,
-        hue: personalHue(entry.entry).name,
       ),
   ];
 
@@ -394,7 +393,11 @@ class HomeWidgets with WidgetsBindingObserver {
 
   /// Whether this phone's home screen lets an app offer it a widget. An iPhone
   /// does not, and is true when Ridge's widgets can be added by hand.
-  static Future<bool> canAdd() => _ask('canAdd');
+  static Future<bool> canAdd() async => addable = await _ask('canAdd');
+
+  /// The last answer to [canAdd]. A page that knows it when it opens doesn't
+  /// have to make room for another row while it does.
+  static bool addable = false;
 
   /// Asks the home screen to place [kind]. The system shows its own question,
   /// so true means that it was asked, not that the answer was yes.

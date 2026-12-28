@@ -13,6 +13,15 @@ class CourseworkFeed extends ChangeNotifier {
 
   static const reach = Duration(days: 7);
 
+  /// The week that follows [items], for the week ahead. It stands apart,
+  /// because "due soon" means one week everywhere else. Null when Amathuba
+  /// didn't give it.
+  List<AmathubaActivity>? get later => _later;
+  List<AmathubaActivity>? _later;
+
+  /// Up to when [items] and [later] together have everything that is due.
+  DateTime? get knownUntil => _synced?.add(_later == null ? reach : reach * 2);
+
   /// Null while nothing has loaded since the app started. That never means
   /// that nothing is due.
   List<AmathubaActivity>? get items => _items;
@@ -32,9 +41,14 @@ class CourseworkFeed extends ChangeNotifier {
   bool get ended => _ended;
   bool _ended = false;
 
-  void publish(List<AmathubaActivity> items, DateTime synced) {
+  void publish(
+    List<AmathubaActivity> items,
+    DateTime synced, {
+    List<AmathubaActivity>? later,
+  }) {
     _ended = false;
     _items = List.unmodifiable(items);
+    _later = later == null ? null : List.unmodifiable(later);
     _synced = synced;
     remembered.value = null;
     notifyListeners();
@@ -44,7 +58,7 @@ class CourseworkFeed extends ChangeNotifier {
   void clear() {
     _ended = true;
     remembered.value = null;
-    _items = null;
+    _items = _later = null;
     _synced = null;
     notifyListeners();
   }

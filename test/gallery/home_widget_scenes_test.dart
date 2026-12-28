@@ -1,79 +1,171 @@
+import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:ridge/ui/campus_landscape.dart';
+import 'package:ridge/theme/ridge_colors.dart';
+import 'package:ridge/ui/landscape/landscape_view.dart';
+import 'package:ridge/ui/landscape/scene_light.dart';
 
 import 'gallery.dart';
+import 'home_widget_pictures.dart';
 
-/// The pictures of Table Mountain behind the date on the Today widget.
+/// The pictures on the home screen widgets: Table Mountain, the road with the
+/// Jammie, the desk and the lecture hall.
 ///
-/// A launcher cannot run Ridge's landscape painter, so the widget carries the
-/// scenes as pictures made by that painter. After a change to the landscape,
-/// render them again and convert them to WebP in
-/// android/app/src/main/res/drawable-nodpi and drawable-night-nodpi:
+/// A launcher cannot run Ridge's painters, so the widgets carry their scenes as
+/// pictures made by them. After a change to one of them, draw them again and
+/// convert them:
 ///
 ///     flutter test test/gallery/home_widget_scenes_test.dart \
 ///       --dart-define=RIDGE_SCREENSHOTS=true --dart-define=RIDGE_SHOTS=scenes
+///     python3 tools/home_widget_scenes.py scenes
 ///
-/// The widget crops the sides and never the foot, where the front hill has the
-/// colour of the page below. So each picture is wider than the header it is for.
+/// A widget cuts off the sides of a picture and never its foot, so for every
+/// scene there are some shapes to choose from.
 void main() {
   // The names that _skyFrames in widget_timeline.dart uses.
+  DateTime at(double hour) =>
+      DateTime.utc(2026, 11, 15, hour.floor(), (hour % 1 * 60).round());
   final hours = {
-    'dawn': 6.1,
-    'day': 11.0,
-    'golden': 18.75,
-    'night': 22.5,
-    'navy': 11.0,
+    'dawn': at(6.1),
+    'day': at(11),
+    'golden': at(18.6),
+    'night': at(22.5),
   };
+
   // The table stands to the right of the date.
-  const shapes = {
-    '': (
-      size: Size(420, 120),
-      view: LandscapeView(center: .5, zoom: .86, anchor: .64, sink: .06),
+  const skies = {
+    '_tall': (
+      size: Size(400, 160),
+      view: LandscapeView(center: .5, zoom: .94, anchor: .60),
     ),
-    '_wide': (
-      size: Size(840, 120),
+    '': (
+      size: Size(400, 111),
       view: LandscapeView(
         center: .5,
-        zoom: .86,
-        anchor: .7,
-        sink: .06,
-        wide: WideFraming(center: .5, anchor: .7, zoom: .8, sink: .06),
+        zoom: .9,
+        anchor: .64,
+        wide: WideFraming(
+          center: .5,
+          anchor: .625,
+          zoom: .72,
+          reach: .51,
+          sink: 0,
+        ),
+      ),
+    ),
+    '_wide': (
+      size: Size(700, 118),
+      view: LandscapeView(
+        center: .5,
+        zoom: .9,
+        anchor: .62,
+        wide: WideFraming(
+          center: .5,
+          anchor: .64,
+          zoom: .5,
+          reach: .56,
+          sink: 0,
+        ),
       ),
     ),
   };
-
-  for (final MapEntry(key: scene, value: hour) in hours.entries) {
-    for (final MapEntry(key: suffix, value: shape) in shapes.entries) {
+  for (final MapEntry(key: scene, value: hour) in {
+    ...hours,
+    'navy': null,
+  }.entries) {
+    for (final MapEntry(key: suffix, value: shape) in skies.entries) {
       galleryTest('the $scene sky$suffix', (tester, brightness, look) async {
-        await pumpGallery(
+        await _paint(
           tester,
-          Align(
-            alignment: Alignment.topLeft,
-            child: CampusLandscape(
-              date: DateTime.utc(
-                2026,
-                11,
-                15,
-                hour.floor(),
-                (hour % 1 * 60).round(),
-              ),
-              height: shape.size.height,
-              campusLight: scene != 'navy',
-              view: shape.view,
-              child: const SizedBox.shrink(),
-            ),
+          WidgetSky(
+            hour: hour,
+            paper:
+                (brightness == Brightness.dark
+                        ? RidgeColors.night
+                        : RidgeColors.day)
+                    .surface,
+            brightness: brightness,
+            view: shape.view,
+            words: const Rect.fromLTWH(28, 14, 150, 56),
           ),
-          brightness: brightness,
-          size: shape.size,
-          insets: EdgeInsets.zero,
-          settle: false,
+          shape.size,
+          3,
         );
-        tester.view
-          ..physicalSize = shape.size * 3
-          ..devicePixelRatio = 3;
-        await tester.pump();
         await shoot(tester, 'widget_sky_$scene$suffix-$look');
       });
     }
   }
+
+  // Pixels for each unit, so that nothing is larger than a phone shows it.
+  const shapes = {
+    '_small': (width: 184.0, scale: 2.7),
+    '': (width: 276.0, scale: 3.9),
+    '_wide': (width: 386.0, scale: 2.8),
+  };
+  for (final MapEntry(key: scene, value: hour) in hours.entries) {
+    galleryTest('the road and the rooms, $scene', (
+      tester,
+      brightness,
+      look,
+    ) async {
+      final light = SceneLight.at(hour, brightness);
+      Future<void> save(
+        String name,
+        CustomPainter painter,
+        double width,
+        double scale,
+      ) async {
+        await _paint(
+          tester,
+          CustomPaint(painter: painter),
+          Size(width, widgetPicture),
+          scale,
+        );
+        await shoot(tester, '$name-$look');
+      }
+
+      for (final MapEntry(key: suffix, value: shape) in shapes.entries) {
+        for (final (name, painter) in [
+          ('road', WidgetRoadPainter(light)),
+          ('desk', WidgetDeskPainter(light, life: false)),
+          ('hall', WidgetHallPainter(light, life: false)),
+        ]) {
+          await save(
+            'widget_${name}_$scene$suffix',
+            painter,
+            shape.width,
+            shape.scale,
+          );
+        }
+      }
+      for (final (name, painter) in [
+        ('bus', WidgetBusPainter(light)),
+        ('work', WidgetDeskPainter(light, life: true)),
+        ('class', WidgetHallPainter(light, life: true)),
+      ]) {
+        await save('widget_${name}_$scene', painter, widgetOver, 3.9);
+      }
+    });
+  }
+}
+
+Future<void> _paint(
+  WidgetTester tester,
+  Widget picture,
+  Size size,
+  double scale,
+) async {
+  await pumpGallery(
+    tester,
+    Align(
+      alignment: Alignment.topLeft,
+      child: SizedBox.fromSize(size: size, child: picture),
+    ),
+    size: size,
+    insets: EdgeInsets.zero,
+    settle: false,
+  );
+  tester.view
+    ..physicalSize = size * scale
+    ..devicePixelRatio = scale;
+  await tester.pump();
 }

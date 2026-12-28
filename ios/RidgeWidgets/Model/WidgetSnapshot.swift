@@ -66,8 +66,6 @@ struct WidgetSnapshot {
         place: event.place,
         from: event.from ?? "",
         to: event.to,
-        paint: paint(event.paint),
-        crop: WidgetEvent.crop(event.short ?? event.title ?? ""),
         link: event.link,
         speak: event.speak ?? event.title ?? "",
         moment: WidgetMoment(day: days, minute: CampusTime.minute(event.from ?? "") ?? 0))
@@ -83,7 +81,7 @@ struct WidgetSnapshot {
       head: head,
       label: frame.label ?? "",
       weekday: frame.day,
-      sun: head == nil ? nil : frame.sun,
+      calm: frame.calm,
       then: (frame.then ?? []).compactMap(event),
       done: frame.done,
       laterLabel: frame.later?.label,
@@ -106,8 +104,6 @@ struct WidgetSnapshot {
         weekday: row.day,
         when: row.when,
         soon: row.soon ?? false,
-        paint: paint(item.paint),
-        crop: item.crop ?? 0,
         link: item.link,
         speak: row.speak ?? item.title ?? "",
         moment: moment(row.figure ?? "", row.unit, row.day, row.when, now))
@@ -145,8 +141,6 @@ struct WidgetSnapshot {
             route: trip.route ?? "",
             to: trip.to ?? "",
             via: trip.via,
-            paint: paint(trip.paint),
-            crop: trip.crop ?? 0,
             moment: WidgetMoment(day: days, minute: CampusTime.minute(trip.at ?? "") ?? 0)))
       }
     }
@@ -163,22 +157,15 @@ struct WidgetSnapshot {
 
   func sky(at now: Date) -> SkyNow? {
     guard let frame = frame(file.sky?.frames, now) else { return nil }
-    return SkyNow(scene: frame.scene ?? "navy", weekday: frame.weekday, date: frame.date)
+    let scene = frame.scene ?? "navy"
+    return SkyNow(
+      scene: scene, light: frame.light ?? scene, weekday: frame.weekday, date: frame.date)
   }
 
   private func message(_ say: SnapshotFile.Say?) -> WidgetMessage? {
     guard let say = say, let title = say.title else { return nil }
     return WidgetMessage(
       title: title, detail: say.detail ?? "", short: say.short, brief: say.brief, link: say.link)
-  }
-
-  private func paint(_ index: Int?) -> WidgetPaint {
-    guard let index = index, let values = file.paints?[at: index], values.count == 6 else {
-      return .navy
-    }
-    return WidgetPaint(
-      day: .init(solid: values[0], tone: values[1], wash: values[2]),
-      night: .init(solid: values[3], tone: values[4], wash: values[5]))
   }
 }
 
@@ -233,8 +220,8 @@ struct DayNow: Equatable {
   let label: String
   /// "Wed", when it is not today.
   let weekday: String?
-  /// How far down its rail the sun is, from 0 to 100, while a class is on.
-  let sun: Int?
+  /// "Done for today" or "A free day", once nothing more is on today.
+  let calm: String?
   /// The rest of that day.
   let then: [WidgetEvent]
   let done: String?
@@ -243,6 +230,9 @@ struct DayNow: Equatable {
   let exam: Exam?
   let say: WidgetMessage?
   let notes: WidgetNotes
+
+  /// The class is on at this moment.
+  var on: Bool { head != nil && label == "Now" }
 }
 
 struct WorkNow: Equatable {
@@ -268,6 +258,9 @@ struct JammieNow: Equatable {
 
 struct SkyNow: Equatable {
   let scene: String
+  /// "dawn", "day", "golden" or "night": what it looks like outside, also where
+  /// Ridge's own sky is on.
+  let light: String
   /// Missing when Ridge has not been opened for so long that it could be wrong.
   let weekday: String?
   let date: String?
@@ -283,17 +276,9 @@ struct WidgetEvent: Equatable {
   let from: String
   /// Nil when no finish time is known. A widget then shows none.
   let to: String?
-  let paint: WidgetPaint
-  /// Which stretch of the ridge its cover shows, in 96ths.
-  let crop: Int
   let link: String?
   let speak: String
   var moment = WidgetMoment.last
-
-  /// The same stretch as RidgeCover.cropFor in the app.
-  static func crop(_ seed: String) -> Int {
-    seed.utf16.reduce(7) { ($0 * 33 + Int($1)) & 0x7fff_ffff } % 97
-  }
 }
 
 struct WidgetWork: Equatable {
@@ -306,8 +291,6 @@ struct WidgetWork: Equatable {
   let when: String?
   /// Due within a day.
   let soon: Bool
-  let paint: WidgetPaint
-  let crop: Int
   let link: String?
   let speak: String
   var moment = WidgetMoment.last
@@ -319,8 +302,6 @@ struct WidgetTrip: Equatable {
   /// "To Claremont"
   let to: String
   let via: String?
-  let paint: WidgetPaint
-  let crop: Int
   var moment = WidgetMoment.last
 }
 
@@ -353,24 +334,10 @@ struct WidgetNotes: Equatable {
     self.warn = warn ?? false
   }
 
+  static let none = WidgetNotes(nil, nil, nil, warn: nil)
+
   /// What may not be left out.
   var warnings: [String] { warn ? all : [] }
-}
-
-/// Colours as 0xAARRGGBB.
-struct WidgetPaint: Equatable {
-  struct Shades: Equatable {
-    let solid: UInt32
-    let tone: UInt32
-    let wash: UInt32
-  }
-
-  let day: Shades
-  let night: Shades
-
-  static let navy = WidgetPaint(
-    day: .init(solid: 0xFF0B_2A4A, tone: 0xFF1C_4F8C, wash: 0x1C1C_4F8C),
-    night: .init(solid: 0xFF15_406B, tone: 0xFFF0_CF9A, wash: 0x29F0_CF9A))
 }
 
 // The file
@@ -387,7 +354,6 @@ extension SnapshotFrame {
 /// and what is new is ignored.
 private struct SnapshotFile: Decodable {
   let v: Int
-  let paints: [[UInt32]]?
   let day: Day?
   let work: Work?
   let jammie: Jammie?
@@ -412,7 +378,6 @@ private struct SnapshotFile: Decodable {
       let place: String?
       let from: String?
       let to: String?
-      let paint: Int?
       let link: String?
       let speak: String?
     }
@@ -432,7 +397,7 @@ private struct SnapshotFile: Decodable {
       let head: Int?
       let label: String?
       let day: String?
-      let sun: Int?
+      let calm: String?
       let then: [Int]?
       let done: String?
       let later: Later?
@@ -452,8 +417,6 @@ private struct SnapshotFile: Decodable {
     struct Item: Decodable {
       let title: String?
       let course: String?
-      let paint: Int?
-      let crop: Int?
       let link: String?
     }
 
@@ -490,8 +453,6 @@ private struct SnapshotFile: Decodable {
       let route: String?
       let to: String?
       let via: String?
-      let paint: Int?
-      let crop: Int?
     }
 
     struct Frame: Decodable, SnapshotFrame {
@@ -515,6 +476,7 @@ private struct SnapshotFile: Decodable {
     struct Frame: Decodable, SnapshotFrame {
       let at: Int64
       let scene: String?
+      let light: String?
       let weekday: String?
       let date: String?
     }

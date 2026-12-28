@@ -2,18 +2,17 @@ import SwiftUI
 
 /// The mountain and the ridge, drawn from the outlines in SceneryData.
 enum Scenery {
-  /// The skyline in its box of 400 by 100, down to well below it.
-  static let ridge: Path = {
-    var points = SceneryData.ridge.split(separator: " ").compactMap(point)
-    points += [CGPoint(x: 410, y: 220), CGPoint(x: -10, y: 220)]
-    return Path { path in
-      path.addLines(points)
-      path.closeSubpath()
-    }
-  }()
-
   /// From back to front, each with the skyline first and then its faces.
   static let massifs: [[Path]] = SceneryData.massifs.map { $0.map(outlines) }
+
+  /// All of them in one tone.
+  static let skyline = Path { path in
+    for paths in massifs { if let outline = paths.first { path.addPath(outline) } }
+  }
+
+  /// One row of trees, and the light on them.
+  static let trees = outlines(SceneryData.trees)
+  static let leaves = outlines(SceneryData.leaves)
 
   private static func point(_ pair: Substring) -> CGPoint? {
     let parts = pair.split(separator: ",").compactMap { Double($0) }
@@ -37,58 +36,118 @@ enum Scenery {
   }
 }
 
-/// The two layers of cut paper on a cover, over its pigment. `crop` picks the
-/// stretch of the mountain, in 96ths, and is the same as in Ridge.
-struct CutPaper: View {
-  let color: Color
-  let crop: Int
-  let look: Look
+/// The road with the Jammie, the desk and the lecture hall, painted by Ridge's
+/// own painters. See tools/home_widget_scenes.py.
+struct Scene: View {
+  enum Place: String {
+    case road, desk, hall
 
-  var body: some View {
-    Canvas { context, size in
-      context.fill(Path(CGRect(origin: .zero, size: size)), with: .color(color))
-      guard look.painted else { return }
-      for (alpha, span, top, shift) in [(0.08, 1.7, 0.30, 0.37), (0.17, 2.1, 0.52, 0.0)] {
-        let wide = size.width * CGFloat(span)
-        let along = (Double(crop) / 96 + shift).truncatingRemainder(dividingBy: 1)
-        var layer = context
-        layer.translateBy(x: -(wide - size.width) * CGFloat(along), y: size.height * CGFloat(top))
-        layer.scaleBy(x: wide / 400, y: size.height * 0.62 / 100)
-        layer.fill(Scenery.ridge, with: .color(Color.black.opacity(alpha)))
+    /// What there is while the student has something to be there for.
+    fileprivate var life: String {
+      switch self {
+      case .road: return "bus"
+      case .desk: return "work"
+      case .hall: return "class"
       }
     }
-    .accessibilityHidden(true)
   }
-}
 
-/// The whole mountain, to stand on the lower edge of an empty widget.
-struct Horizon: View {
+  let place: Place
+  /// The Jammie is on the road, work is on the desk, or people are in the hall.
+  let life: Bool
+  let light: String
   let look: Look
 
+  private var hour: String {
+    ["dawn", "day", "golden", "night"].contains(light) ? light : "day"
+  }
+
   var body: some View {
-    Canvas { context, size in
-      let scale = size.width / 400
-      context.translateBy(x: 0, y: size.height - 79 * scale)
-      context.scaleBy(x: scale, y: scale)
-      context.translateBy(x: 0, y: -21)
-      context.fill(Scenery.ridge, with: .color(look.ink.opacity(look.painted ? 0.1 : 0.16)))
+    GeometryReader { space in
+      let fit = SceneFit(
+        width: Double(space.size.width), height: Double(space.size.height), bus: place == .road)
+      ZStack(alignment: .topLeading) {
+        picture("\(place.rawValue)-\(hour)\(fit.shape.suffix)")
+          .frame(width: CGFloat(fit.width), height: CGFloat(fit.height))
+          .offset(x: CGFloat(fit.x), y: CGFloat(fit.y))
+        if life {
+          picture("\(place.life)-\(hour)")
+            .frame(width: CGFloat(fit.lifeWidth), height: CGFloat(fit.height))
+            .offset(x: CGFloat(fit.lifeX), y: CGFloat(fit.y))
+        }
+      }
+      .frame(width: space.size.width, height: space.size.height, alignment: .topLeading)
+      .clipped()
     }
+    .environment(\.colorScheme, look.dark ? .dark : .light)
     .accessibilityHidden(true)
+  }
+
+  /// In one colour a picture would be a plain block, unless iOS may turn it grey.
+  @ViewBuilder private func picture(_ name: String) -> some View {
+    let image = Image(name, bundle: Bundle(for: SceneBundle.self)).resizable()
+    if #available(iOS 18.0, *) {
+      image.widgetAccentedRenderingMode(.desaturated)
+    } else {
+      image
+    }
   }
 }
 
-/// Table Mountain under the sky of the moment.
+/// The widgets, or the tests that draw them.
+private final class SceneBundle {}
+
+/// Which of the shapes of a picture fills a place, and where it lies. A widget
+/// cuts off the sides rather than the top and the foot.
+struct SceneFit {
+  struct Shape {
+    let suffix: String
+    let width: Double
+  }
+
+  /// All pictures are 92 high. What moves in them is 120 wide.
+  private static let high = 92.0
+  private static let moving = 120.0
+  private static let shapes = [
+    Shape(suffix: "-small", width: 184), Shape(suffix: "", width: 276), Shape(suffix: "-wide", width: 386),
+  ]
+
+  let shape: Shape
+  let x, y, width, height, lifeX, lifeWidth: Double
+
+  init(width room: Double, height tall: Double, bus: Bool) {
+    // A little less of the height looks better than no sides. The smallest one
+    // has too few pixels for a wide place.
+    let ratio = room / tall * 0.77
+    let shapes = SceneFit.shapes.dropFirst(room > 240 ? 1 : 0)
+    shape = shapes.first { $0.width / SceneFit.high >= ratio } ?? SceneFit.shapes[2]
+    let scale = max(tall / SceneFit.high, room / shape.width)
+    width = shape.width * scale
+    height = SceneFit.high * scale
+    y = (tall - height) / 2
+    lifeWidth = SceneFit.moving * scale
+    // Where there is room for a part of the room only, that is the side of the
+    // lamp or of the lecturer. The bus leaves the stop in sight.
+    let moved = bus || room / tall > 1.9 ? 0 : min(32 * scale, width - room)
+    x = (room - moved - width) / 2
+    let free = (room - lifeWidth) / 2
+    let back = bus
+      ? min(max(0, free), scale * (shape.width > 360 ? 0 : shape.width > 230 ? 12 : 31)) : moved / 2
+    lifeX = free - back
+  }
+}
+
+/// Table Mountain under the sky of the moment. Where iOS paints everything in one
+/// colour, a sky would be a plain block, so there is only the mountain.
 struct Landscape: View {
   let scene: String
   let look: Look
   /// Where the mountain stands, as a share of the width, and how large.
   var anchor = 0.64
   var zoom = 0.86
-  /// Height at the foot that belongs to the paper in front of the bay.
-  var paper = 0.0
-  /// A picture of its own: the near hill is a hill, not the paper of the
-  /// widget, and the sun keeps clear of the date.
-  var framed = false
+  /// How far along the sun or the moon stands when it is high, so that it keeps
+  /// clear of the date.
+  var high = 0.62
 
   /// The colours of one scene. See SceneryData.
   static func colours(_ scene: String, dark: Bool) -> [UInt32] {
@@ -105,9 +164,9 @@ struct Landscape: View {
   private var light: (x: Double, y: Double, size: Double)? {
     switch scene {
     case "dawn": return (0.86, 0.62, 12)
-    case "day": return (0.84, framed ? 0.52 : 0.26, 12)
+    case "day": return (high, 0.3, 11)
     case "golden": return (0.90, 0.50, 13)
-    case "night": return (0.84, framed ? 0.52 : 0.26, 10)
+    case "night": return (high, 0.3, 9)
     default: return nil
     }
   }
@@ -116,11 +175,11 @@ struct Landscape: View {
     let colours = Landscape.colours(scene, dark: look.dark)
     Canvas { context, size in
       let w = Double(size.width)
-      let h = Double(size.height) - paper
-      let shore = h - min(max(h * 0.12, 8), 40)
-      draw(sky: colours, in: context, size, shore)
-      if let light = light {
-        draw(light: light, colours, in: context, w, shore)
+      let h = Double(size.height)
+      let shore = look.painted ? h - min(max(h * 0.12, 8), 40) : h - 4
+      if look.painted {
+        draw(sky: colours, in: context, size, shore)
+        if let light = light { draw(light: light, colours, in: context, w, shore) }
       }
 
       let scale = min(w / 400, (h * 0.27 + 16.5) / 85) * zoom
@@ -128,11 +187,15 @@ struct Landscape: View {
       land.translateBy(
         x: CGFloat(anchor * w - 0.5 * 828 * scale), y: CGFloat(shore + 85 * scale * 0.06))
       land.scaleBy(x: CGFloat(scale), y: CGFloat(scale))
+      if !look.painted {
+        land.fill(Scenery.skyline, with: .color(Color.white.opacity(0.24)))
+        return
+      }
       for (index, paths) in Scenery.massifs.enumerated() {
         let first = index == 0 ? 7 : index == 1 ? 14 : 21
         draw(paths, Array(colours[first..<first + 7]), haze: colours[2], in: land)
       }
-      draw(dunes: colours, in: context, size, shore)
+      draw(ground: colours, in: context, size, shore)
     }
     .accessibilityHidden(true)
   }
@@ -203,32 +266,30 @@ struct Landscape: View {
     }
   }
 
-  /// Two low hills in front of the bay.
+  /// The slope one stands on, with a few trees. It ends in a straight line.
   private func draw(
-    dunes colours: [UInt32], in context: GraphicsContext, _ size: CGSize, _ shore: Double
+    ground colours: [UInt32], in context: GraphicsContext, _ size: CGSize, _ shore: Double
   ) {
     let w = Double(size.width)
     let h = Double(size.height)
-    func hill(_ from: Double, _ a: Double, _ b: Double, _ to: Double) -> Path {
-      Path { path in
-        path.move(to: CGPoint(x: 0, y: from))
-        path.addCurve(
-          to: CGPoint(x: w, y: to), control1: CGPoint(x: w * 0.32, y: a),
-          control2: CGPoint(x: w * 0.66, y: b))
-        path.addLine(to: CGPoint(x: w, y: h))
-        path.addLine(to: CGPoint(x: 0, y: h))
-        path.closeSubpath()
-      }
-    }
-    let ground = h - paper
-    let rise = ground - shore
+    let deep = h - shore
     context.fill(
-      hill(shore + rise * 0.1, shore - rise * 0.35, shore + rise * 0.6, shore + rise * 0.05),
+      Path(CGRect(x: 0, y: shore, width: w, height: deep)),
       with: .linearGradient(
-        Gradient(colors: [Color(argb: colours[5]), Color(argb: colours[6])]),
-        startPoint: CGPoint(x: 0, y: shore - rise * 0.2), endPoint: CGPoint(x: 0, y: ground)))
-    context.fill(
-      hill(ground - rise * 0.2, ground - rise * 0.05, ground - rise * 0.85, ground - rise * 0.3),
-      with: .color(framed ? Color.mix(colours[5], 0xFF0F_1C2E, 0.22) : look.canvas))
+        Gradient(colors: [Color(argb: colours[2]), Color(argb: colours[5])]),
+        startPoint: CGPoint(x: 0, y: shore), endPoint: CGPoint(x: 0, y: h)))
+
+    // As in Ridge, where they are drawn for a slope that is 50 deep.
+    let scale = max(deep / 50, 0.36)
+    let row = SceneryData.row * scale
+    let dark = Color(argb: colours[6])
+    let light = Color.mix(colours[6], colours[2], 0.22)
+    for index in 0...Int((w / row).rounded(.up)) {
+      var land = context
+      land.translateBy(x: CGFloat((Double(index) + 0.18) * row), y: CGFloat(h))
+      land.scaleBy(x: CGFloat(scale), y: CGFloat(scale))
+      land.fill(Scenery.trees, with: .color(dark))
+      land.fill(Scenery.leaves, with: .color(light))
+    }
   }
 }

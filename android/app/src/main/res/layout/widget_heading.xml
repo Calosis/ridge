@@ -6,6 +6,4 @@
     style="@style/Widget.Label"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
-    android:layout_marginStart="6dp"
-    android:layout_marginTop="8dp"
-    android:layout_marginBottom="2dp" />
+    android:textColor="@color/widget_ink2" />

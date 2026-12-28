@@ -8,8 +8,6 @@ import '../../data/shuttles/shuttle_editions.dart';
 import '../../data/shuttles/shuttle_timetable.dart';
 import '../../features/shuttles/next_jammie.dart';
 import '../../features/shuttles/shuttle_components.dart';
-import '../../theme/ridge_colors.dart';
-import '../../ui/components/ridge_cover.dart' show RidgeCover;
 import '../../ui/landscape/celestial.dart' show capeTownSun;
 import '../campus_clock.dart' show campusDays, campusMonths;
 import 'coursework_feed.dart';
@@ -44,57 +42,19 @@ Map<String, dynamic> widgetSnapshot({
   PublicHolidays? holidays,
   bool campusLight = true,
 }) {
-  final paints = _Paints();
   final instant = now.toUtc();
-  final day = _dayTimeline(facts, entries, instant, paints);
-  final work = _workTimeline(facts, tasks, instant, paints);
-  final jammie = _jammieTimeline(routes, stop, holidays, instant, paints);
+  final day = _dayTimeline(facts, entries, instant);
+  final work = _workTimeline(facts, tasks, instant);
+  final jammie = _jammieTimeline(routes, stop, holidays, instant);
   return {
     'v': 1,
     'made': instant.millisecondsSinceEpoch,
-    'paints': paints.values,
     'day': day,
     'work': work,
     'jammie': jammie,
     'sky': {'frames': _skyFrames(instant, campusLight)},
   };
 }
-
-/// Colours as solid, tone and wash for the day and then for the night, so that
-/// a widget follows the system without asking Ridge again.
-class _Paints {
-  final values = <List<int>>[];
-  final _index = <String, int>{};
-
-  int course(String seed) => _add(
-    'course ${RidgeColors.hueFor(seed).name}',
-    (c) => c.coursePaint(seed),
-  );
-
-  /// One of Ridge's own colours, by its name.
-  int hue(String name) =>
-      _add('course $name', (c) => c.paint(RidgeHue.values.byName(name)));
-
-  int route(String number) =>
-      _add('route $number', (c) => jammiePaintIn(c, number));
-
-  int _add(String key, RidgePaint Function(RidgeColors) paint) =>
-      _index.putIfAbsent(key, () {
-        values.add([
-          for (final colors in [RidgeColors.day, RidgeColors.night])
-            for (final color in [
-              paint(colors).solid,
-              paint(colors).tone,
-              paint(colors).wash,
-            ])
-              color.toARGB32(),
-        ]);
-        return values.length - 1;
-      });
-}
-
-/// Which stretch of the ridge a cover shows, in 96ths. The same as in Ridge.
-int _crop(String seed) => (RidgeCover.cropFor(seed) * 96).round();
 
 /// Builds one frame for every instant at which something may change, and keeps
 /// those that differ from the one before.
@@ -190,19 +150,17 @@ Map<String, dynamic> _dayTimeline(
   WidgetFacts facts,
   List<WidgetEvent> entries,
   DateTime now,
-  _Paints paints,
 ) {
   // UCT lists an exam in the class timetable as well. Its own timetable knows
   // the venue, so that copy wins, as it does on Today.
   final examStarts = {for (final e in facts.exams) (e.code, e.start)};
+  final known = [
+    ...facts.exams,
+    ...?facts.classes?.where((e) => !examStarts.contains((e.code, e.start))),
+    ...entries,
+  ];
   final events =
-      [
-            ...facts.exams,
-            ...?facts.classes?.where(
-              (e) => !examStarts.contains((e.code, e.start)),
-            ),
-            ...entries,
-          ]
+      known
           .where(
             (e) =>
                 _leaves(e).isAfter(now) &&
@@ -223,9 +181,6 @@ Map<String, dynamic> _dayTimeline(
           if (event.place.isNotEmpty) 'place': event.place,
           'from': event.allDay ? 'All day' : hhmm(event.start),
           if (event.end != null && !event.allDay) 'to': hhmm(event.end!),
-          'paint': event.hue.isEmpty
-              ? paints.course(event.code)
-              : paints.hue(event.hue),
           'link': event.exam
               ? _link('exams')
               : _link('schedule', {
@@ -236,13 +191,9 @@ Map<String, dynamic> _dayTimeline(
         },
     ],
     'frames': _frames(now, now.add(const Duration(days: widgetDays)), [
-      for (final event in events) ...[
-        event.start,
-        event.over,
-        ..._sunSteps(event),
-      ],
+      for (final event in events) ...[event.start, event.over],
       ?facts.classesUntil,
-    ], (at) => _dayFrame(facts, events, at)),
+    ], (at) => _dayFrame(facts, events, known, at)),
   };
 }
 
@@ -276,34 +227,29 @@ String _speakEvent(WidgetEvent event) => [
   if (event.place.isNotEmpty) event.place,
 ].join(', ');
 
-/// The sun moves down the rail in a few steps, never more often than every
-/// quarter of an hour.
-int _sunStepCount(WidgetEvent event) => event.end == null || event.allDay
-    ? 1
-    : (event.end!.difference(event.start).inMinutes ~/ 15).clamp(1, 6);
+/// What a day is once nothing more is on: done, or free from the start. Null
+/// when Ridge can't be sure of it. A week without any classes may only mean
+/// that its timetable isn't out yet.
+String? _calm(WidgetFacts facts, List<WidgetEvent> known, DateTime at) {
+  if (facts.classesAt == null || _dayNote(facts, at) != null) return null;
 
-List<DateTime> _sunSteps(WidgetEvent event) {
-  final steps = _sunStepCount(event);
-  final length = event.over.difference(event.start);
-  return [
-    for (var step = 1; step < steps; step++)
-      event.start.add(length * (step / steps)),
-  ];
-}
+  final today = known.where((e) => _daysApart(at, e.start) == 0);
+  if (today.any((e) => !e.allDay)) return 'Done for today';
+  if (today.isNotEmpty) return null;
 
-/// How far down the rail the sun is, from 0 to 100, at the start of its step.
-int _sunAt(WidgetEvent event, DateTime at) {
-  final length = event.over.difference(event.start).inSeconds;
-  if (event.end == null || length <= 0) return 50;
+  // Days since Monday of this week.
+  bool thisWeek(WidgetEvent e) {
+    final days = _campusDay(at).weekday - 1 + _daysApart(at, e.start);
+    return days >= 0 && days < 7;
+  }
 
-  final steps = _sunStepCount(event);
-  final passed = at.difference(event.start).inSeconds;
-  return (passed * steps ~/ length).clamp(0, steps - 1) * 100 ~/ steps;
+  return facts.classes!.any(thisWeek) ? 'A free day' : null;
 }
 
 Map<String, dynamic> _dayFrame(
   WidgetFacts facts,
   List<WidgetEvent> events,
+  List<WidgetEvent> known,
   DateTime at,
 ) {
   final until = facts.classesUntil;
@@ -352,8 +298,10 @@ Map<String, dynamic> _dayFrame(
   return {
     'head': events.indexOf(head),
     'label': on ? 'Now' : _dayLabel(at, head.start),
-    if (_daysApart(at, head.start) > 0) 'day': _weekday(head.start),
-    if (on) 'sun': _sunAt(head, at),
+    if (_daysApart(at, head.start) > 0) ...{
+      'day': _weekday(head.start),
+      'calm': ?_calm(facts, known, at),
+    },
     if (rest.isNotEmpty)
       'then': [for (final event in rest.take(8)) events.indexOf(event)],
     if (rest.length <= 8 && !ends.contains(null))
@@ -474,7 +422,6 @@ Map<String, dynamic> _workTimeline(
   WidgetFacts facts,
   List<WidgetWork> tasks,
   DateTime now,
-  _Paints paints,
 ) {
   final items =
       [...?facts.work, ...tasks].where((item) => item.due.isAfter(now)).toList()
@@ -486,10 +433,6 @@ Map<String, dynamic> _workTimeline(
         {
           'title': item.title,
           if (item.course.isNotEmpty) 'course': item.course,
-          'paint': item.own && item.course.isEmpty
-              ? paints.hue(RidgeHue.atlantic.name)
-              : paints.course(item.seed),
-          'crop': _crop(item.seed),
           'link': _workLink(item),
         },
     ],
@@ -697,7 +640,6 @@ Map<String, dynamic> _jammieTimeline(
   String? stop,
   PublicHolidays? holidays,
   DateTime now,
-  _Paints paints,
 ) {
   if (stop == null) {
     return {
@@ -842,8 +784,6 @@ Map<String, dynamic> _jammieTimeline(
               : trip.via.isEmpty
               ? 'Direct'
               : 'via ${trip.via.map((call) => call.name).join(', ')}',
-          'paint': paints.route(trip.numbers),
-          'crop': _crop(trip.numbers),
         },
     ],
     'frames': frames,
@@ -874,25 +814,25 @@ List<Map<String, dynamic>> _skyFrames(DateTime now, bool campusLight) {
     now,
     until,
     [
-      if (campusLight)
-        for (var ahead = 0; ahead <= widgetDays; ahead++)
-          ...switch (light(_campusDay(now).add(_day * ahead))) {
-            final l => [l.dawn, l.day, l.golden, l.night],
-          },
+      for (var ahead = 0; ahead <= widgetDays; ahead++)
+        ...switch (light(_campusDay(now).add(_day * ahead))) {
+          final l => [l.dawn, l.day, l.golden, l.night],
+        },
     ],
     (at) {
       final day = _campusDay(at);
       final sun = light(day);
+      final hour = at.isBefore(sun.dawn) || !at.isBefore(sun.night)
+          ? 'night'
+          : at.isBefore(sun.day)
+          ? 'dawn'
+          : at.isBefore(sun.golden)
+          ? 'day'
+          : 'golden';
       return {
-        'scene': !campusLight
-            ? 'navy'
-            : at.isBefore(sun.dawn) || !at.isBefore(sun.night)
-            ? 'night'
-            : at.isBefore(sun.day)
-            ? 'dawn'
-            : at.isBefore(sun.golden)
-            ? 'day'
-            : 'golden',
+        'scene': campusLight ? hour : 'navy',
+        // The road and the desk have no navy of their own.
+        if (!campusLight) 'light': hour,
         // A date must never be wrong, so the last frame has none.
         if (at.isBefore(until)) ...{
           'weekday': campusDays[day.weekday - 1],

@@ -2,8 +2,6 @@ package za.ridge
 
 import android.app.PendingIntent
 import android.content.Context
-import android.content.res.Configuration
-import android.os.Build
 import android.util.TypedValue
 import android.view.View
 import android.widget.RemoteViews
@@ -13,8 +11,12 @@ import org.json.JSONObject
 import za.ridge.WidgetSnapshot.Part
 
 /**
- * Lays out one widget for one size. Sizes are in dp and grow with the text size
- * of the phone, so a line that has no room is left out and never cut in half.
+ * Lays out one widget for one size. Every widget is one sheet of paper: a
+ * picture from edge to edge, one thing that leads, and as much of the rest as
+ * has room to breathe.
+ *
+ * Sizes are in dp and grow with the text size of the phone, so a line that has
+ * no room is left out and never cut in half.
  */
 internal class WidgetViews(
     private val context: Context,
@@ -25,354 +27,103 @@ internal class WidgetViews(
     private val painter = WidgetPainter(context)
     private val zoom = painter.zoom
 
-    /** The text sizes to try, the student's own first. */
-    private var rulers = listOf(painter)
-    private val radius = dimen(R.dimen.widget_radius)
-    private val innerRadius = dimen(R.dimen.widget_inner_radius)
-    private val night = context.resources.configuration.uiMode and
-        Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
-
     private val events by lazy { snapshot.part(Part.DAY)?.optJSONArray("events").objects() }
     private val items by lazy { snapshot.part(Part.WORK)?.optJSONArray("items").objects() }
     private val trips by lazy { snapshot.part(Part.JAMMIE)?.optJSONArray("trips").objects() }
 
-    private val rowHeight = max(46f, painter.line(15f) + painter.line(12.5f) + 9)
-    private val workHeight = max(52f, painter.line(15f) + painter.line(12.5f) + 10)
-    private val noteHeight = painter.line(11.5f) + 5
-    private val headingHeight = painter.line(13f) + 10
+    /** "day" or "night": what it looks like outside, whatever the theme is. */
+    private val light by lazy { snapshot.frame(Part.SKY, now)?.let { it.text("light") ?: it.text("scene") } }
 
-    fun build(kind: HomeWidget, width: Float, height: Float): RemoteViews {
-        // One or two cells wide and high: there text stops growing before its
-        // words have to be cut. Larger widgets keep the full size.
-        small = width < 214 && height < 236
-        rulers = if (small && zoom > WidgetSmall.MOST) {
-            listOf(painter, WidgetPainter(context, WidgetSmall.MOST))
-        } else {
-            listOf(painter)
-        }
-        return draw(kind, width, height)
-    }
+    /** The text sizes for a small widget, the student's own first. */
+    private val rulers =
+        if (zoom > WidgetSmall.MOST) listOf(painter, WidgetPainter(context, WidgetSmall.MOST)) else listOf(painter)
 
-    private var small = false
+    private val meta = painter.line(META)
+    private val rowHeight = painter.line(ROW) + LINE + meta + 2 * AROUND
+    private val headingHeight = meta + 10
 
-    /** One row, or a small widget with large text: words are chosen to fit. */
-    private fun spare(width: Float, height: Float) =
-        low(height) && width < 214 * zoom || small && zoom > WidgetSmall.MOST
-
-    /** The longest of [texts] that fits on one line, or else the shortest. */
-    private fun whole(texts: List<String>, size: Float, width: Float, medium: Boolean = false) =
-        texts.firstOrNull { painter.sansWidth(it, size, medium) < width - 2 } ?: texts.lastOrNull()
-
-    private fun draw(kind: HomeWidget, width: Float, height: Float): RemoteViews = when (kind) {
+    fun build(kind: HomeWidget, width: Float, height: Float): RemoteViews = when (kind) {
         HomeWidget.TODAY -> today(width, height)
         HomeWidget.UP_NEXT -> upNext(width, height)
         HomeWidget.COURSEWORK -> coursework(width, height)
         HomeWidget.JAMMIE -> jammie(width, height)
     }
 
-    private fun dimen(id: Int) = context.resources.getDimension(id) / context.resources.displayMetrics.density
+    /** One or two cells wide: there everything stands below each other. */
+    private fun narrow(width: Float) = width < 214
 
-    /** Too narrow for a card with its rail at the side, as in the app. */
-    private fun narrow(width: Float) = width < 268 * zoom
+    /** There the list stands beside the thing that leads. */
+    private fun wide(width: Float) = width >= WIDE * zoom
+
+    /** The room for words, which is half as much in a wide widget. */
+    private fun inner(width: Float) = if (wide(width)) (width - 2 * EDGE - 28) / 2 else width - 2 * EDGE
 
     /** One row of the home screen. */
-    private fun low(height: Float) = height < 116 * zoom
+    private fun low(height: Float) = height < 116
 
     // Up next
 
     private fun upNext(width: Float, height: Float): RemoteViews {
         val frame = snapshot.frame(Part.DAY, now)
         val head = frame?.let { events.getOrNull(it.optInt("head", -1)) }
-            ?: return single(say(frame, "ridge://open/schedule", width, height, radius), LINK_DAY)
-        val rest = dayRows(frame, width - 2 * PAGE)
-        val done = frame.text("done")
-        val notes = if (frame.warns) frame.notes() else emptyList()
-        val note = whole(
-            listOfNotNull(done?.takeIf { notes.isNotEmpty() }?.let { "$it. ${notes.first()}" }) +
-                notes.ifEmpty { listOfNotNull(done) },
-            11.5f,
-            width - 2 * PAGE - 16,
-        ).orEmpty()
+            ?: return say(frame, LINK_DAY, width, height, sky(words = false))
+        val from = listOf(head.optString("from"))
+        val label = frame.optString("label")
+        val on = label == NOW
+        val picture = hall(people = on)
+        val tap: RemoteViews.() -> Unit = { tap(head) }
+        val small = { tight: Boolean ->
+            small(
+                WidgetSmall.lesson(head, frame, tight), from.first(), picture, width, height,
+                rows = if (tight) emptyList() else dayRows(frame, more = false), link = LINK_DAY, act = tap,
+            )
+        }
+        if (narrow(width)) return small(WidgetSmall.tight(height))
 
-        // Side by side on a wide, low widget, such as a phone held sideways.
-        if (low(height) && width >= 480 * zoom) {
-            val fits = fitting(rest, height - 2 * PAGE)
-            if (fits.isNotEmpty()) {
-                return split(
-                    lead(frame, head, (width - 2 * PAGE) * 10 / 22 - 5, height - 2 * PAGE, innerRadius, alone = true),
-                    fits.map { it.view },
-                    null,
-                    LINK_DAY,
+        val place = head.text("place") ?: head.text("detail")
+        val notes = if (frame.warns) frame.notes() else emptyList()
+        val labels = listOfNotNull(label, frame.text("day"))
+        val next = frame.optJSONArray("then").ints().firstNotNullOfOrNull(events::getOrNull)
+        if (low(height)) {
+            val lead = { room: Float ->
+                leads(
+                    from, if (frame.warns && label == "Next") listOf(null) else labels, titles(head),
+                    notes.ifEmpty { places(place) + null }, room, big = 26f, sizes = listOf(18f, 16f), lines = 1,
                 )
             }
+            return strip(lead, next?.let { eventRow(it, label = "Then") }, picture, width, height, LINK_DAY, tap) ?: small(true)
         }
 
-        val least = if (narrow(width - 2 * PAGE)) 124 * zoom else 104 * zoom
-        val foot = if (note.isEmpty()) 0f else noteHeight + 2
-        val fits = fitting(rest, height - 2 * PAGE - 6 - least - foot)
-        if (fits.isEmpty()) {
-            val next = frame.optJSONArray("then").ints().firstNotNullOfOrNull(events::getOrNull)
-            val then = next?.let { event ->
-                listOf(event.optString("title"), event.short()).map { "Then ${event.optString("from")} $it" }
+        val inner = inner(width)
+        val rows = dayRows(frame, more = true)
+        val until = head.text("to")?.let { "until $it" }
+        val then = listOfNotNull(next?.let { "Then ${it.optString("from")}, ${it.short()}" })
+            .ifEmpty { listOfNotNull("Nothing more today".takeIf { frame.text("calm") != null }) } + null
+        val leads = titles(head).asSequence().flatMap { title ->
+            // The code is said once: in the title, or beside the kind of class.
+            val kind = head.text("detail")?.removePrefix("$title · ")?.takeIf { it != title && it != place }
+            val details = places(place).flatMap { listOf(joined(it, kind), it) }.ifEmpty { listOf(kind) }
+            then.asSequence().flatMap { after ->
+                fun with(units: List<String?>, top: String?) = leads(
+                    from, units, listOf(title), details, inner, big = 31f, sizes = listOf(20f, 18f, 16f), lines = 3,
+                    tops = listOf(top), afters = listOf(after), sun = on && top == label, act = tap,
+                )
+                // An old timetable says so before anything about the class.
+                if (notes.isEmpty()) with(listOf(until), label) + with(labels, null) else {
+                    notes.asSequence().flatMap { with(labels, it) }
+                }
             }
-            return single(lead(frame, head, width, height, radius, alone = true, then = then.orEmpty()), LINK_DAY)
-        }
-
-        val top = height - 2 * PAGE - 6 - foot - fits.sumOf { it.height.toDouble() }.toFloat()
-        return stack(
-            lead(frame, head, width - 2 * PAGE, top, innerRadius),
-            fits.map { it.view },
-            note,
-            LINK_DAY,
-        )
+        } + leads(from, labels, titles(head), notes.takeLast(1), inner, big = 31f, sizes = listOf(18f, 16f), lines = 2, act = tap)
+        return page(
+            picture, leads, rows, width, height, LINK_DAY,
+            note = frame.text("done")?.takeIf { height >= 300 && rows.any { row -> !row.heading } },
+        ) ?: small(false)
     }
 
-    private class Row(
-        val height: Float,
-        val heading: Boolean = false,
-        val at: Int = WidgetTimes.LAST,
-        build: () -> RemoteViews,
-    ) {
-        val view by lazy(build)
-    }
-
-    /** The first rows that fit. A heading is never the last of them. */
-    private fun fitting(rows: List<Row>, room: Float): List<Row> {
-        var left = room
-        return rows.takeWhile { row -> left -= row.height; left >= 0 }.dropLastWhile { it.heading }
-    }
-
-    /** The day and the [rest] in the order of time, then what has a heading. */
-    private fun inTime(day: List<Row>, rest: List<Row>): List<Row> {
-        val plain = day.takeWhile { !it.heading }
-        return (plain + rest).sortedBy { it.at } + day.drop(plain.size)
-    }
-
-    /**
-     * Later that day, then an exam to prepare for, then the next day. Classes
-     * of another day are [named] after it where other things stand between them.
-     */
-    private fun dayRows(
-        frame: JSONObject,
-        width: Float,
-        more: Boolean = true,
-        named: Boolean = false,
-    ): List<Row> = buildList {
-        val shown = frame.optJSONArray("then").ints().toMutableSet()
-        val day = frame.text("day")
-        val label = if (named && day != null) frame.text("label") else null
-        for (index in shown) events.getOrNull(index)?.let { add(eventRow(it, width, day, label)) }
-        if (!more) return@buildList
-
-        frame.optJSONObject("exam")?.let { exam ->
-            val index = exam.optInt("event")
-            events.getOrNull(index)?.let {
-                shown += index
-                add(heading(exam.optString("label")))
-                add(eventRow(it, width))
-            }
-        }
-        frame.optJSONObject("later")?.let { later ->
-            val next = later.optJSONArray("events").ints().filter { it !in shown }.mapNotNull(events::getOrNull)
-            if (next.isNotEmpty()) add(heading(later.optString("label")))
-            for (event in next) add(eventRow(event, width))
-        }
-    }
-
-    private fun heading(text: String) = Row(headingHeight, heading = true) {
-        views(R.layout.widget_heading).apply { setTextViewText(R.id.widget_item, text) }
-    }
-
-    private fun eventRow(event: JSONObject, width: Float, weekday: String? = null, label: String? = null) = Row(
-        rowHeight,
-        at = WidgetTimes.at(event.optString("from"), weekday, now),
-    ) {
-        val room = width - 66 - painter.figureWidth(event.optString("from"), 15f)
-        val slim = room < 120 * zoom
-        val title = if (slim) event.short() else event.optString("title")
-        views(R.layout.widget_row).apply {
-            words(title, slim, width)
-            setImageViewBitmap(R.id.item_time, painter.figure(event.optString("from"), 15f))
-            time(R.id.item_time, event)
-            val detail = event.text("place") ?: event.text("detail")
-            optional(R.id.item_detail, listOfNotNull(label, detail).joinToString(", ").ifEmpty { null })
-            tap(event, listOfNotNull(label, event.text("speak") ?: event.optString("title")).joinToString(": "))
-        }
-    }
-
-    /** A narrow row gives the space around it to its words. */
-    private fun RemoteViews.words(title: String, slim: Boolean, width: Float) {
-        if (slim) pad(R.id.widget_item, 2f, 0f, 0f, 0f) else pad(R.id.widget_item, 6f, 0f, 4f, 0f)
-        val sizes = if (slim) listOf(15f, 14f, 13f, 12f) else listOf(15f)
-        val room = width - 16 - max(40f, painter.figureWidth("00:00", 15f)) // fact: only measured, never shown
-        val size = sizes.firstOrNull { painter.sansWidth(title, it, medium = true) < room } ?: sizes.first()
-        setTextViewTextSize(R.id.item_title, TypedValue.COMPLEX_UNIT_SP, size)
-        setTextViewText(R.id.item_title, title)
-    }
+    /** The whole name, or else the code of the course. */
+    private fun titles(event: JSONObject) = listOf(event.optString("title"), event.short()).distinct()
 
     private fun JSONObject.short() = text("short") ?: optString("title")
-
-    /** The current or next class. Fills [width] by [height], whatever they are. */
-    private fun lead(
-        frame: JSONObject,
-        event: JSONObject,
-        width: Float,
-        height: Float,
-        corner: Float,
-        alone: Boolean = false,
-        then: List<String> = emptyList(),
-    ): RemoteViews {
-        if (alone && spare(width, height)) {
-            val tight = WidgetSmall.tight(height)
-            val tiers = WidgetSmall.lesson(event, frame, tight)
-            return card(tiers, event, event.optString("from"), null, width, height).apply { tap(event) }
-        }
-        val notes = if (alone && frame.warns) frame.notes() else emptyList()
-        val label = frame.optString("label")
-        val sun = if (frame.has("sun")) frame.optInt("sun") else null
-        val from = event.optString("from")
-        val strip = low(height)
-        val across = !strip && narrow(width)
-        // In a narrow widget with large text there may be no room for the end.
-        val to = event.text("to")?.takeIf {
-            !across || painter.figureWidth(from, 20f) + painter.figureWidth(it, 14.5f) < width - 44
-        }
-        val railTop = painter.bandHeight(20f)
-        if (strip && width < 214 * zoom || across && height - railTop < 70 * zoom) {
-            return cover(
-                paint = event,
-                width = width,
-                height = height,
-                corner = corner,
-                figure = from,
-                aside = label,
-                title = event.short(),
-                detail = notes.firstOrNull() ?: event.text("place") ?: event.text("detail"),
-                least = notes.lastOrNull() ?: event.text("place") ?: event.text("detail"),
-            ).apply { tap(event) }
-        }
-
-        val layout = when {
-            strip -> R.layout.widget_class_strip
-            across -> R.layout.widget_class_top
-            else -> R.layout.widget_class
-        }
-        val size = if (strip) 17f else 20f
-        val small = if (strip) 13f else 14.5f
-        val times = max(painter.figureWidth(from, size), to?.let { painter.figureWidth(it, small) } ?: 0f)
-        val rail = if (strip) max(66f, times + 23) else max(76f, times + 26)
-        return views(layout).apply {
-            setImageViewResource(
-                R.id.rail_paint,
-                when {
-                    across && corner == radius -> R.drawable.widget_band
-                    across -> R.drawable.widget_band_inner
-                    corner == radius -> R.drawable.widget_rail
-                    else -> R.drawable.widget_rail_inner
-                },
-            )
-            paint(R.id.rail_paint, event, SOLID)
-            sheet(corner)
-            setImageViewBitmap(R.id.rail_from, painter.figure(from, size))
-            show(R.id.rail_to, to != null)
-            if (to != null) setImageViewBitmap(R.id.rail_to, painter.figure(to, small))
-            if (!strip) {
-                val end = if (to == null) 0f else if (across) painter.figureWidth(to, small) else painter.figureHeight(to, small)
-                val length = if (across) {
-                    width - 28 - painter.figureWidth(from, size) - end - 16
-                } else {
-                    height - 26 - painter.figureHeight(from, size) - end - 12
-                }
-                setImageViewBitmap(R.id.rail_track, painter.track(length, across, sun))
-            }
-            words(
-                event = event,
-                label = label,
-                sun = sun != null && strip,
-                notes = notes,
-                then = then,
-                width = if (across) width - 26 else width - rail - 26,
-                height = when {
-                    strip -> height - 8
-                    across -> height - railTop - 16
-                    else -> height - 24
-                },
-                strip = strip,
-            )
-            tap(event)
-        }
-    }
-
-    /** What and where. The lines that matter least give way first. */
-    private fun RemoteViews.words(
-        event: JSONObject,
-        label: String,
-        sun: Boolean,
-        notes: List<String>,
-        then: List<String>,
-        width: Float,
-        height: Float,
-        strip: Boolean,
-    ) {
-        var room = height
-        fun claim(needed: Float) = (room >= needed).also { if (it) room -= needed }
-
-        val place = event.text("place")
-        val placeLines = if (place == null || strip) 1 else painter.sansLines(place, 13f, width, 2, medium = true) ?: 2
-        val placeHeight = if (strip) painter.line(12.5f) + 1 else painter.line(13f) * placeLines + 6
-        val labelHeight = painter.line(13f) + 2
-        // An old timetable says so before anything else is said about the class.
-        val note = if (strip) null else whole(notes, 12.5f, width)
-        val noteHeight = if (note == null) 0f else painter.line(12.5f) + 1
-        val rest = height - labelHeight - noteHeight - (if (place == null) 0f else placeHeight)
-        val title = title(event, width, rest, strip)
-        claim(painter.titleHeight(title.size, title.lines))
-        if (note != null) claim(noteHeight)
-        // "Next" goes without saying. "Tomorrow" does not.
-        val urgent = (label != "Next" || strip && notes.isNotEmpty()) && claim(labelHeight)
-        val showPlace = place != null && claim(placeHeight)
-        val showLabel = urgent || claim(labelHeight)
-        // The code is said once: in the title, or beside the kind of class.
-        val kind = event.text("detail")?.removePrefix("${title.text} · ")?.takeIf { it != title.text }
-        val detail = note ?: kind
-        val showDetail = note != null || kind != null && claim(painter.line(12.5f) + 1)
-        val after = then.firstOrNull { painter.sansWidth(it, 12.5f) < width - 2 }
-        val showThen = after != null && claim(painter.line(12.5f) + 7)
-
-        show(R.id.item_sun, sun && showLabel)
-        // One row has no line to spare for the age of what it shows.
-        val said = if (strip && notes.isNotEmpty()) {
-            val short = notes.takeIf { label == "Next" }.orEmpty()
-            whole(notes.map { "$label · $it" } + short, 13f, if (sun) width - 14 else width, medium = true)
-        } else {
-            label
-        }
-        optional(R.id.item_label, said.takeIf { showLabel })
-        ink(R.id.item_label, event)
-        setImageViewBitmap(R.id.item_title, painter.title(title.text, title.size, width, title.lines))
-        optional(R.id.item_detail, detail.takeIf { showDetail })
-        optional(R.id.item_place, place.takeIf { showPlace })
-        optional(R.id.item_then, after.takeIf { showThen })
-    }
-
-    private class Title(val text: String, val size: Float, val lines: Int)
-
-    /** The whole name if any size allows it, or else the course code. */
-    private fun title(event: JSONObject, width: Float, height: Float, strip: Boolean): Title {
-        val name = event.optString("title")
-        val tall = height > 150 * zoom
-        val sizes = if (strip) listOf(18f, 16f) else if (tall) listOf(30f, 24f, 21f, 18f) else listOf(24f, 21f, 18f)
-        for (size in sizes) {
-            val lines = painter.titleLines(name, size, width, if (strip) 2 else if (tall) 5 else 3) ?: continue
-            if (painter.titleHeight(size, lines) <= height) return Title(name, size, lines)
-        }
-        val size = if (strip) 18f else 21f
-        val code = event.text("short")
-        // Most of a name says more than a code does.
-        val lines = if (!strip && painter.titleHeight(size, 2) <= height) 2 else 1
-        val enough = painter.figureWidth(name, size) < width * lines * 1.5f
-        return if (code == null || enough) Title(name, size, lines) else Title(code, size, 1)
-    }
 
     // Coursework
 
@@ -380,121 +131,85 @@ internal class WidgetViews(
         val frame = snapshot.frame(Part.WORK, now)
         val rows = frame?.optJSONArray("rows").objects().filter { items.getOrNull(it.optInt("item")) != null }
         if (frame == null || rows.isEmpty()) {
-            return single(say(frame, LINK_WORK, width, height, radius), LINK_WORK)
+            return say(frame, LINK_WORK, width, height, desk(work = false))
         }
         val first = rows.first()
         val item = items[first.optInt("item")]
-        val notes = frame.notes()
-        val old = if (frame.warns) notes else emptyList()
-        val beside = !low(height) && !narrow(width) && height < 236 * zoom
-        val note = whole(notes, 11.5f, if (beside) (width - 2 * PAGE) * 12 / 22 - 20 else width - 2 * PAGE - 16)
-        fun full(): RemoteViews {
-            if (!spare(width, height)) return single(workCover(first, item, width, height, radius, notes), LINK_WORK)
-            val tiers = WidgetSmall.work(first, item, frame, WidgetSmall.tight(height))
-            val card = card(tiers, item, first.optString("figure"), null, width, height)
-            return single(card.apply { tap(item, first.text("speak")) }, LINK_WORK)
+        val figure = first.optString("figure")
+        val picture = desk(work = true)
+        val spoken = first.text("speak")
+        val tap: RemoteViews.() -> Unit = { tap(item, spoken) }
+        val small = { tight: Boolean ->
+            small(
+                WidgetSmall.work(first, item, frame, tight), figure, picture, width, height,
+                rows = if (tight) emptyList() else rows.drop(1).map { workRow(it) }, link = LINK_WORK, act = tap,
+            )
         }
+        if (narrow(width)) return small(WidgetSmall.tight(height))
 
+        // What is overdue is something else than what is next, so it comes last.
+        val late = frame.late()?.let { "And $it" }
+        val notes = frame.notes().filter { frame.late()?.let(it::contains) != true }
+        val units = listOfNotNull(first.text("unit"), first.text("day")).ifEmpty { listOf(null) }
+        val course = item.text("course")
+        val on = first.text("when")
+        val details = listOfNotNull(joined(on, course), on, course).distinct()
+        val title = listOf(item.optString("title"))
         if (low(height)) {
-            if (width < 214 * zoom) return full()
-            // The leaf says it better than a cover this low could.
-            val columns = if (width >= 480 * zoom) 2 else 1
-            val fits = fitting(rows.map { workRow(it, width, old) }, (height - 12) * columns)
-            if (columns == 2 && fits.size > 1 && fits.size * workHeight > height - 12) {
-                return split(
-                    workCover(first, item, (width - 2 * PAGE) * 10 / 22 - 5, height - 2 * PAGE, innerRadius, aged = old.lastOrNull()),
-                    fitting(rows.drop(1).map { workRow(it, width / 2) }, height - 2 * PAGE).map { it.view },
-                    null,
-                    LINK_WORK,
+            val lead = { room: Float ->
+                leads(
+                    listOf(figure), units, title, if (frame.warns) notes.map { joined(course, it)!! } + notes else details + null,
+                    room, big = 26f, sizes = listOf(17f, 15.5f), lines = 2,
                 )
             }
-            return rowsOnly(fits.take(((height - 12) / workHeight).toInt().coerceAtLeast(1)).map { it.view }, LINK_WORK)
+            val after = rows.getOrNull(1)?.let { workRow(it) }
+            return strip(lead, after, picture, width, height, LINK_WORK, tap) ?: small(true)
         }
 
-        val inner = height - 2 * PAGE
-        val foot = if (note == null) 0f else noteHeight
-        val rest = rows.drop(1).map { workRow(it, if (beside) width / 2 else width - 2 * PAGE) }
-        val fits = fitting(rest, if (beside) inner - foot else inner - 6 - foot - 124 * zoom)
-        return when {
-            fits.isEmpty() -> full()
-            beside -> split(
-                workCover(first, item, (width - 2 * PAGE) * 10 / 22 - 5, inner, innerRadius),
-                fits.map { it.view },
-                note,
-                LINK_WORK,
-            )
-            else -> stack(
-                workCover(
-                    first,
-                    item,
-                    width - 2 * PAGE,
-                    inner - 6 - foot - fits.sumOf { it.height.toDouble() }.toFloat(),
-                    innerRadius,
-                ),
-                fits.map { it.view },
-                note,
-                LINK_WORK,
-            )
-        }
+        val inner = inner(width)
+        // A list that is old says so above the rest. Otherwise that can wait.
+        val top = if (frame.warns) notes else emptyList()
+        val tall = height >= 236
+        val leads = leads(
+            listOf(figure), units, title, details, inner, big = 31f, sizes = listOf(20f, 18f, 16f), lines = 3,
+            tops = top.ifEmpty { listOf(null) }, afters = if (tall) listOf(null) else listOf(late, null).distinct(), act = tap,
+        ) + if (top.isEmpty()) emptySequence() else leads(
+            // Beside the course where a line of its own has no room.
+            listOf(figure), units, title, top.map { joined(course, it) } + top, inner,
+            big = 31f, sizes = listOf(20f, 18f, 16f), lines = 3, act = tap,
+        )
+        return page(
+            picture, leads, rows.drop(1).map { workRow(it) }, width, height, LINK_WORK,
+            note = if (tall) late ?: notes.firstOrNull()?.takeIf { top.isEmpty() && height >= 300 } else null,
+        ) ?: small(false)
     }
 
-    private fun workCover(
-        row: JSONObject,
-        item: JSONObject,
-        width: Float,
-        height: Float,
-        corner: Float,
-        notes: List<String> = emptyList(),
-        aged: String? = null,
-    ) = cover(
-        paint = item,
-        width = width,
-        height = height,
-        corner = corner,
-        // One row has no line to spare for the age of the list.
-        heading = listOfNotNull(item.text("course"), aged).joinToString(" · ").ifEmpty { null },
-        figure = row.optString("figure"),
-        aside = row.text("unit"),
-        title = item.optString("title"),
-        detail = listOfNotNull(row.text("when"), notes.firstOrNull()).joinToString(". ").ifEmpty { null },
-        least = notes.lastOrNull(),
-    ).apply { tap(item, row.text("speak")) }
+    private fun joined(vararg parts: String?) = parts.filterNotNull().joinToString(" · ").ifEmpty { null }
 
-    private fun workRow(row: JSONObject, width: Float, old: List<String> = emptyList()) = Row(workHeight, at = WidgetTimes.due(row, now)) {
+    /**
+     * A later deadline. In Today, where other things stand between them, it is
+     * [due] and not only on a day.
+     */
+    private fun workRow(row: JSONObject, due: Boolean = false): Row {
         val item = items[row.optInt("item")]
-        // With so little room the whole title matters more than its course.
-        val tight = width < 200 * zoom
-        views(R.layout.widget_work).apply {
-            val leaf = painter.leaf(row.optString("figure"), row.text("unit"))
-            setImageViewBitmap(R.id.leaf_figure, leaf)
-            // Due within a day: full pigment. Before Android 12 a widget cannot
-            // carry a wash for each theme, so every leaf is painted.
-            if (row.optBoolean("soon") || Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
-                paint(R.id.leaf_paint, item, SOLID)
-                setInt(R.id.leaf_figure, "setColorFilter", context.getColor(R.color.widget_on_paint))
-            } else {
-                paint(R.id.leaf_paint, item, WASH)
-                paint(R.id.leaf_figure, item, TONE)
-            }
-            val title = item.optString("title")
-            setTextViewText(R.id.item_title, title)
-            setInt(R.id.item_title, "setMaxLines", if (tight) 2 else 1)
-            // With large text the longest word may need smaller letters, so
-            // that it is not broken in two. Never smaller than without it.
-            val word = title.split(' ').maxOf { painter.sansWidth(it, 15f, medium = true) }
-            val room = width - 24 - max(46f, leaf.width / context.resources.displayMetrics.density + 8)
-            val size = painter.text(15f) * min(1f, room / max(1f, word))
-            setTextViewTextSize(R.id.item_title, TypedValue.COMPLEX_UNIT_DIP, max(min(15f, painter.text(15f)), size))
-            val course = item.text("course")
-            val detail = if (old.isEmpty()) {
-                listOfNotNull(course, row.text("when")).joinToString(" · ")
-            } else {
-                val room = width - 60 - painter.sansWidth("00:00 00", 12.5f) // fact: only measured, never shown
-                whole(old.map { listOfNotNull(course, it).joinToString(" · ") } + old, 12.5f, room).orEmpty()
-            }
-            optional(R.id.item_detail, detail.takeIf { it.isNotEmpty() && !tight })
-            tap(item, row.text("speak"))
+        val course = item.text("course")
+        val on = row.text("when") ?: row.text("unit")?.takeIf { ':' in row.optString("figure") }
+        val day = if (due) {
+            // "Due Thursday, 17:00", "Due tomorrow".
+            "Due " + (on ?: "today").replace("Today", "today").replace("Tomorrow", "tomorrow")
+        } else {
+            on?.replaceFirstChar(Char::uppercase)
         }
+        return Row(
+            count(row), listOf(item.optString("title")), listOfNotNull(joined(day, course), day, course.takeIf { !due }),
+            WidgetTimes.due(row, now),
+        ) { tap(item, row.text("speak")) }
+    }
+
+    /** "2 days" in one piece, for a column of times. */
+    private fun count(row: JSONObject): String {
+        val figure = row.optString("figure")
+        return if (figure.toIntOrNull() == null) figure else listOfNotNull(figure, row.text("unit")).joinToString(" ")
     }
 
     // Jammie
@@ -504,100 +219,55 @@ internal class WidgetViews(
         val part = snapshot.part(Part.JAMMIE)
         val link = part?.text("link") ?: LINK_JAMMIE
         val next = departures(frame)
-        if (frame == null || next.isEmpty()) return single(say(frame, link, width, height, radius), link)
+        if (frame == null || next.isEmpty()) return say(frame, link, width, height, road(bus = false))
 
+        val trip = next.first()
         val stop = part?.text("stop")
         val label = frame.text("label")
         val notes = frame.notes()
-        fun full(): RemoteViews {
-            val large = !spare(width, height) && !small
-            if (large) return single(busCover(next, label, stop, notes, width, height, radius, alone = true), link)
-            val tight = WidgetSmall.tight(height)
-            val badge = if (tight) null else next.first()
-            val tiers = WidgetSmall.bus(next, frame, stop, tight)
-            val card = card(tiers, next.first(), next.first().optString("at"), badge, width, height)
-            return single(card.apply { tap(next.first(), speak(next.first(), label, stop, notes.first())) }, link)
+        // The road is empty once the last one of the day has gone.
+        val picture = road(bus = label == null)
+        val tap: RemoteViews.() -> Unit = { tap(trip, speak(trip, label, stop, notes.firstOrNull())) }
+        val small = { tight: Boolean ->
+            small(
+                WidgetSmall.bus(trip, frame, tight), trip.optString("at"), picture, width, height,
+                rows = if (tight) emptyList() else next.drop(1).map { busRow(it) }, link = link, act = tap,
+            )
         }
+        if (narrow(width)) return small(WidgetSmall.tight(height))
 
+        val units = if (label == null) listOf(null) else listOfNotNull(label, frame.text("day"))
+        val route = "Route ${trip.optString("route")}"
+        val place = trip.destination()
+        val details = if (place.startsWith("Route")) notes else notes.map { "$route · $it" } + notes
         if (low(height)) {
-            if (width < 480 * zoom) return full()
-            val fits = fitting(next.drop(1).map { busRow(it, width / 2) }, height - 2 * PAGE)
-            if (fits.isEmpty()) return full()
-            return split(
-                busCover(next, label, stop, notes, (width - 2 * PAGE) * 10 / 22 - 5, height - 2 * PAGE, innerRadius),
-                fits.map { it.view },
-                null,
-                link,
-            )
-        }
-        val inner = height - 2 * PAGE
-        val beside = !narrow(width) && height < 236 * zoom
-        val rest = next.drop(1).map { busRow(it, if (beside) width / 2 else width - 2 * PAGE) }
-        val fits = fitting(rest, if (beside) inner - noteHeight else inner - 6 - noteHeight - 124 * zoom)
-        return when {
-            fits.isEmpty() -> full()
-            beside -> split(
-                busCover(next, label, stop, emptyList(), (width - 2 * PAGE) * 10 / 22 - 5, inner, innerRadius),
-                fits.map { it.view },
-                whole(notes, 11.5f, (width - 2 * PAGE) * 12 / 22 - 20),
-                link,
-            )
-            else -> {
-                val top = inner - 6 - noteHeight - fits.sumOf { it.height.toDouble() }.toFloat()
-                stack(
-                    busCover(next, label, stop, emptyList(), width - 2 * PAGE, top, innerRadius),
-                    fits.map { it.view },
-                    whole(notes, 11.5f, width - 2 * PAGE - 16),
-                    link,
+            val lead = { room: Float ->
+                leads(
+                    listOf(trip.optString("at")), units, listOf(place), details, room,
+                    big = 26f, sizes = listOf(18f, 16f), lines = 1,
                 )
             }
+            val after = next.getOrNull(1)?.let { busRow(it) }
+            return strip(lead, after, picture, width, height, link, tap) ?: small(true)
         }
+
+        val inner = inner(width)
+        val after = next.drop(1).take(2).joinToString(" and ") { it.optString("at") }
+        val leads = leads(
+            listOf(trip.optString("at")), units, listOf(place), details, inner,
+            big = 31f, sizes = listOf(21f, 18f), lines = 1,
+            tops = listOfNotNull(frame.text("why"), stop?.let { "From $it" }).take(1).ifEmpty { listOf(null) } + null,
+            afters = listOf("Then $after".takeIf { after.isNotEmpty() }, null).distinct(),
+            act = tap,
+        )
+        return page(
+            picture, leads, next.drop(1).map { busRow(it) }, width, height, link,
+        ) ?: small(false)
     }
 
     private fun departures(frame: JSONObject?): List<JSONObject> {
         val first = frame?.optInt("trip", -1) ?: -1
         return if (first < 0) emptyList() else trips.drop(first).take(frame!!.optInt("count", 1))
-    }
-
-    private fun busCover(
-        next: List<JSONObject>,
-        label: String?,
-        stop: String?,
-        notes: List<String>,
-        width: Float,
-        height: Float,
-        corner: Float,
-        alone: Boolean = false,
-    ): RemoteViews {
-        val trip = next.first()
-        val after = next.drop(1).take(2).joinToString(" and ") { it.optString("at") }
-        return if (low(height) && width >= 214 * zoom) {
-            views(R.layout.widget_cover_strip).apply {
-                paper(trip, width, height, corner)
-                setImageViewBitmap(R.id.cover_figure, painter.figure(trip.optString("at"), 30f, width * .4f))
-                setTextViewText(R.id.item_title, trip.destination())
-                val room = width - 40 - painter.figureWidth(trip.optString("at"), 30f)
-                val lines = notes.map { listOfNotNull(label, "Route ${trip.optString("route")}", it).joinToString(" · ") } +
-                    notes.map { listOfNotNull(label, it).joinToString(" · ") }
-                setTextViewText(R.id.item_detail, whole(lines, 12.5f, room))
-            }
-        } else {
-            cover(
-                paint = trip,
-                width = width,
-                height = height,
-                corner = corner,
-                badge = trip.optString("route"),
-                heading = trip.destination(),
-                figure = trip.optString("at"),
-                aside = label,
-                title = stop?.let { "From $it" } ?: trip.destination(),
-                small = trip.destination(),
-                detail = listOfNotNull(after.takeIf { alone && it.isNotEmpty() }?.let { "Then $it" }, notes.firstOrNull())
-                    .joinToString(". ").ifEmpty { null },
-                least = notes.lastOrNull(),
-            )
-        }.apply { tap(trip, speak(trip, label, stop, notes.firstOrNull())) }
     }
 
     private fun speak(trip: JSONObject, label: String?, stop: String?, note: String? = null) = listOfNotNull(
@@ -609,42 +279,25 @@ internal class WidgetViews(
         note,
     ).joinToString(", ")
 
-    /** With a [label], such as "Tomorrow", where nothing else says the day. */
-    private fun busRow(trip: JSONObject, width: Float, weekday: String? = null, label: String? = null) = Row(
-        rowHeight,
-        at = WidgetTimes.at(trip.optString("at"), weekday, now),
-    ) {
-        if (width < 200 * zoom) busLine(trip, width, label) else busBadge(trip, label)
+    private fun busRow(trip: JSONObject): Row {
+        val route = "Route ${trip.optString("route")}"
+        return Row(
+            trip.optString("at"), listOf(trip.destination()),
+            listOfNotNull(trip.text("via")?.let { "$route, $it" }, route).filter { it != trip.destination() },
+        ) { tap(trip, speak(trip, null, null)) }
     }
 
-    private fun busBadge(trip: JSONObject, label: String?) =
-        views(R.layout.widget_bus).apply {
-            setImageViewBitmap(R.id.item_time, painter.figure(trip.optString("at"), 15f))
-            badge(trip, onPaint = false)
-            setTextViewText(R.id.item_title, trip.destination())
-            optional(R.id.item_detail, listOfNotNull(label, trip.text("via")).joinToString(", ").ifEmpty { null })
-            tap(trip, speak(trip, label, null))
-        }
-
-    /** Without a badge, for a narrow widget: the time carries the colour. */
-    private fun busLine(trip: JSONObject, width: Float, label: String?) = views(R.layout.widget_row).apply {
-        words(trip.destination(), true, width)
-        setImageViewBitmap(R.id.item_time, painter.figure(trip.optString("at"), 15f))
-        time(R.id.item_time, trip)
-        optional(R.id.item_detail, listOfNotNull(label, "Route ${trip.optString("route")}").joinToString(", "))
-        tap(trip, speak(trip, label, null))
-    }
-
-    private fun RemoteViews.badge(trip: JSONObject, onPaint: Boolean, brush: WidgetPainter = painter) {
-        setImageViewBitmap(R.id.badge_number, brush.figure(trip.optString("route"), 14f, 34f))
-        val cream = context.getColor(R.color.widget_on_paint)
-        if (onPaint) {
-            setInt(R.id.badge_paint, "setColorFilter", cream)
-            paint(R.id.badge_number, trip, SOLID)
-        } else {
-            paint(R.id.badge_paint, trip, SOLID)
-            setInt(R.id.badge_number, "setColorFilter", cream)
-        }
+    /** Among classes and deadlines the row says itself that it is a bus. */
+    private fun jammieRow(trip: JSONObject, frame: JSONObject): Row {
+        val label = frame.text("label")
+        val route = "Route ${trip.optString("route")}"
+        val notes = frame.notes()
+        return Row(
+            trip.optString("at"),
+            listOf(if (trip.optString("to").startsWith("To ")) "Jammie to ${trip.destination()}" else "Jammie"),
+            notes.map { joined(label, route, it)!! } + notes.map { joined(label, it)!! },
+            WidgetTimes.at(trip.optString("at"), frame.text("day"), now),
+        ) { tap(trip, speak(trip, label, null)) }
     }
 
     // Today
@@ -654,348 +307,667 @@ internal class WidgetViews(
         val work = snapshot.frame(Part.WORK, now)
         val bus = snapshot.frame(Part.JAMMIE, now)
         val head = day?.let { events.getOrNull(it.optInt("head", -1)) }
-        val due = work?.optJSONArray("rows").objects().filter { items.getOrNull(it.optInt("item")) != null }
-        val buses = departures(bus)
-        val wide = width >= 560 * zoom
-        val inner = if (wide) (width - 24 - 16) / 2 else width - 24
+        val due = work?.optJSONArray("rows").objects()
+            .filter { items.getOrNull(it.optInt("item")) != null }
+            .map { workRow(it, due = true) }
+        val buses = departures(bus).map { jammieRow(it, bus!!) }
+        val wide = wide(width)
+        val inner = inner(width)
 
-        val aged = day?.text("note")
-        val old = work?.text("old")
-        val said = todayNote(day, old, bus.takeIf { buses.isNotEmpty() }, width - 38)
-        val foot = if (said == null) 10f else said.second * painter.line(11.5f) + 14
-        val roomy = height >= 300 * zoom
-        val sky = painter.titleHeight(if (roomy) 27f else 22f) + painter.line(12.5f) + if (roomy) 50 else 26
-        val room = height - sky - foot - 10
+        val calm = day?.text("calm")
+        val leads: Sequence<Block>
+        val classes: List<Row>
+        when {
+            head == null -> {
+                leads = message(day, LINK_DAY, inner, noted = true)
+                classes = emptyList()
+            }
+            // Nothing more is on today, so what comes next is one of the rows.
+            calm != null -> {
+                leads = sequenceOf(headline(calm, 21f, 1, inner, emptyList(), null) { link(calm, LINK_DAY) })
+                val label = day.optString("label")
+                classes = listOf(eventRow(head, day.text("day"), label)) +
+                    dayRows(day, more = false, label = label)
+            }
+            else -> {
+                val label = day.optString("label")
+                val place = head.text("place") ?: head.text("detail")
+                leads = leads(
+                    listOf(head.optString("from")), listOf(null), titles(head), listOfNotNull(place).ifEmpty { listOf(null) },
+                    inner, big = 22f, sizes = listOf(20f, 18f, 16f), lines = 2,
+                    tops = listOf(joined(label, head.text("to")?.let { "until $it" })!!.replace(" · ", ", "), label, null), sun = label == NOW,
+                ) { tap(head) }
+                classes = dayRows(day, more = height > 440 * zoom || wide, label = label.takeIf { day.has("day") && !wide })
+            }
+        }
 
-        val dueRows = due.map { workRow(it, inner) }
-        val busRows = buses.map { busRow(it, inner, bus?.text("day"), bus?.text("label")) }
-        val later = if (day == null) emptyList() else dayRows(day, inner, more = height > 420 * zoom || wide, named = !wide)
-        val least = 64 * zoom
+        // One thing of each kind first, then more of the day.
+        val told = day.age(work)
+        val note = told.firstOrNull { painter.sansWidth(it, NOTE) < width - 2 * EDGE - 2 } ?: told.lastOrNull()
+        return page(
+            sky(words = true), leads, classes, width, height, LINK_TODAY,
+            note = note, beside = listOf(due, buses), least = if (height < 236) .20f else .25f,
+        ) ?: page(
+            null, leads, classes, width, height, LINK_TODAY, note = note, beside = listOf(due, buses),
+        ) ?: if (head == null) say(day, LINK_TODAY, width, height, sky(words = false)) else small(
+            WidgetSmall.lesson(head, day, WidgetSmall.tight(height)), head.optString("from"), sky(words = false), width, height,
+            link = LINK_TODAY,
+        ) { tap(head) }
+    }
 
-        // The next class first, then one thing of each kind, then more of the day.
+    /** What the foot of Today says about the age of its lists, the longest way first. */
+    private fun JSONObject?.age(work: JSONObject?): List<String> {
+        val aged = this?.text("note")
+        // Said once when everything was checked at the same time.
+        val old = work?.text("old")?.takeIf { aged == null || !it.endsWith(aged, ignoreCase = true) }
+        fun say(vararg parts: String?) = parts.filterNotNull().joinToString(". ").ifEmpty { null }
+        return listOfNotNull(say(aged, old), say(this?.text("least"), old)).distinct()
+    }
+
+    // Rows
+
+    /**
+     * One line of the list. The first of [titles] and of [details] that has room
+     * is shown. Its [figure] is its time or its count, and says how wide the
+     * column of them has to be.
+     */
+    private class Row(
+        val figure: String,
+        val titles: List<String>,
+        val details: List<String>,
+        val at: Int = WidgetTimes.LAST,
+        val heading: Boolean = false,
+        val act: RemoteViews.() -> Unit = {},
+    ) {
+        /** With the space around it. [measure] says how much that is. */
+        var height = 0f
+    }
+
+    private fun List<Row>.measure(room: Float, slim: Boolean) = forEach {
+        it.height = if (it.heading) headingHeight else if (slim) lines(it, room, true).height() else rowHeight
+    }
+
+    private fun List<Row>.height() = sumOf { it.height.toDouble() }.toFloat()
+
+    /** How the words of a row break in the room that they have. */
+    private class Lines(val title: String, val size: Float, val titles: Int, val detail: String?, val details: Int)
+
+    /** One line each. A [slim] widget has too little room for that. */
+    private fun lines(row: Row, room: Float, slim: Boolean): Lines {
+        val detail = row.details.firstOrNull { painter.sansWidth(it, META) < room - 2 }
+        for (most in if (slim) 1..3 else 1..1) for (title in row.titles) for (size in listOf(ROW, 14f, 13f)) {
+            if (most == 3 && size > 13f) continue
+            val lines = painter.sansLines(title, size, room - 2, most, medium = true) ?: continue
+            if (lines > 1 || !slim || detail != null) return Lines(title, size, lines, (detail ?: row.details.lastOrNull()).takeIf { lines == 1 }, 1)
+            val broken = row.details.firstOrNull { painter.sansLines(it, META, room - 2, 2) != null }
+            return Lines(title, size, 1, broken, 2)
+        }
+        val title = row.titles.last()
+        return if (slim) Lines(title, 13f, 2, null, 0) else Lines(title, 14f, 1, detail ?: row.details.lastOrNull(), 1)
+    }
+
+    private fun Lines.height() = 2 * AROUND + titles * painter.line(size) + if (detail == null) 0f else LINE + details * meta
+
+    /**
+     * Later that day, then an exam to prepare for, then the next day. Classes of
+     * another day have its [label] where other things stand between them.
+     */
+    private fun dayRows(frame: JSONObject, more: Boolean, label: String? = null): List<Row> = buildList {
+        val shown = frame.optJSONArray("then").ints().toMutableSet()
+        for (index in shown) events.getOrNull(index)?.let { add(eventRow(it, frame.text("day"), label)) }
+        if (!more) return@buildList
+
+        frame.optJSONObject("exam")?.let { exam ->
+            val index = exam.optInt("event")
+            events.getOrNull(index)?.let {
+                shown += index
+                add(heading(exam.optString("label")))
+                add(eventRow(it))
+            }
+        }
+        frame.optJSONObject("later")?.let { later ->
+            val next = later.optJSONArray("events").ints().filter { it !in shown }.mapNotNull(events::getOrNull)
+            if (next.isNotEmpty()) add(heading(later.optString("label")))
+            for (event in next) add(eventRow(event))
+        }
+    }
+
+    private fun heading(text: String) = Row("", listOf(text), emptyList(), heading = true)
+
+    private fun eventRow(event: JSONObject, weekday: String? = null, label: String? = null): Row {
+        val place = event.text("place") ?: event.text("detail")
+        return Row(
+            event.optString("from"),
+            // The whole name if it has room, or else the code of the course.
+            titles(event),
+            (listOf(joined(label, place)) + places(place).flatMap { listOf(joined(label, it), it) } + label).filterNotNull().distinct(),
+            WidgetTimes.at(event.optString("from"), weekday, now),
+        ) { tap(event, listOfNotNull(label, event.text("speak") ?: event.optString("title")).joinToString(": ")) }
+    }
+
+    private fun build(row: Row, column: Float, width: Float, slim: Boolean): RemoteViews {
+        if (row.heading) {
+            return views(R.layout.widget_heading).apply {
+                setTextViewText(R.id.widget_item, row.titles.first())
+                pad(R.id.widget_item, 0f, 9f, 0f, 1f)
+            }
+        }
+        val lines = lines(row, width - column, slim)
+        return views(R.layout.widget_row).apply {
+            val inset = painter.text(lines.size) * SANS_RISE - painter.figureRise(TIME)
+            setImageViewBitmap(R.id.item_time, painter.figure(row.figure, TIME, column - 6, column, max(0f, inset)))
+            pad(R.id.widget_item, 0f, AROUND, 0f, AROUND)
+            setTextViewTextSize(R.id.item_title, TypedValue.COMPLEX_UNIT_SP, lines.size)
+            setTextViewText(R.id.item_title, lines.title)
+            setInt(R.id.item_title, "setMaxLines", lines.titles)
+            optional(R.id.item_detail, lines.detail)
+            setInt(R.id.item_detail, "setMaxLines", max(1, lines.details))
+            row.act(this)
+        }
+    }
+
+    // The thing that leads
+
+    private class Block(
+        val height: Float,
+        val column: Float? = null,
+        /** It says what comes after it, so no list may stand below. */
+        val alone: Boolean = false,
+        val view: () -> RemoteViews,
+    )
+
+    /**
+     * Every way to say one thing, the best first: a figure in a column of its
+     * own, and beside it what that is.
+     */
+    private fun leads(
+        figures: List<String>,
+        units: List<String?>,
+        titles: List<String>,
+        details: List<String?>,
+        width: Float,
+        big: Float,
+        sizes: List<Float>,
+        lines: Int,
+        tops: List<String?> = listOf(null),
+        afters: List<String?> = listOf(null),
+        sun: Boolean = false,
+        act: RemoteViews.() -> Unit = {},
+    ): Sequence<Block> = sequence {
+        // One line, a little smaller, is calmer than two.
+        val shapes = sizes.take(if (lines > 1) 2 else 3).map { it to 1 } + (2..lines).flatMap { most -> sizes.map { it to most } }
+        for (figure in figures) for (after in afters) for (top in tops) {
+            for (title in titles) for ((size, most) in shapes) for (broken in 1..2) for (unit in units) {
+                for (detail in details.ifEmpty { listOf(null) }) {
+                    lead(figure, unit, title, detail, broken, width, big, size, most, top, after, sun, act)?.let { yield(it) }
+                }
+            }
+        }
+    }
+
+    private fun lead(
+        figure: String,
+        unit: String?,
+        title: String,
+        detail: String?,
+        /** In how many lines the [detail] has to be. */
+        broken: Int,
+        width: Float,
+        big: Float,
+        size: Float,
+        lines: Int,
+        top: String?,
+        after: String?,
+        sun: Boolean,
+        act: RemoteViews.() -> Unit,
+    ): Block? {
+        val aside = unit?.let { painter.sansWidth(it, META) + 1 } ?: 0f
+        val column = max(painter.figureWidth(figure, big), aside) + 16
+        val room = width - column
+        val long = painter.titleLines(title, size, room, lines) ?: return null
+        val more = detail?.let { painter.sansLines(it, META, room - 1, 2) ?: return null } ?: 0
+        if (max(1, more) != broken || after != null && painter.sansWidth(after, META) > room - 3) return null
+        if (top != null && painter.sansWidth(top, META, medium = true) > width - 18) return null
+
+        val rise = painter.rise(size) - painter.figureRise(big)
+        val first = max(0f, rise) + painter.figureHeight(figure, big) + if (unit == null) 0f else meta + NEAR
+        val second = max(0f, -rise) + painter.titleHeight(size, long) +
+            (if (detail == null) 0f else more * meta + NEAR) + if (after == null) 0f else meta + NEAR
+        val above = if (top == null) 0f else meta + 10
+        return Block(above + max(first, second), column, alone = after != null) {
+            views(R.layout.widget_lead).apply {
+                show(R.id.item_top, top != null)
+                show(R.id.item_sun, sun)
+                setTextViewText(R.id.item_label, top.orEmpty())
+                setImageViewBitmap(R.id.item_time, painter.figure(figure, big, column = column, inset = max(0f, rise)))
+                optional(R.id.item_unit, unit)
+                setImageViewBitmap(R.id.item_title, painter.title(title, size, room, long, max(0f, -rise)))
+                optional(R.id.item_detail, detail)
+                setInt(R.id.item_detail, "setMaxLines", max(1, more))
+                optional(R.id.item_after, after)
+                act()
+            }
+        }
+    }
+
+    /** The same without a figure: a title over the whole width. */
+    private fun headline(
+        title: String,
+        size: Float,
+        lines: Int,
+        width: Float,
+        details: List<String>,
+        after: String?,
+        act: RemoteViews.() -> Unit,
+    ): Block {
+        val lined = (details + listOfNotNull(after)).take(2)
+        return Block(painter.titleHeight(size, lines) + lined.size * (meta + NEAR), alone = after != null) {
+            views(R.layout.widget_lead).apply {
+                show(R.id.item_top, false)
+                show(R.id.item_column, false)
+                setImageViewBitmap(R.id.item_title, painter.title(title, size, width, lines))
+                optional(R.id.item_detail, lined.firstOrNull())
+                optional(R.id.item_after, lined.getOrNull(1))
+                act()
+            }
+        }
+    }
+
+    // Pages
+
+    /**
+     * A widget of two rows and more. The picture gets [least] of the width at
+     * least, and what the words leave. Null when not even the shortest of
+     * [leads] fits.
+     */
+    private fun page(
+        picture: ((Float, Float) -> RemoteViews)?,
+        leads: Sequence<Block>,
+        rows: List<Row>,
+        width: Float,
+        height: Float,
+        link: String,
+        note: String? = null,
+        /** One of each of these comes before a second one of [rows]. */
+        beside: List<List<Row>> = emptyList(),
+        least: Float = .24f,
+    ): RemoteViews? {
+        val wide = wide(width)
+        val inner = inner(width)
+        val lined = note?.let { painter.sansLines(it, NOTE, width - 2 * EDGE, 2) ?: 2 } ?: 0
+        val foot = if (note == null) 0f else lined * painter.line(NOTE) + 2
+        val low = if (picture == null) 0f else min(width * least, height * .34f)
+        val slim = !wide && width < 250 * zoom
+        for (list in beside + listOf(rows)) list.measure(inner * .6f, slim)
+        val free = height - low - TOP - BOTTOM - foot
+
+        val alone = leads.firstOrNull { it.height <= free } ?: return null
+        // The first row is worth a shorter title, and a little of the picture.
+        val first = (beside + listOf(rows)).firstNotNullOfOrNull { it.firstOrNull() }?.height ?: 0f
+        val given = if (picture == null) 0f else width * .035f
+        val led = leads.firstOrNull { !it.alone && it.height + RULED + first <= free + if (wide) 0f else given }
+            ?: leads.firstOrNull { !it.alone && it.height <= free } ?: alone
+
         val main: List<Row>
         val side: List<Row>
         if (wide) {
-            main = fitting(later, room - least)
-            val half = fitting(dueRows, if (busRows.isEmpty()) room else room - rowHeight)
-            side = inTime(emptyList(), half + fitting(busRows, room - half.sumOf { it.height.toDouble() }.toFloat()))
+            val others = beside.filter { it.isNotEmpty() }
+            // One list stands beside the lead, two of them share the page.
+            main = if (others.isEmpty()) emptyList() else fitting(rows, free - led.height - RULED)
+            side = if (others.isEmpty()) fitting(rows, free) else {
+                val each = fitting(others.map { it.first() }, free)
+                (each + fitting(others.flatMap { it.drop(1) }.sortedBy { it.at }, free - each.height())).sortedBy { it.at }
+            }
         } else {
-            val one = fitting(listOfNotNull(dueRows.firstOrNull(), busRows.firstOrNull()), room - least)
-            val left = room - least - one.sumOf { it.height.toDouble() }.toFloat()
-            val more = fitting(later, left)
-            val spare = left - more.sumOf { it.height.toDouble() }.toFloat()
-            val second = if (more.size == later.size) fitting(dueRows.drop(1), spare) else emptyList()
+            val room = (free - led.height - RULED).let { if (it < first && it + given >= first) first else it }
+            val one = fitting(beside.mapNotNull { it.firstOrNull() }, room)
+            val more = fitting(rows, room - one.height())
+            val left = room - (one + more).height()
+            val second = if (more.size == rows.size) fitting(beside.flatMap { it.drop(1) }.sortedBy { it.at }, left) else emptyList()
             main = inTime(more, one + second)
             side = emptyList()
         }
 
-        val note = todayNote(day, old, bus.takeIf { busRows.any { it in main || it in side } }, width - 38)
+        val lead = if (main.isEmpty() && side.isEmpty()) alone else led
+        val columns = (main + side).filter { !it.heading }.map { painter.figureWidth(it.figure, TIME) + 14 }
+        val column = max(lead.column ?: 0f, columns.maxOrNull() ?: 0f).coerceAtMost(inner * .42f)
+        val body = lead.height + if (main.isEmpty()) 0f else RULED + main.height()
+        val tall = max(body, side.height())
+        val rest = height - TOP - BOTTOM - foot - tall
+        // First some air for the words, then the picture has what is left of it.
+        val most = if (main.isEmpty() && !wide) 1.75f else 2.1f
+        val high = if (picture == null) 0f else min(max(min(rest, width / 2.75f), rest - 24), width / most)
+        val air = max(0f, rest - high)
+        val open = main.isNotEmpty()
 
-        val leadHeight = room - main.sumOf { it.height.toDouble() }.toFloat()
-        return views(R.layout.widget_today).apply {
-            sky(roomy, width, sky)
+        return views(R.layout.widget_page).apply {
+            sheet(picture != null)
+            picture(picture, width, high)
             removeAllViews(R.id.widget_lead)
-            addView(
-                R.id.widget_lead,
-                if (day != null && head != null) {
-                    lead(day, head, inner, leadHeight, innerRadius)
-                } else {
-                    say(day, LINK_DAY, inner, leadHeight, innerRadius, noted = true)
-                },
-            )
-            rows(R.id.widget_rest, main)
-            show(R.id.widget_side, wide)
-            rows(R.id.widget_side, side)
-            optional(R.id.widget_note, note?.first)
-            setInt(R.id.widget_note, "setMaxLines", note?.second ?: 1)
-            pad(R.id.widget_columns, 0f, 0f, 0f, if (note == null) 12f else 0f)
-            setOnClickPendingIntent(android.R.id.background, open(LINK_TODAY))
+            addView(R.id.widget_lead, lead.view())
+            show(R.id.widget_rule, open)
+            pad(R.id.widget_rule, 0f, 13 + air * .2f, 0f, 5 + air * .15f)
+            rows(R.id.widget_rest, main, column, inner, slim)
+            show(R.id.widget_side, side.isNotEmpty())
+            rows(R.id.widget_side, side, columns.maxOrNull() ?: 0f, inner)
+            // The space around the last row is a part of the edge.
+            val last = if (open || side.isNotEmpty()) BOTTOM - AROUND else BOTTOM
+            val top = TOP + air * if (open) .25f else .5f
+            pad(R.id.widget_columns, EDGE, top, EDGE, if (note == null) last + air * if (open) .4f else .5f else last - 4)
+            optional(R.id.widget_note, note)
+            pad(R.id.widget_note, EDGE, 2f, EDGE, 14 + air * .4f)
+            setOnClickPendingIntent(android.R.id.background, open(link))
         }
     }
 
-    /** What the foot of Today says, in whole words, and on how many lines. */
-    private fun todayNote(day: JSONObject?, old: String?, bus: JSONObject?, width: Float): Pair<String, Int>? {
-        val aged = day?.text("note")
-        // Said once when everything was checked at the same time.
-        val work = old?.takeIf { aged == null || !it.endsWith(aged, ignoreCase = true) }
-        val times = bus?.text("note")?.lowercase()?.removeSuffix(", ${aged.orEmpty().lowercase()}")
-        val listed = bus?.let { if (it.warns && times == "timetable times") "timetable" else it.text("least") }
-        fun say(vararg parts: String?) = parts.filterNotNull().joinToString(". ").ifEmpty { null }
-        val texts = listOfNotNull(
-            say(aged, work, times?.let { "Jammie: $it" }),
-            say(aged, work, listed?.let { "Jammie: ${it.lowercase()}" }),
-            say(day?.text("least"), work, listed?.let { "Jammie: ${it.lowercase()}" }),
-        )
-        texts.firstOrNull { painter.sansWidth(it, 11.5f) < width }?.let { return it to 1 }
-        return texts.lastOrNull()?.let { it to 2 }
+    /** The first rows that fit. A heading is never the last of them. */
+    private fun fitting(rows: List<Row>, room: Float): List<Row> {
+        var left = room
+        return rows.takeWhile { row -> left -= row.height; left >= 0 }.dropLastWhile { it.heading }
     }
 
-    private fun RemoteViews.rows(id: Int, rows: List<Row>) {
+    /** The day and the [rest] in the order of time, then what has a heading. */
+    private fun inTime(day: List<Row>, rest: List<Row>): List<Row> {
+        if (rest.isEmpty()) return day
+        val plain = day.takeWhile { !it.heading }
+        return (plain + rest).sortedBy { it.at } + day.drop(plain.size)
+    }
+
+    private fun RemoteViews.rows(id: Int, rows: List<Row>, column: Float, width: Float, slim: Boolean = false) {
+        show(id, rows.isNotEmpty())
         removeAllViews(id)
-        for (row in rows) addView(id, row.view)
+        for (row in rows) addView(id, build(row, column, width, slim))
     }
 
-    private fun RemoteViews.sky(roomy: Boolean, width: Float, skyHeight: Float) {
-        val frame = snapshot.frame(Part.SKY, now)
-        val scene = frame?.optString("scene")
-        // Wider than the header, so that only the sides of a picture are cut off.
-        val long = width > skyHeight * 3.5f
-        setImageViewResource(
-            R.id.sky_picture,
-            when (scene) {
-                "night" -> if (long) R.drawable.widget_sky_night_wide else R.drawable.widget_sky_night
-                "dawn" -> if (long) R.drawable.widget_sky_dawn_wide else R.drawable.widget_sky_dawn
-                "golden" -> if (long) R.drawable.widget_sky_golden_wide else R.drawable.widget_sky_golden
-                "day" -> if (long) R.drawable.widget_sky_day_wide else R.drawable.widget_sky_day
-                else -> if (long) R.drawable.widget_sky_navy_wide else R.drawable.widget_sky_navy
-            },
-        )
-        // Dark ink on the bright skies. By night those are dark as well.
-        val bright = scene == "day" || scene == "golden" || scene == "dawn"
-        val title = frame?.text("weekday") ?: "Ridge"
-        val date = frame?.text("date")
-        val picture = painter.title(title, if (roomy) 27f else 22f, width - 40)
-        for ((view, on) in listOf(R.id.sky_day_bright to bright, R.id.sky_day_dark to !bright)) {
-            show(view, on)
-            setImageViewBitmap(view, picture)
-        }
-        optional(R.id.sky_date_bright, date.takeIf { bright })
-        optional(R.id.sky_date_dark, date.takeIf { !bright })
-        setContentDescription(R.id.sky_text, title)
-        pad(R.id.sky_text, 20f, if (roomy) 18f else 14f, 20f, if (roomy) 32f else 12f)
-    }
-
-    // Shared
-
-    /**
-     * RidgeCover for one thing: a big figure on the pigment of its course or
-     * route, and what it stands for at the foot.
-     */
-    private fun cover(
-        paint: JSONObject,
+    /** One row of the home screen. Null when large text leaves no room for it. */
+    private fun strip(
+        lead: (Float) -> Sequence<Block>,
+        after: Row?,
+        picture: (Float, Float) -> RemoteViews,
         width: Float,
         height: Float,
-        corner: Float,
-        figure: String,
-        aside: String?,
-        title: String,
-        detail: String?,
-        heading: String? = null,
-        badge: String? = null,
-        small: String = title,
-        least: String? = detail,
-    ): RemoteViews {
-        val tight = height < 92 * zoom
-        val pad = if (tight) 8f else 14f
-        val side = if (tight) 16f else 14f
-        val inner = width - 2 * side
-        var room = height - 2 * pad
-        fun claim(needed: Float) = (room >= needed).also { if (it) room -= needed }
-
-        val lead = painter.line(15f)
-        val size = when {
-            room < 84 * zoom -> 21f
-            room < 130 * zoom || inner < 150 * zoom -> 33f
-            else -> 44f
+        link: String,
+        act: RemoteViews.() -> Unit,
+    ): RemoteViews? {
+        val two = width >= 480 * zoom && after != null
+        // The picture goes first when the words need its place.
+        for (part in if (width >= 300) listOf(1.5f, 1.1f, 0f) else listOf(0f)) {
+            val wide = if (two && part > 0) height * 1.7f else height * part
+            val room = width - EDGE - if (part > 0) wide + 14 else EDGE
+            val inner = if (two) (room - 28) / 2 else room
+            val block = lead(inner).firstOrNull { it.height <= height - 20 } ?: continue
+            return views(R.layout.widget_strip).apply {
+                sheet(part > 0)
+                removeAllViews(R.id.widget_lead)
+                addView(R.id.widget_lead, block.view().apply(act))
+                pad(R.id.widget_columns, EDGE, 0f, if (part > 0) 14f else EDGE, 0f)
+                show(R.id.widget_side, two)
+                removeAllViews(R.id.widget_side)
+                if (two) addView(R.id.widget_side, build(after, painter.figureWidth(after.figure, TIME) + 14, inner, slim = false))
+                pad(R.id.picture_width, wide, 0f, 0f, 0f)
+                picture(picture.takeIf { part > 0 }, wide, height)
+                setOnClickPendingIntent(android.R.id.background, open(link))
+            }
         }
-        val unit = aside?.let { painter.sansWidth(it, 13f, medium = true) + 12 } ?: 0f
-        val number = painter.figure(figure, size, max(inner * .44f, inner - unit))
-        claim(painter.figureHeight(figure, size))
-        claim(lead)
-
-        // The heading may take two lines, such as "Hiddingh Campus".
-        val mark = if (badge == null) 0f else 28f
-        val beside = if (badge == null) 0f else 9 + max(mark, painter.figureWidth(badge, 14f) + 14)
-        val headed = heading != null && claim(max(mark, lead) + 8)
-        // At the smallest size the heading takes the place of the title.
-        val foot = if (headed) title else small
-        val one = painter.line(12.5f) + 2
-        val wanted = if (detail == null) 0 else painter.sansLines(detail, 12.5f, inner, 2) ?: 2
-        val detailLines = when {
-            wanted == 2 && claim(one * 2) -> 2
-            wanted > 0 && claim(one) -> 1
-            else -> 0
-        }
-        val whole = detail != null && painter.sansLines(detail, 12.5f, inner, detailLines) != null
-        val long = headed && painter.sansWidth(heading.orEmpty(), 15f, medium = true) > inner - beside
-        val headingLines = if (long && claim(max(0f, 2 * lead - max(mark, lead)))) 2 else 1
-        val titleLines = 1 + (0 until 2).count { claim(lead) }
-
-        return views(R.layout.widget_cover).apply {
-            paper(paint, width, height, corner)
-            pad(R.id.cover_body, side, pad, side, pad - 1)
-            show(R.id.cover_top, headed)
-            show(R.id.cover_unit, false)
-            show(R.id.item_badge, badge != null)
-            if (badge != null) badge(paint, onPaint = true)
-            setTextViewText(R.id.cover_heading, heading.orEmpty())
-            setInt(R.id.cover_heading, "setMaxLines", headingLines)
-            setImageViewBitmap(R.id.cover_figure, number)
-            optional(R.id.cover_aside, aside)
-            setTextViewText(R.id.item_title, foot)
-            setInt(R.id.item_title, "setMaxLines", titleLines)
-            optional(R.id.item_detail, (if (whole) detail else least ?: detail).takeIf { detailLines > 0 })
-            setInt(R.id.item_detail, "setMaxLines", max(1, detailLines))
-        }
+        return null
     }
 
-    /** A small widget on the pigment of its course or route, in whole words. */
-    private fun card(
+    /** One or two cells wide, or any size in which larger text needs it all. */
+    private fun small(
         tiers: List<List<SmallWords>>,
-        paint: JSONObject,
         figure: String,
-        trip: JSONObject?,
+        picture: (Float, Float) -> RemoteViews,
         width: Float,
         height: Float,
+        rows: List<Row> = emptyList(),
+        link: String,
+        act: RemoteViews.() -> Unit,
     ): RemoteViews {
-        val card = WidgetSmall.card(tiers, figure, trip?.optString("route"), rulers, width, height)
+        // The rows after it need a height that a second cell does not have.
+        val inner = width - 2 * WidgetSmall.SIDE
+        val slim = narrow(width)
+        val plain = rows.takeWhile { !it.heading }.take(3)
+        val column = min(inner * .46f, plain.maxOfOrNull { painter.figureWidth(it.figure, TIME) + 10 } ?: 0f)
+        plain.measure(inner - column, slim)
+        var left = height - 190 * zoom - RULED
+        val lined = plain.takeWhile { left -= it.height; left >= 0 }.ifEmpty {
+            // Without its details one of them has room earlier.
+            val bare = plain.take(1).map { Row(it.figure, it.titles, emptyList(), act = it.act) }
+            bare.measure(inner - column, slim)
+            bare.filter { it.height <= height - 190 * zoom - RULED }
+        }
+        val listed = if (lined.isEmpty()) 0f else RULED + lined.height()
+        val card = WidgetSmall.card(tiers, figure, rulers, width, height - listed, WidgetPainter(context, 1f))
         val brush = card.ruler as WidgetPainter
         val words = card.words
+        val pictured = card.picture > 0
+        val first = words.first ?: figure
+        val gap = if (WidgetSmall.tight(height)) WidgetSmall.TIGHT else WidgetSmall.GAP
         fun RemoteViews.say(id: Int, text: String?, size: Float, lines: Int) {
             optional(id, text)
             setInt(id, "setMaxLines", max(1, lines))
             setTextViewTextSize(id, TypedValue.COMPLEX_UNIT_DIP, brush.text(size))
         }
-        return views(R.layout.widget_cover).apply {
-            paper(paint, width, height, radius)
-            pad(R.id.cover_body, card.side, card.pad, card.side, card.pad)
-            val badge = trip.takeIf { !words.plain }
-            show(R.id.cover_top, words.heading != null || badge != null)
-            pad(R.id.cover_top, 0f, 0f, 0f, 6f)
-            show(R.id.item_badge, badge != null)
-            if (badge != null) badge(badge, onPaint = true, brush = brush)
-            say(R.id.cover_heading, words.heading, card.text, card.headingLines)
-            setImageViewBitmap(R.id.cover_figure, brush.figure(figure, card.figure, width - 2 * card.side))
-            say(R.id.cover_aside, words.unit.takeIf { !card.below }, 13f, 1)
-            say(R.id.cover_unit, words.unit.takeIf { card.below }, 13f, 1)
-            say(R.id.item_title, words.title, card.text, card.titleLines)
-            say(R.id.item_detail, words.note, 12.5f, card.noteLines)
+        val body = views(R.layout.widget_small).apply {
+            show(R.id.item_line, true)
+            setImageViewBitmap(R.id.item_time, brush.figure(first, card.figure, inner))
+            // The unit stands on the same line as the digits.
+            val drop = if (words.unit == null || card.below) 0f else brush.text(13f) * SANS_DROP - brush.drop(first, card.figure)
+            pad(R.id.item_time, 0f, 0f, 0f, max(0f, drop))
+            say(R.id.item_unit, words.unit.takeIf { !card.below }, 13f, 1)
+            say(R.id.item_label, words.unit.takeIf { card.below }, 13f, 1)
+            show(R.id.item_title, words.title != null)
+            if (words.title != null) {
+                setImageViewBitmap(R.id.item_title, brush.title(words.title, card.title, inner, card.titleLines, gap))
+            }
+            say(R.id.item_detail, words.note, 13f, card.noteLines)
+            act()
+        }
+        val used = card.pad * 2 + listed + listOfNotNull(
+            brush.figureHeight(first, card.figure),
+            if (card.below) brush.line(13f) + WidgetSmall.NEAR else null,
+            words.title?.let { brush.titleHeight(card.title, card.titleLines) + gap },
+            words.note?.let { card.noteLines * brush.line(13f) + WidgetSmall.NEAR },
+        ).sum()
+        val high = if (pictured) min(height - used, width * if (slim) .66f else .45f) else 0f
+        val air = max(0f, height - used - high)
+        return views(R.layout.widget_page).apply {
+            sheet(pictured)
+            picture(picture.takeIf { pictured }, width, high)
+            setInt(android.R.id.background, "setGravity", CENTRE)
+            removeAllViews(R.id.widget_lead)
+            addView(R.id.widget_lead, body)
+            show(R.id.widget_rule, lined.isNotEmpty())
+            pad(R.id.widget_rule, 0f, 13f, 0f, 5f)
+            rows(R.id.widget_rest, lined, column, inner, slim)
+            show(R.id.widget_side, false)
+            val side = WidgetSmall.SIDE
+            val spread = if (pictured) air / 2 else 0f
+            pad(R.id.widget_columns, side, card.pad + spread, side, card.pad + spread - if (lined.isEmpty()) 0f else AROUND)
+            optional(R.id.widget_note, null)
+            setOnClickPendingIntent(android.R.id.background, open(link))
         }
     }
 
-    private fun RemoteViews.paper(item: JSONObject, width: Float, height: Float, corner: Float) {
-        setImageViewResource(
-            R.id.cover_paint,
-            if (corner == radius) R.drawable.widget_fill else R.drawable.widget_fill_inner,
-        )
-        paint(R.id.cover_paint, item, SOLID)
-        setImageViewBitmap(R.id.cover_ridge, painter.ridge(width, height, item.optInt("crop"), corner))
-    }
+    // Nothing to list
 
-    /** There is nothing to list. Says why, and what to do about it. */
+    /** Why there is nothing, and what to do about it. */
     private fun say(
         frame: JSONObject?,
         link: String,
         width: Float,
         height: Float,
-        corner: Float,
-        /** The widget says elsewhere that the list is old. */
-        noted: Boolean = false,
+        picture: (Float, Float) -> RemoteViews,
     ): RemoteViews {
-        val message = frame?.optJSONObject("say")
-        val title = message?.optString("title") ?: context.getString(R.string.widget_empty)
-        val about = message?.optString("detail") ?: context.getString(R.string.widget_empty_about)
-        val notes = if (frame != null && frame.warns && !noted) frame.notes() else emptyList()
-        val detail = if (notes.isEmpty()) about else "$about ${notes.first()}."
-        if (!noted && (low(height) || small)) {
-            val brief = message?.text("brief")?.let { listOfNotNull(it, notes.lastOrNull()).joinToString(". ") }
-            val fit = WidgetSmall.message(
-                listOfNotNull(title, message?.text("short")),
-                listOfNotNull(detail, brief),
-                notes.lastOrNull(),
-                rulers,
-                width,
-                height,
-            )
-            return message(fit, "$title. $detail", message?.text("link") ?: link, width, height, corner)
+        if (!narrow(width) && !low(height)) {
+            page(picture, message(frame, link, width - 2 * EDGE), emptyList(), width, height, link)?.let { return it }
         }
-
-        val inner = width - 30
-        val sizes = if (inner < 150 * zoom) listOf(17f, 15f, 13.5f) else listOf(21f, 17f)
-        val size = sizes.firstOrNull { painter.titleLines(title, it, inner, 2) != null } ?: sizes.last()
-        val lines = painter.titleLines(title, size, inner, 2) ?: 2
-        val room = height - 30 - painter.titleHeight(size, lines) - 4
-        val more = (room / painter.line(12.5f)).toInt().coerceIn(0, 4)
-        val spare = room - more * painter.line(12.5f)
-        val fit = WidgetSmall.Message(painter, title, size, lines, detail.takeIf { more > 0 }, more, spare)
-        return message(fit, "$title. $detail", message?.text("link") ?: link, width, height, corner)
-    }
-
-    private fun message(
-        fit: WidgetSmall.Message,
-        spoken: String,
-        link: String,
-        width: Float,
-        height: Float,
-        corner: Float,
-    ): RemoteViews {
+        val said = Said(frame)
+        // Beside the picture where one row is long enough for both.
+        val beside = low(height) && width >= 300 * zoom
+        val wide = if (beside) height * 1.45f else 0f
+        val fit = WidgetSmall.message(
+            said.titles, said.details + listOfNotNull(said.brief), said.notes.lastOrNull(), rulers, width - wide, height,
+        )
         val brush = fit.ruler as WidgetPainter
-        val row = low(height)
-        val mountain = !row && if (small) fit.spare > width * .2f else height > 150 * zoom
-        return views(R.layout.widget_say).apply {
-            sheet(corner)
-            show(R.id.say_mountain, mountain)
-            if (mountain) setImageViewBitmap(R.id.say_mountain, painter.horizon(width, corner))
-            // In one row it stands in the middle, otherwise it starts at the top.
-            setInt(R.id.say_text, "setGravity", if (row) CENTRE else TOP)
-            pad(R.id.say_text, 16f, if (row) 6f else 14f, 14f, if (row) 6f else 14f)
-            setImageViewBitmap(R.id.item_title, brush.title(fit.title, fit.size, width - 30, fit.titleLines))
+        val inner = width - wide - 2 * WidgetSmall.SIDE
+        val body = views(R.layout.widget_small).apply {
+            show(R.id.item_line, false)
+            show(R.id.item_label, false)
+            setImageViewBitmap(R.id.item_title, brush.title(fit.title, fit.size, inner, fit.titleLines))
             optional(R.id.item_detail, fit.detail)
             setInt(R.id.item_detail, "setMaxLines", max(1, fit.detailLines))
-            setTextViewTextSize(R.id.item_detail, TypedValue.COMPLEX_UNIT_DIP, brush.text(12.5f))
-            setContentDescription(R.id.widget_item, spoken)
-            setOnClickPendingIntent(R.id.widget_item, open(link))
+            setTextViewTextSize(R.id.item_detail, TypedValue.COMPLEX_UNIT_DIP, brush.text(13f))
+            link(said.spoken, said.link ?: link)
+        }
+        if (beside) {
+            return views(R.layout.widget_strip).apply {
+                sheet(true)
+                removeAllViews(R.id.widget_lead)
+                addView(R.id.widget_lead, body)
+                pad(R.id.widget_columns, WidgetSmall.SIDE, 0f, WidgetSmall.SIDE, 0f)
+                show(R.id.widget_side, false)
+                pad(R.id.picture_width, wide, 0f, 0f, 0f)
+                picture(picture, wide, height)
+                setOnClickPendingIntent(android.R.id.background, open(link))
+            }
+        }
+        val pictured = fit.picture > 0
+        val high = if (pictured) min(fit.picture + fit.spare, width * .66f) else 0f
+        val air = if (pictured) max(0f, fit.picture + fit.spare - high) / 2 else 0f
+        return views(R.layout.widget_page).apply {
+            sheet(pictured)
+            picture(picture.takeIf { pictured }, width, high)
+            setInt(android.R.id.background, "setGravity", CENTRE)
+            removeAllViews(R.id.widget_lead)
+            addView(R.id.widget_lead, body)
+            for (id in listOf(R.id.widget_rule, R.id.widget_rest, R.id.widget_side, R.id.widget_note)) show(id, false)
+            val pad = if (WidgetSmall.tight(height)) 6f else 14f
+            pad(R.id.widget_columns, WidgetSmall.SIDE, pad + air, WidgetSmall.SIDE, pad + air)
+            setOnClickPendingIntent(android.R.id.background, open(link))
         }
     }
+
+    /** What Ridge says when a list is empty. */
+    private inner class Said(frame: JSONObject?, noted: Boolean = false) {
+        private val message = frame?.optJSONObject("say")
+        private val title = message?.optString("title") ?: context.getString(R.string.widget_empty)
+        private val about = message?.optString("detail") ?: context.getString(R.string.widget_empty_about)
+        val notes = if (frame != null && frame.warns && !noted) frame.notes() else emptyList()
+        val titles = listOfNotNull(title, message?.text("short"))
+        val details = listOf(if (notes.isEmpty()) about else "$about ${notes.first()}.")
+        val brief = message?.text("brief")?.let { listOfNotNull(it, notes.lastOrNull()).joinToString(". ") }
+        val link = message?.text("link")
+        val spoken = "$title. ${details.first()}"
+    }
+
+    private fun message(frame: JSONObject?, link: String, width: Float, noted: Boolean = false): Sequence<Block> = sequence {
+        val said = Said(frame, noted)
+        val act: RemoteViews.() -> Unit = { link(said.spoken, said.link ?: link) }
+        for (detail in said.details + listOfNotNull(said.brief)) for (title in said.titles) for (size in listOf(21f, 18f, 16f)) {
+            val lines = painter.titleLines(title, size, width, 2) ?: continue
+            val more = painter.sansLines(detail, META, width, 4) ?: continue
+            yield(
+                Block(painter.titleHeight(size, lines) + NEAR + more * meta) {
+                    views(R.layout.widget_lead).apply {
+                        show(R.id.item_top, false)
+                        show(R.id.item_column, false)
+                        setImageViewBitmap(R.id.item_title, painter.title(title, size, width, lines))
+                        optional(R.id.item_detail, detail)
+                        setInt(R.id.item_detail, "setMaxLines", more)
+                        optional(R.id.item_after, null)
+                        act()
+                    }
+                },
+            )
+        }
+    }
+
+    // Pictures
+
+    private fun RemoteViews.picture(picture: ((Float, Float) -> RemoteViews)?, width: Float, height: Float) {
+        val shown = picture != null && height > 0
+        show(R.id.widget_picture, shown)
+        removeAllViews(R.id.widget_picture)
+        if (shown) addView(R.id.widget_picture, picture(width, height))
+    }
+
+    private fun road(bus: Boolean) = { width: Float, height: Float ->
+        scene(
+            WidgetScenes.road(light, width, height), WidgetScenes.bus(light).takeIf { bus },
+            WidgetScenes.over(width, height, bus = true),
+        )
+    }
+
+    private fun desk(work: Boolean) = { width: Float, height: Float ->
+        scene(
+            WidgetScenes.desk(light, width, height), WidgetScenes.work(light).takeIf { work },
+            WidgetScenes.over(width, height, bus = false),
+        )
+    }
+
+    private fun hall(people: Boolean) = { width: Float, height: Float ->
+        scene(
+            WidgetScenes.hall(light, width, height), WidgetScenes.people(light).takeIf { people },
+            WidgetScenes.over(width, height, bus = false),
+        )
+    }
+
+    private fun scene(picture: Int, over: Int?, sides: WidgetScenes.Sides) = views(R.layout.widget_scene).apply {
+        setImageViewResource(R.id.scene_picture, picture)
+        show(R.id.scene_over, over != null)
+        if (over != null) setImageViewResource(R.id.scene_over, over)
+        // Space on one side moves the middle of the picture to the other one.
+        pad(R.id.scene_picture, 0f, 0f, sides.moved, 0f)
+        pad(R.id.scene_over, sides.start, 0f, sides.end, 0f)
+    }
+
+    private fun sky(words: Boolean) = { width: Float, height: Float ->
+        val frame = snapshot.frame(Part.SKY, now)
+        val scene = frame?.optString("scene")
+        views(R.layout.widget_sky).apply {
+            setImageViewResource(R.id.sky_picture, WidgetScenes.sky(scene, width / height))
+            // Dark ink on the bright skies. By night those are dark as well.
+            val bright = scene == "day" || scene == "golden" || scene == "dawn"
+            val title = frame?.text("weekday") ?: "Ridge"
+            val size = listOf(28f, 25f, 22f, 19f).firstOrNull {
+                painter.titleHeight(it, 1) + meta < height * .56f
+            } ?: 17f
+            // It must not come down to the mountain.
+            val top = if (height > 100) 16f else 12f
+            val date = frame?.text("date")?.takeIf { top + painter.titleHeight(size, 1) + rulers.last().line(META) < height * .74f }
+            show(R.id.sky_text, words)
+            if (words) {
+                val picture = painter.title(title, size, width - 2 * EDGE)
+                for ((view, on) in listOf(R.id.sky_day_bright to bright, R.id.sky_day_dark to !bright)) {
+                    show(view, on)
+                    setImageViewBitmap(view, picture)
+                }
+                optional(R.id.sky_date_bright, date.takeIf { bright })
+                optional(R.id.sky_date_dark, date.takeIf { !bright })
+                for (view in listOf(R.id.sky_date_bright, R.id.sky_date_dark)) {
+                    setTextViewTextSize(view, TypedValue.COMPLEX_UNIT_DIP, rulers.last().text(13f))
+                }
+                setContentDescription(R.id.sky_text, listOfNotNull(title, frame?.text("date")).joinToString(", "))
+                pad(R.id.sky_text, EDGE, top, EDGE, 0f)
+            }
+        }
+    }
+
+    // Shared
 
     private fun views(layout: Int) = RemoteViews(context.packageName, layout)
 
-    /** One object that is the whole widget. */
-    private fun single(lead: RemoteViews, link: String) = frame(R.layout.widget_stack, lead, emptyList(), null, link, 0f)
-        .apply { setInt(android.R.id.background, "setBackgroundResource", 0) }
-
-    private fun stack(lead: RemoteViews, rows: List<RemoteViews>, note: String?, link: String) =
-        frame(R.layout.widget_stack, lead, rows, note, link, PAGE)
-
-    private fun split(lead: RemoteViews, rows: List<RemoteViews>, note: String?, link: String) =
-        frame(R.layout.widget_split, lead, rows, note, link, PAGE)
-
-    private fun rowsOnly(rows: List<RemoteViews>, link: String) =
-        frame(R.layout.widget_stack, null, rows, null, link, 6f).apply {
-            setInt(android.R.id.background, "setBackgroundResource", R.drawable.widget_sheet)
-            pad(android.R.id.background, 12f, 0f, 10f, 0f)
-            pad(R.id.widget_rest, 0f, 0f, 0f, 0f)
-        }
-
-    private fun frame(
-        layout: Int,
-        lead: RemoteViews?,
-        rows: List<RemoteViews>,
-        note: String?,
-        link: String,
-        page: Float,
-    ) = views(layout).apply {
+    private fun RemoteViews.sheet(pictured: Boolean) {
         // A launcher may put this on top of what it already shows, so nothing
         // may be left as it was.
-        setInt(android.R.id.background, "setBackgroundResource", R.drawable.widget_page)
+        setInt(
+            android.R.id.background,
+            "setBackgroundResource",
+            if (pictured) R.drawable.widget_sheet_picture else R.drawable.widget_sheet,
+        )
         setInt(android.R.id.background, "setGravity", CENTRE)
-        pad(android.R.id.background, page, page, page, page)
-        show(R.id.widget_lead, lead != null)
-        removeAllViews(R.id.widget_lead)
-        if (lead != null) addView(R.id.widget_lead, lead)
-        show(R.id.widget_rest, rows.isNotEmpty())
-        removeAllViews(R.id.widget_rest)
-        for (row in rows) addView(R.id.widget_rest, row)
-        if (layout == R.layout.widget_stack) pad(R.id.widget_rest, 0f, 6f, 0f, 0f)
-        optional(R.id.widget_note, note?.ifEmpty { null })
-        setOnClickPendingIntent(android.R.id.background, open(link))
     }
-
-    private fun RemoteViews.sheet(corner: Float) = setInt(
-        R.id.widget_item,
-        "setBackgroundResource",
-        if (corner == radius) R.drawable.widget_sheet else R.drawable.widget_card,
-    )
 
     private fun RemoteViews.show(id: Int, on: Boolean) = setViewVisibility(id, if (on) View.VISIBLE else View.GONE)
 
@@ -1010,46 +982,45 @@ internal class WidgetViews(
         setViewPadding(id, px(start), px(top), px(end), px(bottom))
     }
 
-    private fun RemoteViews.tap(item: JSONObject, speak: String? = item.text("speak")) {
-        setContentDescription(R.id.widget_item, speak ?: item.optString("title"))
-        val link = item.text("link") ?: snapshot.part(Part.JAMMIE)?.text("link") ?: LINK_TODAY
+    private fun RemoteViews.tap(item: JSONObject, speak: String? = item.text("speak")) =
+        link(speak ?: item.optString("title"), item.text("link") ?: snapshot.part(Part.JAMMIE)?.text("link") ?: LINK_TODAY)
+
+    private fun RemoteViews.link(spoken: String, link: String) {
+        setContentDescription(R.id.widget_item, spoken)
         setOnClickPendingIntent(R.id.widget_item, open(link))
     }
 
-    /** Colours a picture for the day and the night at once, from Android 12. */
-    private fun RemoteViews.paint(id: Int, item: JSONObject, shade: Int) {
-        val paint = snapshot.paint(item.optInt("paint")) ?: return
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            setColorInt(id, "setColorFilter", paint[shade], paint[shade + NIGHT])
-        } else {
-            setInt(id, "setColorFilter", paint[if (night) shade + NIGHT else shade])
-        }
-    }
-
-    /** Text in the pigment of [item]. Older phones keep the ink of the theme. */
-    private fun RemoteViews.ink(id: Int, item: JSONObject) {
-        val paint = snapshot.paint(item.optInt("paint")) ?: return
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            setColorInt(id, "setTextColor", paint[TONE], paint[TONE + NIGHT])
-        }
-    }
-
-    /** A time in the pigment of [item]. Older phones keep the ink of the theme. */
-    private fun RemoteViews.time(id: Int, item: JSONObject) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) paint(id, item, TONE)
-    }
-
     private companion object {
-        /** The paper around a card, as in the app. */
-        const val PAGE = 8f
+        /** From the edge of the paper to the words, at the sides, above and below. */
+        const val EDGE = 20f
+        const val TOP = 15f
+        const val BOTTOM = 17f
 
-        const val SOLID = 0
-        const val TONE = 1
-        const val WASH = 2
-        const val NIGHT = 3
+        /** Around every row, and from the line above them to the first. */
+        const val AROUND = 7f
+        const val RULED = 19f
+
+        /** Between two lines that belong together. */
+        const val LINE = 3f
+        const val NEAR = 4f
+
+        /** Two columns from here on. */
+        const val WIDE = 560
+
+        // Text sizes: a title and a time in a row, details, and the small print.
+        const val ROW = 15f
+        const val TIME = 15.5f
+        const val META = 13f
+        const val NOTE = 12f
+
+        /** Where the phone's own letters stand in their line. */
+        const val SANS_RISE = .927f
+        const val SANS_DROP = .244f
+
+        /** What the file calls a class that is on. */
+        const val NOW = "Now"
 
         const val CENTRE = android.view.Gravity.CENTER_VERTICAL or android.view.Gravity.START
-        const val TOP = android.view.Gravity.TOP or android.view.Gravity.START
 
         const val LINK_TODAY = "ridge://open/today"
         const val LINK_DAY = "ridge://open/schedule"

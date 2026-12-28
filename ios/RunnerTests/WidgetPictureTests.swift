@@ -43,6 +43,21 @@ final class WidgetPictureTests: XCTestCase {
     return try XCTUnwrap(WidgetSnapshot(Data(contentsOf: file)))
   }
 
+  /// A name that is wrong would leave an empty place and no error.
+  func testEveryPictureIsThere() {
+    let bundle = Bundle(for: WidgetPictureTests.self)
+    for light in ["dawn", "day", "golden", "night"] {
+      for place in ["road", "desk", "hall"] {
+        for shape in ["", "-small", "-wide"] {
+          XCTAssertNotNil(UIImage(named: "\(place)-\(light)\(shape)", in: bundle, with: nil))
+        }
+      }
+      for life in ["bus", "work", "class"] {
+        XCTAssertNotNil(UIImage(named: "\(life)-\(light)", in: bundle, with: nil))
+      }
+    }
+  }
+
   private func draw<V: View>(_ view: V, _ size: CGSize, _ name: String, dark: Bool, corner: CGFloat)
     throws
   {
@@ -83,8 +98,6 @@ final class WidgetPictureTests: XCTestCase {
       ("day", look()), ("night", look(dark: true)), ("large-text", look(text: 1.65)),
       ("tinted", look(dark: true, painted: false)),
     ]
-    let small = CGSize(width: 158, height: 158)
-    let medium = CGSize(width: 338, height: 158)
     for (name, look) in looks {
       // Tinted widgets are white on whatever lies behind them.
       let back = look.painted ? Color.clear : Color(red: 0.25, green: 0.3, blue: 0.42)
@@ -92,21 +105,23 @@ final class WidgetPictureTests: XCTestCase {
         try draw(
           view.background { back }, size, "\(widget)-\(name)", dark: look.dark, corner: 22)
       }
-      func today(_ size: TodayPage.Size) -> TodayPage {
-        TodayPage(day: day, work: work, bus: bus, sky: sky, size: size, look: look)
+      for (part, size) in [
+        ("small", CGSize(width: 158, height: 158)), ("medium", CGSize(width: 338, height: 158)),
+        ("large", CGSize(width: 338, height: 354)),
+      ] {
+        let small = part == "small"
+        try each(
+          "today-\(part)", size,
+          TodayPage(day: day, work: work, bus: bus, sky: sky, small: small, look: look))
+        try each("up-next-\(part)", size, UpNextPage(day: day, sky: sky, small: small, look: look))
+        try each(
+          "coursework-\(part)", size, CourseworkPage(work: work, sky: sky, small: small, look: look))
+        try each("jammie-\(part)", size, JammiePage(bus: bus, sky: sky, small: small, look: look))
+        try each("empty-\(part)", size, JammiePage(bus: nil, sky: nil, small: small, look: look))
       }
-      try each("today-small", small, today(.small))
-      try each("today-medium", medium, today(.medium))
-      try each("today-large", CGSize(width: 338, height: 354), today(.large))
-      try each("today-ipad", CGSize(width: 634, height: 305), today(.wide))
-      try each("up-next-small", small, UpNextPage(day: day, small: true, look: look))
-      try each("up-next-medium", medium, UpNextPage(day: day, small: false, look: look))
-      try each("coursework-small", small, CourseworkPage(work: work, small: true, look: look))
-      try each("coursework-medium", medium, CourseworkPage(work: work, small: false, look: look))
-      try each("jammie-small", small, JammiePage(bus: bus, small: true, look: look))
-      try each("jammie-medium", medium, JammiePage(bus: bus, small: false, look: look))
-      try each("empty-small", small, UpNextPage(day: nil, small: true, look: look))
-      try each("empty-medium", medium, JammiePage(bus: nil, small: false, look: look))
+      try each(
+        "today-ipad", CGSize(width: 634, height: 305),
+        TodayPage(day: day, work: work, bus: bus, sky: sky, small: false, look: look))
     }
   }
 

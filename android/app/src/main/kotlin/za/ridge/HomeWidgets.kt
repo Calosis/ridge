@@ -19,16 +19,19 @@ import java.io.IOException
 import java.util.concurrent.Executors
 import za.ridge.WidgetSnapshot.Part
 
-/** The names are shared with HomeWidgetKind in home_widgets.dart. */
+/**
+ * The names are shared with HomeWidgetKind in home_widgets.dart. The sky is a
+ * part of every widget, because their pictures show the hour.
+ */
 internal enum class HomeWidget(
     val key: String,
     val provider: Class<out AppWidgetProvider>,
     val parts: Set<Part>,
 ) {
     TODAY("today", TodayWidget::class.java, setOf(Part.DAY, Part.WORK, Part.JAMMIE, Part.SKY)),
-    UP_NEXT("upNext", UpNextWidget::class.java, setOf(Part.DAY)),
-    COURSEWORK("coursework", CourseworkWidget::class.java, setOf(Part.WORK)),
-    JAMMIE("jammie", JammieWidget::class.java, setOf(Part.JAMMIE)),
+    UP_NEXT("upNext", UpNextWidget::class.java, setOf(Part.DAY, Part.SKY)),
+    COURSEWORK("coursework", CourseworkWidget::class.java, setOf(Part.WORK, Part.SKY)),
+    JAMMIE("jammie", JammieWidget::class.java, setOf(Part.JAMMIE, Part.SKY)),
 }
 
 /**

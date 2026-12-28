@@ -2,7 +2,6 @@
 <resources>
     <!-- Android 12 publishes its own corners for widgets, in values-v31. -->
     <dimen name="widget_radius">24dp</dimen>
-    <dimen name="widget_inner_radius">16dp</dimen>
     <!-- Before Android 12 the launcher does not round a picture at the edge. -->
     <dimen name="widget_picture_radius">0dp</dimen>
 </resources>

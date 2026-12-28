@@ -46,7 +46,7 @@ struct CourseworkWidget: Widget {
     }
     .configurationDisplayName("Coursework")
     .description("What is due next, and how long you have.")
-    .supportedFamilies([.systemSmall, .systemMedium])
+    .supportedFamilies([.systemSmall, .systemMedium, .systemLarge])
     .contentMarginsDisabled()
   }
 }
@@ -64,7 +64,7 @@ struct JammieWidget: Widget {
 }
 
 private let lockScreenToo: [WidgetFamily] = {
-  var all: [WidgetFamily] = [.systemSmall, .systemMedium]
+  var all: [WidgetFamily] = [.systemSmall, .systemMedium, .systemLarge]
   if #available(iOS 16.0, *) {
     all += [.accessoryInline, .accessoryCircular, .accessoryRectangular]
   }
@@ -155,6 +155,7 @@ struct RidgeWidgetView: View {
   var body: some View {
     let now = entry.moment
     let snapshot = entry.snapshot
+    let small = family == .systemSmall
     if onLockScreen {
       if #available(iOS 16.0, *) {
         accessory.widgetBackdrop { EmptyView() }
@@ -162,31 +163,23 @@ struct RidgeWidgetView: View {
     } else {
       LookReader { look in
         if let say = entry.say {
-          MessagePage(say: say, link: TodayPage.link, look: look)
+          MessagePage(say: say, small: small, look: look)
         } else {
+          let sky = snapshot?.sky(at: now)
           switch kind {
           case .today:
             TodayPage(
               day: snapshot?.day(at: now), work: snapshot?.work(at: now),
-              bus: snapshot?.jammie(at: now), sky: snapshot?.sky(at: now), size: size, look: look)
+              bus: snapshot?.jammie(at: now), sky: sky, small: small, look: look)
           case .upNext:
-            UpNextPage(day: snapshot?.day(at: now), small: family == .systemSmall, look: look)
+            UpNextPage(day: snapshot?.day(at: now), sky: sky, small: small, look: look)
           case .coursework:
-            CourseworkPage(work: snapshot?.work(at: now), small: family == .systemSmall, look: look)
+            CourseworkPage(work: snapshot?.work(at: now), sky: sky, small: small, look: look)
           case .jammie:
-            JammiePage(bus: snapshot?.jammie(at: now), small: family == .systemSmall, look: look)
+            JammiePage(bus: snapshot?.jammie(at: now), sky: sky, small: small, look: look)
           }
         }
       }
-    }
-  }
-
-  private var size: TodayPage.Size {
-    switch family {
-    case .systemSmall: return .small
-    case .systemLarge: return .large
-    case .systemExtraLarge: return .wide
-    default: return .medium
     }
   }
 

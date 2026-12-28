@@ -5,10 +5,6 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
-import android.graphics.Path
-import android.graphics.PorterDuff
-import android.graphics.PorterDuffXfermode
-import android.graphics.RectF
 import android.graphics.Typeface
 import android.os.Build
 import android.text.Layout
@@ -22,8 +18,8 @@ import kotlin.math.min
 import kotlin.math.round
 
 /**
- * Draws what a launcher cannot: Ridge's serif, the ridge itself, and the sun on
- * its rail. Most pictures are white and take their colour from the theme.
+ * Draws what a launcher cannot: Ridge's serif, and the mountain with the sun over
+ * it. The letters are white and take their colour from the theme.
  *
  * Sizes are in dp, text sizes in sp.
  */
@@ -74,13 +70,14 @@ internal class WidgetPainter(private val context: Context, private val most: Flo
         .setMaxLines(lines)
         .build()
 
-    fun title(text: String, size: Float, width: Float, lines: Int = 1): Bitmap {
+    /** A title in the serif. [inset] is free above it. */
+    fun title(text: String, size: Float, width: Float, lines: Int = 1, inset: Float = 0f): Bitmap {
         val paint = serifPaint(text(size))
         val layout = layout(text, paint, width, lines)
         val shown = min(lines, layout.lineCount)
         val widest = (0 until shown).maxOf(layout::getLineWidth)
-        return canvas(min(width, widest + 1), titleHeight(size, shown)) {
-            translate(0f, paint.textSize * ASCENT - layout.getLineBaseline(0))
+        return canvas(min(width, widest + 1), inset + titleHeight(size, shown)) {
+            translate(0f, inset + paint.textSize * ASCENT - layout.getLineBaseline(0))
             layout.draw(this)
         }
     }
@@ -113,132 +110,43 @@ internal class WidgetPainter(private val context: Context, private val most: Flo
         textSize = max(textSize * metrics.density, round(textSize * metrics.density))
     }
 
-    /** The rail when it lies across the card. */
-    fun bandHeight(size: Float) = max(figureHeight("0", size), TRACK) + 22
-
     override fun figureHeight(text: String, size: Float) = text(size) * (CAP + foot(text))
 
     override fun figureWidth(text: String, size: Float) = serifPaint(text(size)).measureText(text) + 1
 
-    /** Times and counts, cut close to the digits. Shrinks rather than wrap. */
-    fun figure(text: String, size: Float, width: Float = Float.MAX_VALUE): Bitmap {
+    /**
+     * Times and counts, cut close to the digits. Shrinks rather than wrap. A
+     * [column] makes the picture as wide as that, so that what stands beside
+     * the times forms one straight line. [inset] is free above it.
+     */
+    fun figure(
+        text: String,
+        size: Float,
+        width: Float = Float.MAX_VALUE,
+        column: Float? = null,
+        inset: Float = 0f,
+    ): Bitmap {
         val wanted = figureWidth(text, size)
         // Shrunk after the student's text size is applied: Android 14 enlarges
         // small text more than large text.
         val paint = serifPaint(text(size) * min(1f, width / wanted))
         val foot = foot(text)
-        return canvas(min(width, wanted), paint.textSize * (CAP + foot)) {
-            drawText(text, 0f, paint.textSize * CAP, paint)
+        return canvas(column ?: min(width, wanted), inset + paint.textSize * (CAP + foot)) {
+            drawText(text, 0f, inset + paint.textSize * CAP, paint)
         }
     }
 
     /** Only some letters reach below the line, as in "All day". */
     private fun foot(text: String) = if (text.any { it in "gjpqyQ," }) DESCENT else FOOT
 
-    /** What the leaf of a deadline says: "3" over "days", or "17:00" over "today". */
-    fun leaf(figure: String, unit: String?): Bitmap {
-        val top = serifPaint(text(if (figure.length > 2) 15.5f else 21f))
-        val under = sansPaint(10.5f, medium = true)
-        val wide = max(top.measureText(figure), if (unit == null) 0f else under.measureText(unit))
-        val head = top.textSize * (CAP + foot(figure))
-        val tail = if (unit == null) 0f else under.textSize * 1.12f + 1
-        return canvas(wide + 2, head + tail) {
-            drawText(figure, (wide + 2 - top.measureText(figure)) / 2, top.textSize * CAP, top)
-            if (unit != null) {
-                drawText(unit, (wide + 2 - under.measureText(unit)) / 2, head + under.textSize * .9f + 1, under)
-            }
-        }
-    }
+    /** From the top of a title to the line its letters stand on. */
+    fun rise(size: Float) = text(size) * ASCENT
 
-    /**
-     * The line from the start of a class to its end, with the sun on it while
-     * the class is on. The same as _RailPainter in ridge_class_card.dart.
-     */
-    fun track(length: Float, across: Boolean, sun: Int?): Bitmap {
-        val long = max(24f, length)
-        val ink = context.getColor(R.color.widget_on_paint)
-        return canvas(if (across) long else TRACK, if (across) TRACK else long) {
-            if (across) {
-                translate(0f, TRACK)
-                rotate(-90f)
-            }
-            val x = TRACK / 2
-            val line = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                strokeWidth = 2.5f
-                strokeCap = Paint.Cap.ROUND
-                color = ink
-                alpha = 71
-            }
-            drawLine(x, 2f, x, long - 2, line)
-            if (sun != null) {
-                val y = (long * sun / 100).coerceIn(11f, long - 11)
-                line.alpha = 204
-                drawLine(x, 2f, x, y, line)
-                val light = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = context.getColor(R.color.widget_sun) }
-                light.alpha = 71
-                drawCircle(x, y, 11f, light)
-                light.alpha = 255
-                drawCircle(x, y, 6.5f, light)
-            }
-        }
-    }
+    /** The same for a time. */
+    fun figureRise(size: Float) = text(size) * CAP
 
-    /**
-     * The two layers of cut paper on a RidgeCover, as shade over its pigment.
-     * [crop] picks the stretch of the mountain, in 96ths.
-     */
-    fun ridge(width: Float, height: Float, crop: Int, radius: Float): Bitmap = canvas(width, height) {
-        val shade = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.BLACK
-            xfermode = PorterDuffXfermode(PorterDuff.Mode.SRC)
-        }
-        fun layer(alpha: Float, span: Float, top: Float, shift: Float) {
-            val wide = width * span
-            save()
-            translate(-(wide - width) * ((crop / 96f + shift) % 1), height * top)
-            scale(wide / 400, height * .62f / 100)
-            shade.alpha = (alpha * 255).toInt()
-            drawPath(mountain(foot = 220f), shade)
-            restore()
-        }
-        layer(.08f, 1.7f, .30f, .37f)
-        layer(.17f, 2.1f, .52f, 0f)
-
-        round(RectF(0f, 0f, width, height), radius)
-    }
-
-    /** The whole mountain, to stand on the lower edge of an empty widget. */
-    fun horizon(width: Float, radius: Float): Bitmap = canvas(width, width * .2f) {
-        save()
-        scale(width / 400, width / 400)
-        translate(0f, -21f)
-        drawPath(mountain(foot = 110f), Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE })
-        restore()
-        // Only the lower corners are those of the card.
-        round(RectF(0f, -2 * radius, width, width * .2f), radius)
-    }
-
-    /** The launcher rounds the card below a picture, not the picture itself. */
-    private fun Canvas.round(card: RectF, radius: Float) {
-        val corners = Path().apply {
-            addRect(RectF(card.left - 1, card.top - 1, card.right + 1, card.bottom + 1), Path.Direction.CW)
-            addRoundRect(card, radius, radius, Path.Direction.CCW)
-            fillType = Path.FillType.EVEN_ODD
-        }
-        drawPath(corners, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            xfermode = PorterDuffXfermode(PorterDuff.Mode.CLEAR)
-        })
-    }
-
-    private fun mountain(foot: Float) = Path().apply {
-        for ((index, point) in context.getString(R.string.widget_ridge).split(' ').withIndex()) {
-            val (x, y) = point.split(',').map(String::toFloat)
-            if (index == 0) moveTo(x, y) else lineTo(x, y)
-        }
-        lineTo(410f, foot)
-        lineTo(-10f, foot)
-        close()
-    }
+    /** What a figure has below that line, as the text beside it has its own. */
+    fun drop(text: String, size: Float) = text(size) * foot(text)
 
     private companion object {
         // Literata's own proportions, as parts of its size.
@@ -247,8 +155,6 @@ internal class WidgetPainter(private val context: Context, private val most: Flo
         const val LEADING = 1.16f
         const val CAP = .74f
         const val FOOT = .05f
-        /** Room for the sun and its light. The rail is never lower than this. */
-        const val TRACK = 22f
 
         const val FONT = "flutter_assets/assets/fonts/Literata.ttf"
 
