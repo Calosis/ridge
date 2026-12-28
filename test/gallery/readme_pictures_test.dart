@@ -8,13 +8,15 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:phosphor_icons/phosphor_icons.dart';
+import 'package:ridge/api/amathuba/amathuba_client.dart';
+import 'package:ridge/api/amathuba/learning_api.dart';
 import 'package:ridge/api/portal/student_portal.dart';
 import 'package:ridge/app/campus_store.dart';
 import 'package:ridge/core/calendar_reminders.dart';
 import 'package:ridge/core/campus_clock.dart';
 import 'package:ridge/core/course_names.dart';
 import 'package:ridge/core/home_widgets/coursework_feed.dart';
-import 'package:ridge/data/amathuba/amathuba_activity.dart';
 import 'package:ridge/data/amathuba/amathuba_overview.dart';
 import 'package:ridge/data/campus/campus_weather.dart';
 import 'package:ridge/data/campus_info/campus_sources.dart';
@@ -27,6 +29,8 @@ import 'package:ridge/data/schedule/campus_briefing.dart';
 import 'package:ridge/data/shuttles/shuttle_timetable.dart';
 import 'package:ridge/data/student_card/student_card.dart';
 import 'package:ridge/features/amathuba/amathuba_overview.dart';
+import 'package:ridge/features/amathuba/courses/amathuba_course_page.dart';
+import 'package:ridge/features/amathuba/forget_amathuba.dart';
 import 'package:ridge/features/campus/live_campus_page.dart';
 import 'package:ridge/features/campus_info/academic_dates_page.dart';
 import 'package:ridge/features/campus_info/campus_events_page.dart';
@@ -37,9 +41,12 @@ import 'package:ridge/features/mail/mail_glance.dart';
 import 'package:ridge/features/mail/outlook_page.dart';
 import 'package:ridge/features/schedule/schedule_page.dart';
 import 'package:ridge/features/shuttles/shuttles_page.dart';
+import 'package:ridge/features/status/status_page.dart';
+import 'package:ridge/features/student/results_view.dart';
 import 'package:ridge/features/student_card/student_card_page.dart';
 import 'package:ridge/features/today/tiles/tile_weather.dart';
 import 'package:ridge/features/today/today_page.dart';
+import 'package:ridge/features/week/week_page.dart';
 import 'package:ridge/theme/ridge_theme.dart';
 import 'package:ridge/ui/campus_landscape.dart';
 import 'package:ridge/ui/landscape/welcome_scene.dart';
@@ -53,6 +60,7 @@ import '../shuttle_widgets_test.dart' show ShuttleTestStore;
 import '../support/amathuba_fixtures.dart';
 import '../support/campus_info_fixtures.dart';
 import '../support/clubs_fixtures.dart';
+import '../support/status_fixtures.dart';
 import '../support/student_card_fixtures.dart';
 import '../support/today_fixtures.dart';
 import 'campus_fixture.dart';
@@ -69,7 +77,8 @@ import 'gallery.dart';
 /// .github/workflows/ios.yml does, and this lays its pictures out when it is
 /// told where they are: `--dart-define=RIDGE_IPHONE_PICTURES=<folder>`.
 ///
-/// They show the app's own pages on one Tuesday in October. The student, their
+/// They show the app's own pages on one Tuesday in October, and the week ahead
+/// on the Sunday before. The student, their
 /// classes, marks and messages are invented, and the map is a drawing.
 const _folder = 'docs/screenshots';
 const _iphone = String.fromEnvironment('RIDGE_IPHONE_PICTURES');
@@ -201,6 +210,13 @@ Map<String, dynamic> _update(
   'organization': _site(code),
   if (announcement) 'announcementId': id else 'gradeId': id,
 };
+
+/// Everything to hand in for the first course.
+const _folders = [
+  ('Quiz 4: threads and locks', '2026-10-20T21:59:00Z'),
+  ('Assignment 3: A faster search', '2026-10-30T21:59:00Z'),
+  ('Practical 5', '2026-10-13T21:59:00Z'),
+];
 
 final _updates = [
   _update(
@@ -441,52 +457,10 @@ Future<Widget> _examPlan(WidgetTester tester) async {
 /// clock of the computer.
 Future<Widget> _amathuba(WidgetTester tester) async {
   final overview = (await tester.runAsync(() async {
-    final client = await learningClient((request) async {
-      if (request.url.path != '/graphql') return learningResponse([]);
-      final body = jsonDecode(request.body) as Map;
-      return learningResponse({
-        'data': switch (body['operationName']) {
-          'EnrollmentPage' => {
-            'enrollmentPage': {
-              'enrollments': [
-                for (final (index, code) in _courses.keys.indexed)
-                  {
-                    'pinned': false,
-                    if (index == 0)
-                      'notifications': {
-                        'assignmentsCount': 1,
-                        'discussionsCount': 2,
-                      },
-                    'organization': {
-                      ..._site(code),
-                      'code': '${code}_2026',
-                      'isActive': true,
-                      'homeUrl': courseHome(index + 1),
-                      'hasGradesEnabled': true,
-                      'semester': {'name': 'Second semester'},
-                    },
-                  },
-              ],
-              'next': null,
-            },
-          },
-          'ActivitiesSnapshot' => {
-            'previous': <Object>[],
-            'recent': <Object>[],
-            'upcoming': _due,
-          },
-          'Activities' => {'activities': _due},
-          'UpdateAlertsPage' => {
-            'updateAlertsPage': {'alerts': _updates, 'next': null},
-          },
-          'UserGrade' => {
-            'userGrade': {'id': 'test', 'name': 'Class test 2', 'value': '78%'},
-          },
-          _ => <String, dynamic>{},
-        },
-      });
-    });
-    final overview = AmathubaOverviewController(client, now: () => _instant);
+    final overview = AmathubaOverviewController(
+      await _learning(),
+      now: () => _instant,
+    );
     await overview.refresh();
     return overview;
   }))!;
@@ -508,6 +482,154 @@ Future<Widget> _amathuba(WidgetTester tester) async {
       ),
     ),
   );
+}
+
+/// Amathuba as the student sees it.
+Future<AmathubaClient> _learning() => learningClient((request) async {
+  if (request.url.path.endsWith('/dropbox/folders/')) {
+    return learningResponse([
+      for (final (index, (title, due)) in _folders.indexed)
+        {'Id': index + 1, 'Name': title, 'DueDate': due},
+    ]);
+  }
+  if (request.url.path != '/graphql') return learningResponse([]);
+  final body = jsonDecode(request.body) as Map;
+  return learningResponse({
+    'data': switch (body['operationName']) {
+      'EnrollmentPage' => {
+        'enrollmentPage': {
+          'enrollments': [
+            for (final (index, code) in _courses.keys.indexed)
+              {
+                'pinned': false,
+                if (index == 0)
+                  'notifications': {
+                    'assignmentsCount': 1,
+                    'discussionsCount': 2,
+                  },
+                'organization': {
+                  ..._site(code),
+                  'code': '${code}_2026',
+                  'isActive': true,
+                  'homeUrl': courseHome(index + 1),
+                  'hasGradesEnabled': true,
+                  'semester': {'name': 'Second semester'},
+                },
+              },
+          ],
+          'next': null,
+        },
+      },
+      'ActivitiesSnapshot' => {
+        'previous': <Object>[],
+        'recent': <Object>[],
+        'upcoming': _due,
+      },
+      'Activities' => {'activities': _due},
+      'UpdateAlertsPage' => {
+        'updateAlertsPage': {'alerts': _updates, 'next': null},
+      },
+      'UserGrade' => {
+        'userGrade': {'id': 'test', 'name': 'Class test 2', 'value': '78%'},
+      },
+      _ => <String, dynamic>{},
+    },
+  });
+});
+
+Future<Widget> _course(WidgetTester tester) async {
+  await tester.runAsync(forgetAmathuba);
+  addTearDown(() => tester.runAsync(forgetAmathuba));
+  final client = (await tester.runAsync(_learning))!;
+  final courses = (await tester.runAsync(client.courses))!;
+  return AmathubaCoursePage(course: courses.first, client: client);
+}
+
+/// The first year, which is over.
+Future<Widget> _results(WidgetTester tester) async => RidgePage(
+  title: 'Course results',
+  subtitle: 'Your final course marks from PeopleSoft',
+  maxWidth: RidgeSpace.maxWide,
+  actions: [
+    RidgeRoundButton(
+      icon: PhosphorIconsRegular.arrowClockwise,
+      label: 'Refresh course results',
+      onTap: () {},
+    ),
+  ],
+  children: [
+    Builder(
+      builder: (context) => resultsContent(context, [
+        for (final (code, title, mark) in const [
+          ('CSC1015F', 'Introduction to programming', '74'),
+          ('CSC1016S', 'Objects and data', '69'),
+          ('MAM1031F', 'Mathematics 1A', '58'),
+          ('PHI1024F', 'Introduction to philosophy', '81'),
+          ('STA1000S', 'Introductory statistics', '66'),
+        ])
+          CourseResult.fromJson({
+            'courseCode': code,
+            'courseTitle': title,
+            'gradeFinal': mark,
+          }),
+      ]),
+    ),
+  ],
+);
+
+/// The Sunday evening before, when the week ahead is on Home.
+final _sunday = DateTime.utc(2026, 10, 18, 18, 5);
+
+Future<Widget> _week(WidgetTester tester) async {
+  final live = await academicYearLive();
+  await tester.runAsync(live.openAcademicYear);
+  final store = await _studentStore(live: live);
+  CourseworkFeed.instance.publish([
+    for (final item in _due) AmathubaActivity.fromJson(item),
+  ], campusInstant(_sunday));
+  addTearDown(CourseworkFeed.instance.clear);
+  final briefing = CampusBriefing(store.studentPortal)
+    ..events = _classes
+    ..eventsAt = campusInstant(_sunday)
+    ..eventsUntil = DateTime.utc(2026, 11, 1, 22)
+    ..updatedAt = campusInstant(_sunday);
+  addTearDown(briefing.dispose);
+  return WeekPage(store: store, briefing: briefing);
+}
+
+/// The IT department says that Amathuba has a problem.
+Future<Widget> _down(WidgetTester tester) async {
+  const problem = (
+    'Problem affecting access to Amathuba',
+    'Tue, 10/20/2026 - 09:41',
+  );
+  final pages = StatusPages(
+    news: [
+      problem,
+      ('New laptops for student loans', 'Mon, 10/12/2026 - 11:02'),
+    ],
+    articles: {
+      problem.$1: articlePage(problem.$1, [
+        'Some students can’t sign in to Amathuba, and pages load slowly for '
+            'others.',
+        'We are working on it and will post an update when it is solved.',
+      ], changed: '2026-10-20T10:05:00+0200'),
+    },
+    now: () => _instant,
+  );
+  DateTime ago(int minutes) => _instant.subtract(Duration(minutes: minutes));
+  seeReach(
+    answered: {
+      'amathuba.uct.ac.za': ago(130),
+      'graph.microsoft.com': ago(12),
+      'uct.ombiel.co.uk': ago(4),
+      'examtimetable.uct.ac.za': ago(5),
+    },
+    failed: {'amathuba.uct.ac.za': ago(3)},
+  );
+  final store = await _studentStore(live: pages.live);
+  await tester.runAsync(store.status.look);
+  return StatusPage(store: store);
 }
 
 Future<Widget> _mail(WidgetTester tester) async {
@@ -693,6 +815,7 @@ Future<ui.Image> _draw(
   WidgetTester tester,
   Future<Widget> Function(WidgetTester tester) page, {
   Brightness look = Brightness.light,
+  DateTime? now,
   Size size = _phone,
   double corner = 34,
   double sharpness = 1.3,
@@ -700,7 +823,7 @@ Future<ui.Image> _draw(
   Future<void> Function()? then,
 }) async {
   final child = await page(tester);
-  final clock = CampusClock()..value = _now;
+  final clock = CampusClock()..value = now ?? _now;
   addTearDown(clock.dispose);
   final shape = ridgeShape(corner);
   await pumpGallery(
@@ -829,6 +952,9 @@ void main() {
     'schedule': _schedule,
     'exams': _examPlan,
     'amathuba': _amathuba,
+    'course': _course,
+    'results': _results,
+    'down': _down,
     'mail': _mail,
     'jammie': _jammie,
     'campus': _campus,
@@ -843,6 +969,10 @@ void main() {
       await _save(tester, await _draw(tester, page), name);
     });
   }
+
+  picture('week', (tester) async {
+    await _save(tester, await _draw(tester, _week, now: _sunday), 'week');
+  });
 
   picture('weather', (tester) async {
     final image = await _draw(

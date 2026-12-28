@@ -26,6 +26,12 @@ Ridge isn't made or run by UCT, and it is still being worked on. [What isn't fin
 <td align="center" width="25%"><img src="docs/screenshots/amathuba.png" alt="Amathuba work that is due, the student's courses and what is new"><br>Amathuba</td>
 <td align="center" width="25%"><img src="docs/screenshots/mail.png" alt="The inbox of a UCT mail account"><br>Mail</td>
 </tr>
+<tr>
+<td align="center" width="25%"><img src="docs/screenshots/course.png" alt="The page of a course, with a computer lab as its picture, its news and the work to hand in"><br>A course</td>
+<td align="center" width="25%"><img src="docs/screenshots/results.png" alt="Course results as five mountains, each as high as its mark"><br>Course results</td>
+<td align="center" width="25%"><img src="docs/screenshots/week.png" alt="Next week with ten classes, two deadlines and a task, over Table Mountain at sunset"><br>The week ahead</td>
+<td align="center" width="25%"><img src="docs/screenshots/down.png" alt="A notice board with a problem that UCT has posted about Amathuba"><br>Is it down?</td>
+</tr>
 </table>
 
 **Get around.** Choose the stop where you catch the Jammie and see when the next ones leave, or let Ridge plan the trip. The map finds buildings, computer labs and parking, and shows you the way.
@@ -57,7 +63,7 @@ Ridge also works on tablets, and it has widgets for the home screen on Android a
 <p align="center"><img src="docs/screenshots/tablet.png" width="640" alt="Home on a tablet, with today's classes on the left and what is due on the right"></p>
 <p align="center"><img src="docs/screenshots/widgets.png" width="640" alt="The Android widgets: Today, Up next, Coursework and Jammie"></p>
 
-The student in these pictures is made up, and so are the classes, messages and prices. The map is a drawing, too. The app shows the real one from OpenStreetMap.
+The student in these pictures is made up, and so are the classes, marks, messages and prices, and the problem with Amathuba. The map is a drawing, too. The app shows the real one from OpenStreetMap.
 
 ## Do I need a UCT account?
 
